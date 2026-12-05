@@ -12,7 +12,6 @@ test-web:
 	$(NODE) tools/test_permisos.mjs
 	$(PYTHON) tools/test_sitio.py
 	$(NODE) tools/test_calc.mjs
-	$(NODE) tools/test_excel_sources.mjs
 	$(NODE) tools/test_merge.mjs
 	$(NODE) tools/test_ticket.mjs
 	$(NODE) tools/test_api_cookie.mjs
@@ -26,7 +25,9 @@ test-browser:
 # Requires `npm --prefix tools install` and `npx playwright install chromium`.
 # El servidor y sus pruebas necesitan las dependencias de requirements.txt.
 test-python:
-	$(PYTHON) -m py_compile server/novagest_server.py server/financiero.py tools/generate_license.py
+	$(PYTHON) -m py_compile server/novagest_server.py server/financiero.py server/finanzas_estandares.py server/tls_ecc.py tools/generate_license.py tools/license_studio.py
+	$(PYTHON) tools/test_tls_ecc.py
+	$(PYTHON) tools/test_finanzas_ncif_niif.py
 	$(PYTHON) tools/test_seguridad_servidor.py
 	$(PYTHON) tools/test_roles_servidor.py
 	$(PYTHON) tools/test_salud_servidor.py

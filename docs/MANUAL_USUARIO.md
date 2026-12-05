@@ -183,6 +183,7 @@ Esta tabla es la referencia para asignar roles con criterio.
 | Reabrir un día cerrado | ✅ | — | — | — | — | — | — | — |
 | Historial de precios | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
 | Informes, comprobación y finanzas | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — | — |
+| Contabilidad NCIF/NIIF y asientos financieros | ✅ | ✅ | solo ver | ✅ | ✅ | solo ver | — | — |
 | Tasas de cambio (Monedas) | ✅ | ✅ | ✅ | ✅ | ✅ | — | — | — |
 | Clientes y fiados | ✅ | ✅ | ✅ | ✅ | — | — | ✅ | ✅ |
 | Fichas de costo e IPV | ✅ | ✅ | ✅ | ✅ | ✅ | solo ver | solo ver | — |
@@ -191,9 +192,11 @@ Esta tabla es la referencia para asignar roles con criterio.
 | Salud del sistema (métricas) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — | — |
 | Auditoría, seguridad e impresiones | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — | — |
 | Copias de seguridad (crear) | ✅ | ✅ | — | — | — | — | — | — |
-| Restaurar copias, descargar y recargar Excel | ✅ | — | — | — | — | — | — | — |
+| Restaurar copias, descargar y restablecer datos | ✅ | — | — | — | — | — | — | — |
 | Licencia de uso (ver y generar) | ✅ | ✅ | — | — | — | — | — | — |
-| Licencia: eliminar | ✅ | — | — | — | — | — | — | — |**Regla práctica:** el **Vendedor** registra ventas nuevas, consulta stock y atiende clientes, pero no puede modificar ni borrar movimientos anteriores; el **Almacenero** gestiona catálogo, existencias y movimientos; el **Contador** consulta informes y puede editar cuadres, pero no cerrar días; el **Auditor** consulta información operativa, financiera y de seguridad sin editar operaciones; el **Económico** trabaja con caja, cierres, tasas, informes y fichas IPV; el **Supervisor** coordina operaciones y cierres sin administrar usuarios; el **Jefe** supervisa y gestiona usuarios; el **Administrador** conserva las acciones críticas, como restaurar copias, reabrir días y limpiar almacenes.
+| Licencia: eliminar | ✅ | — | — | — | — | — | — | — |
+
+**Regla práctica:** el **Vendedor** registra ventas nuevas, consulta stock y atiende clientes, pero no puede modificar ni borrar movimientos anteriores; el **Almacenero** gestiona catálogo, existencias y movimientos; el **Contador** consulta informes y puede editar cuadres, pero no cerrar días; el **Auditor** consulta información operativa, financiera y de seguridad sin editar operaciones; el **Económico** trabaja con caja, cierres, tasas, informes y fichas IPV; el **Supervisor** coordina operaciones y cierres sin administrar usuarios; el **Jefe** supervisa y gestiona usuarios; el **Administrador** conserva las acciones críticas, como restaurar copias, reabrir días y limpiar almacenes.
 
 > [!TIP]
 > No comparta un mismo usuario entre varias personas: la auditoría dejaría de ser útil y

@@ -214,20 +214,35 @@ if ($ReutilizarCert -and (Test-Path $certSrv)) {
     $cert = $certLic; $key = $keyLic
     Ok "Certificado del generador vigente para estas IPs (certs\licencias.crt)."
 } else {
-    if (-not $mkPath) {
-        Fallo 'mkcert no esta instalado. Instalalo con:  winget install FiloSottile.mkcert'
-        exit 1
+    if ($mkPath) {
+        Ok "mkcert (ECDSA P-256): $mkPath"
+        Write-Host "  Creando certificado de Curva Eliptica para: $($nombres -join ' ')"
+        & $mkPath -install
+        & $mkPath -ecdsa -cert-file $certLic -key-file $keyLic @nombres | Out-Null
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $certLic)) {
+            Fallo 'mkcert -ecdsa no pudo crear el certificado (revisa el mensaje anterior).'
+            exit 1
+        }
+        $cert = $certLic; $key = $keyLic
+        Ok 'Certificado ECDSA P-256 creado en certs\ (licencias.crt / licencias.key).'
+    } else {
+        Aviso 'mkcert no esta instalado; generando certificado ECDSA P-256 nativo con Python...'
+        $srvDir = Join-Path $raiz 'server'
+        $pyCmd = Get-Command python -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $pyCmd) { $pyCmd = Get-Command py -ErrorAction SilentlyContinue | Select-Object -First 1 }
+        if (-not $pyCmd) {
+            Fallo 'No se encontro ni mkcert ni Python para crear el certificado ECDSA.'
+            exit 1
+        }
+        $hostsJson = ($nombres | ConvertTo-Json -Compress)
+        & $pyCmd.Source -c "import json, shutil, sys; sys.path.insert(0, r'$srvDir'); import tls_ecc; r = tls_ecc.ensure_ecc_tls_cert(r'$certs', json.loads(sys.argv[1])); shutil.copyfile(r['cert'], r'$certLic'); shutil.copyfile(r['key'], r'$keyLic')" $hostsJson
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $certLic)) {
+            Fallo 'Python no pudo generar el certificado ECDSA.'
+            exit 1
+        }
+        $cert = $certLic; $key = $keyLic
+        Ok 'Certificado X.509 ECDSA P-256 generado en certs\ (licencias.crt / licencias.key).'
     }
-    Ok "mkcert: $mkPath"
-    Write-Host "  Creando certificado para: $($nombres -join ' ')"
-    & $mkPath -install
-    & $mkPath -cert-file $certLic -key-file $keyLic @nombres | Out-Null
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $certLic)) {
-        Fallo 'mkcert no pudo crear el certificado (revisa el mensaje anterior).'
-        exit 1
-    }
-    $cert = $certLic; $key = $keyLic
-    Ok 'Certificado creado en certs\ (licencias.crt / licencias.key).'
 }
 
 # --------------------------------- Firewall ---------------------------------

@@ -22,7 +22,7 @@ check(len(server.ROLES) == 8 and {"SUPERVISOR", "CONTADOR", "AUDITOR", "VENDEDOR
 
 estado = {
     "products": [], "movements": [], "cuadres": [], "audit": [], "rates": [], "priceHistory": [],
-    "weekly": [], "excelDailyReports": [], "settings": {}, "warehouses": [], "warehouseEntries": [],
+    "weekly": [], "settings": {}, "warehouses": [], "warehouseEntries": [],
     "customers": [], "credits": [], "fichas": [], "ipvControls": [], "surveys": [],
 }
 auditor = server.state_for_role(estado, "AUDITOR")
@@ -32,7 +32,7 @@ check("customers" not in auditor and "settings" not in auditor and "rates" not i
       "AUDITOR no recibe clientes, ajustes ni tasas")
 check(set(server.readable_state_sections(None, "ADMINISTRADOR")) == set(server.WRITE),
       "un servidor vacío informa al Administrador de todas las secciones para inicializar el estado")
-check(set(server.readable_state_sections(None, "AUDITOR")) == {"products", "movements", "cuadres", "audit", "priceHistory", "weekly", "excelDailyReports", "warehouses", "warehouseEntries", "fichas", "ipvControls", "surveys"},
+check(set(server.readable_state_sections(None, "AUDITOR")) == {"products", "movements", "cuadres", "audit", "priceHistory", "weekly", "warehouses", "warehouseEntries", "fichas", "ipvControls", "surveys"},
       "antes del seed, la lista de secciones visibles ya respeta READ para AUDITOR")
 vendedor = server.state_for_role(estado, "VENDEDOR")
 check("customers" in vendedor and "movements" in vendedor and "cuadres" not in vendedor,

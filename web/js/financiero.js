@@ -1,620 +1,1956 @@
 /**
- * Módulo de gestión económica y financiera (NovaGest).
- * Consume la API REST /api/fin/* del servidor. Gráficos en canvas (sin librerías),
- * editables por el usuario (tipo, color, series), exportación a PDF/XLSX/DOCX y QR de cobro.
+ * NEBULA QUANTUM COCKPIT · Módulo Económico, Contable y Financiero de NovaGest
  *
- * Se monta con `montarFinanzas(root)`:
- *  - dentro de la app como la vista #finanzas (sin cabecera propia: el tema y la navegación
- *    los pone la app), y
- *  - en la página independiente financiero.html (con su cabecera propia).
+ * Estándar Dual:
+ *   - Nacional de Cuba: NCIF (MFP), Ley 113 ONAT (MIPYME, TCP, CNA, Estatal),
+ *     5 Elementos del Gasto y Bancarización BCC.
+ *   - Internacional: NIIF / IFRS (NIC 1, NIC 2, NIC 7 Flujo de Efectivo, NIIF 15).
+ *
+ * Seguridad y cumplimiento:
+ *   - RBAC granular: lectura/auditoría (`REPORTS_FINANCIAL`) vs. escritura (`FINANCE_EDIT`).
+ *   - Cero dependencia de libros Excel externos: captura por Smart Cards, Comando Expresivo,
+ *     Sincronización Automática POS/Caja -> Contabilidad y Partida Doble Multilínea.
+ *   - Sello Criptográfico de Curva Elíptica ECDSA P-256 en Dossieres y Códigos QR de Pago.
+ *   - CSP estricta sin atributos inline `style=""` y escapado sistemático `esc()`.
  */
-import { api, setUnauthorizedHandler } from "./api.js";
-import {
-  applyTheme as aplicarTemaDoc, nextTheme, normalizeTheme, resolveTheme, systemPrefersDark,
-  themeIcon, themeLabel, watchSystemTheme,
-} from "./theme.js";
-import { qrcode } from "../vendor/qrcode.mjs";
+import { api } from "./api.js";
+import { can, todayISO } from "./calc.js";
+import qrcode from "../vendor/qrcode.mjs";
 
-let R = document; // raíz activa: document en la página propia o el contenedor al montarse en la app
-const $ = (s, r = R) => (r || R).querySelector(s);
-const $$ = (s, r = R) => [...(r || R).querySelectorAll(s)];
-const esc = (t) => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-const fmt = (n) => (n === null || n === undefined || Number.isNaN(n) ? "—" : Number(n).toLocaleString("es", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
-const toast = (m) => { const t = $("#finToast"); if (!t) return; t.textContent = m; t.classList.add("show"); setTimeout(() => t.classList.remove("show"), 2600); };
-const repintarCanvasesFin = () => {
-  if (typeof document === "undefined") return;
-  document.querySelectorAll?.("canvas.fin-chart").forEach((cv) => cv._finPaint?.());
+export const esc = (t) =>
+  String(t ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+
+function setHtml(el, html) {
+  if (el) el.innerHTML = String(html ?? "");
+}
+
+const COLUMNA_TIPO_COSTO = {
+  titulo: "Tipo costo",
+  render: (f) => esc(f.tipo_costo || "—"),
 };
-// En la SPA app.js/Store administra una sesión vencida; instalar aquí otro manejador
-// reemplaza el del Store y puede redirigir a index.html en cada API 401, creando un bucle.
-// Solo la página financiera independiente necesita volver explícitamente a la Web.
-if (!document.getElementById("app")) {
-  setUnauthorizedHandler(() => { location.href = "./index.html"; });
+
+const PALETAS = [
+  ["quantum", "🌌 Quantum"],
+  ["aurora", "🔮 Aurora"],
+  ["obsidian", "🥂 Obsidian"],
+  ["crystal", "💎 Crystal"],
+];
+
+const TABS = [
+  ["cockpit", "🚀 Cockpit Ejecutivo"],
+  ["captura", "⚡ Captura Inteligente"],
+  ["estados", "📊 Estados NCIF / NIIF"],
+  ["impuestos", "🏛️ Tributos & Bancarización"],
+  ["ratios", "📈 Ratios & Equilibrio"],
+  ["planificacion", "🎯 Presupuestos & Caja 12s"],
+  ["diario", "📒 Libro Diario"],
+  ["catalogo", "🗂️ Cuentas & Cobro QR ECC"],
+];
+
+const fmtMoney = (v, cur = "USD") => {
+  const n = Number(v) || 0;
+  const txt = n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return cur === "CUP" ? `${txt} CUP` : `$${txt}`;
+};
+
+const fmtPct = (v) => (v == null || !Number.isFinite(Number(v)) ? "—" : `${Number(v).toFixed(1)} %`);
+
+function leerPaletaInicial() {
+  try {
+    const p = localStorage.getItem("novagest.fin.palette");
+    if (p && PALETAS.some(([k]) => k === p)) return p;
+  } catch { /* ignore */ }
+  return document.documentElement.dataset.theme === "light" ? "crystal" : "quantum";
 }
 
-/* Botón de tema: solo existe en la cabecera de la página independiente (financiero.html).
- * Comparte clave (`novagest.theme`) y los 3 modos (Automático, Claro, Oscuro) con toda la app. */
-(() => {
-  const b = document.getElementById?.("btnTema");
-  if (!b || typeof document === "undefined") return; // montado dentro de la app (o DOM de prueba): el tema lo gestiona app.js
-  const leerPref = () => {
-    try { return normalizeTheme(localStorage.getItem("novagest.theme") || localStorage.getItem("fin-tema") || "system"); }
-    catch { return "system"; }
+function inicioAnioISO() {
+  return `${todayISO().slice(0, 4)}-01-01`;
+}
+
+function inicioMesISO() {
+  return `${todayISO().slice(0, 7)}-01`;
+}
+
+const st = {
+  root: null,
+  tab: "cockpit",
+  subEstado: "balance",
+  modoCaptura: "smart",
+  palette: "quantum",
+  boardroom: false,
+  desde: inicioAnioISO(),
+  hasta: todayISO(),
+  centro: "",
+  toast: null,
+  cargando: false,
+  userRole: "ADMINISTRADOR",
+  canEdit: true,
+  // Datos del servidor
+  dossier: null,
+  cuentas: [],
+  centros: [],
+  plantillas: [],
+  asientos: [],
+  ratios: [],
+  pe: null,
+  fondo: null,
+  presupuestos: [],
+  recurrentes: [],
+  pronostico: null,
+  antiguedad: null,
+  balanza: null,
+  mayorCuentaId: "",
+  mayor: null,
+  metricas: [],
+  indicadores: [],
+  qr: null,
+  qrPago: null,
+  // Estado interactivo del usuario
+  smartSelected: "venta_contado",
+  smartPreview: null,
+  cmdText: "",
+  cmdPreview: null,
+  sim: { volPct: 0, precioPct: 0, costoPct: 0, tasaCup: 320 },
+  lineasManuales: [
+    { cuenta_id: "", centro_id: "", debe: "", haber: "" },
+    { cuenta_id: "", centro_id: "", debe: "", haber: "" },
+  ],
+};
+
+let _resizeObs = null;
+
+function mostrarReadout(selector, titulo, valor, extra = "") {
+  const el = st.root?.querySelector(selector);
+  if (!el) return;
+  setHtml(
+    el,
+    `<span><b>${esc(titulo)}</b> ${extra ? `· ${esc(extra)}` : ""}</span><span class="fin-mono"><b>${esc(valor)}</b></span>`,
+  );
+}
+
+function coloresPaleta(host) {
+  const cs = getComputedStyle(host || st.root || document.documentElement);
+  const pick = (v, fb) => (cs.getPropertyValue(v) || "").trim() || fb;
+  return {
+    text: pick("--fq-text", "#f1f5ff"),
+    muted: pick("--fq-muted", "#98a8d4"),
+    cyan: pick("--fq-cyan", "#00f0ff"),
+    violet: pick("--fq-violet", "#8b5cf6"),
+    emerald: pick("--fq-emerald", "#00ffa3"),
+    amber: pick("--fq-amber", "#fbbf24"),
+    rose: pick("--fq-rose", "#ff2e93"),
+    grid: pick("--fq-grid-line", "rgba(148,163,212,0.16)"),
   };
-  const pintar = () => {
-    const pref = leerPref();
-    const res = resolveTheme(pref, typeof window !== "undefined" && systemPrefersDark(window));
-    aplicarTemaDoc(document, res);
-    b.textContent = `${themeIcon(pref)} ${pref === "system" ? "Automático" : themeLabel(pref)}`;
-    b.title = `Tema: ${themeLabel(pref)} (clic para cambiar)`;
-    repintarCanvasesFin();
+}
+
+function prepararCanvas(canvas, fallbackW = 520, fallbackH = 250) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const rect = canvas.getBoundingClientRect();
+  const w = Math.max(140, Math.round(rect.width || fallbackW));
+  const h = Math.max(34, Math.round(rect.height || fallbackH));
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  return { ctx, w, h };
+}
+
+function repintarTodosLosGraficos() {
+  if (!st.root) return;
+  st.root.querySelectorAll("canvas").forEach((cv) => {
+    if (typeof cv._finPaint === "function") cv._finPaint();
+  });
+}
+
+/* ======================================================================
+   MOTOR GRÁFICO FUTURISTA (WATERFALL · SANKEY · RADIAL GAUGES · SPARKLINES)
+   ====================================================================== */
+
+function pintarSparkline(canvas, valores, colorKey = "cyan") {
+  canvas._finPaint = () => {
+    const prep = prepararCanvas(canvas, 210, 36);
+    if (!prep) return;
+    const { ctx, w, h } = prep;
+    const pal = coloresPaleta(st.root?.querySelector(".fin-cockpit"));
+    const stroke = pal[colorKey] || pal.cyan;
+    const serie = valores.length >= 2 ? valores : [0, ...(valores.length ? valores : [0])];
+    const min = Math.min(...serie);
+    const max = Math.max(...serie);
+    const span = max - min || 1;
+    const pts = serie.map((v, i) => ({
+      x: 4 + (i / (serie.length - 1)) * (w - 8),
+      y: h - 5 - ((v - min) / span) * (h - 10),
+    }));
+
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, stroke + "55");
+    grad.addColorStop(1, stroke + "00");
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, h);
+    pts.forEach((p) => ctx.lineTo(p.x, p.y));
+    ctx.lineTo(pts[pts.length - 1].x, h);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    ctx.beginPath();
+    pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    const last = pts[pts.length - 1];
+    ctx.beginPath();
+    ctx.arc(last.x, last.y, 3.2, 0, Math.PI * 2);
+    ctx.fillStyle = stroke;
+    ctx.fill();
   };
-  b.onclick = () => {
-    const sig = nextTheme(leerPref());
-    try { localStorage.setItem("novagest.theme", sig); localStorage.removeItem("fin-tema"); } catch {}
-    pintar();
-    toast(`Tema: ${themeLabel(sig)}`);
-  };
-  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
-    watchSystemTheme(window.matchMedia("(prefers-color-scheme: dark)"), () => {
-      if (leerPref() === "system") pintar();
+  canvas._finPaint();
+}
+
+function pintarWaterfall(canvas, er, imp) {
+  canvas._finPaint = () => {
+    const prep = prepararCanvas(canvas, 580, 265);
+    if (!prep) return;
+    const { ctx, w, h } = prep;
+    const pal = coloresPaleta(st.root?.querySelector(".fin-cockpit"));
+    const ing = Number(er?.ingresos) || 0;
+    const cos = Number(er?.costos) || 0;
+    const gasOp = Number(er?.gastos_operativos_caja) || 0;
+    const ebitda = Number(er?.ebitda) || 0;
+    const depFin = (Number(er?.depreciacion_amortizacion) || 0) + (Number(er?.gastos_financieros) || 0);
+    const trib = Number(imp?.impuesto_utilidades_estimado) || 0;
+    const libre = Number(er?.utilidad_despues_impuestos) || 0;
+
+    const pasos = [
+      { label: "Ingresos", ini: 0, fin: ing, val: ing, color: pal.cyan, total: true },
+      { label: "− Costos", ini: ing, fin: ing - cos, val: -cos, color: pal.amber, total: false },
+      { label: "− Gastos", ini: ing - cos, fin: ebitda, val: -gasOp, color: pal.violet, total: false },
+      { label: "EBITDA", ini: 0, fin: ebitda, val: ebitda, color: pal.emerald, total: true },
+      { label: "− Dep/Fin", ini: ebitda, fin: ebitda - depFin, val: -depFin, color: pal.amber, total: false },
+      { label: "− Tributos", ini: ebitda - depFin, fin: libre, val: -trib, color: pal.rose, total: false },
+      { label: "Neta Libre", ini: 0, fin: libre, val: libre, color: libre >= 0 ? pal.emerald : pal.rose, total: true },
+    ];
+
+    const allVals = pasos.flatMap((p) => [p.ini, p.fin, 0]);
+    const minV = Math.min(...allVals);
+    const maxV = Math.max(...allVals, 1);
+    const span = maxV - minV || 1;
+    const padL = 52, padR = 16, padT = 22, padB = 38;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+    const yOf = (v) => padT + (1 - (v - minV) / span) * plotH;
+
+    // Líneas guía
+    ctx.strokeStyle = pal.grid;
+    ctx.lineWidth = 1;
+    ctx.font = "11px Inter, sans-serif";
+    ctx.fillStyle = pal.muted;
+    for (let i = 0; i <= 4; i++) {
+      const val = minV + (span * i) / 4;
+      const y = yOf(val);
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(w - padR, y);
+      ctx.stroke();
+      const short = Math.abs(val) >= 1000 ? `${(val / 1000).toFixed(1)}k` : val.toFixed(0);
+      ctx.fillText(short, 6, y + 4);
+    }
+
+    const colW = plotW / pasos.length;
+    const barW = Math.min(46, colW * 0.62);
+    const hitBoxes = [];
+
+    pasos.forEach((p, idx) => {
+      const x = padL + idx * colW + (colW - barW) / 2;
+      const yTop = Math.min(yOf(p.ini), yOf(p.fin));
+      const yBot = Math.max(yOf(p.ini), yOf(p.fin));
+      const barH = Math.max(4, yBot - yTop);
+
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(x, yTop, barW, barH, 6);
+      else ctx.rect(x, yTop, barW, barH);
+      ctx.fill();
+
+      ctx.fillStyle = pal.muted;
+      ctx.textAlign = "center";
+      ctx.font = "600 10.5px Inter, sans-serif";
+      ctx.fillText(p.label, x + barW / 2, h - 14);
+      hitBoxes.push({ x, y: yTop, w: barW, h: barH, label: p.label, val: p.val });
     });
-  }
-  pintar();
-})();
-if (typeof MutationObserver === "function" && typeof document !== "undefined" && document.documentElement) {
-  new MutationObserver(() => repintarCanvasesFin()).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    ctx.textAlign = "left";
+    canvas._hitBoxes = hitBoxes;
+  };
+  canvas._finPaint();
+  canvas.onmousemove = (ev) => {
+    const r = canvas.getBoundingClientRect();
+    const mx = ev.clientX - r.left;
+    const my = ev.clientY - r.top;
+    const hit = (canvas._hitBoxes || []).find((b) => mx >= b.x && mx <= b.x + b.w && my >= b.y - 8 && my <= b.y + b.h + 8);
+    if (hit) mostrarReadout("#finWaterfallReadout", hit.label, fmtMoney(hit.val), "Cascada de Resultados NIIF / NCIF");
+  };
 }
 
-/**
- * Pestaña de `#finanzas` que se está viendo. Cualquier repintado de la app (cambio de tema,
- * cambio de almacén, aviso…) vuelve a montar el módulo con `montarFinanzas`, y sin esto se
- * perdía y se volvía siempre al Panel.
- */
-let tabActiva = "panel";
-const TABS = ["panel", "asientos", "cuentas", "informes", "cuentasT", "margenes", "planificacion", "indicadores", "qr"];
+function pintarSankey(canvas, sankey) {
+  canvas._finPaint = () => {
+    const prep = prepararCanvas(canvas, 580, 265);
+    if (!prep) return;
+    const { ctx, w, h } = prep;
+    const pal = coloresPaleta(st.root?.querySelector(".fin-cockpit"));
+    const total = Math.max(Number(sankey?.ingresos) || 0, 0);
+    const flujos = (sankey?.flujos || []).filter((f) => Number(f.monto) > 0);
 
-/* Esqueleto de la UI (sin cabecera: al vivir dentro de la app, la cabecera es la de la app). */
-const ESQUELETO = `
-    <nav class="fin-tabs" id="tabs">
-      <button data-tab="panel" class="active">Panel</button>
-      <button data-tab="asientos">Asientos</button>
-      <button data-tab="cuentas">Plan de cuentas</button>
-      <button data-tab="informes">Estados financieros</button>
-      <button data-tab="cuentasT">Cuentas T y libro mayor</button>
-      <button data-tab="margenes">Márgenes y ratios</button>
-      <button data-tab="planificacion">Planificación económica</button>
-      <button data-tab="indicadores">Indicadores web/app</button>
-      <button data-tab="qr">QR de cobro</button>
-    </nav>
-    <main class="fin-main">
-      <section class="fin-filtros card">
-        <label>Desde <input type="date" id="fDesde" /></label>
-        <label>Hasta <input type="date" id="fHasta" /></label>
-        <label>Cuenta <select id="fCuenta"><option value="">Todas</option></select></label>
-        <label>Centro de costo <select id="fCentro"><option value="">Todos</option></select></label>
-        <button id="btnAplicar" class="fin-btn primary">Aplicar filtros</button>
-        <div class="fin-export">
-          <button class="fin-btn ghost" data-exp="pdf">PDF</button>
-          <button class="fin-btn ghost" data-exp="xlsx">XLSX</button>
-          <button class="fin-btn ghost" data-exp="docx">DOCX</button>
+    if (total <= 0 || !flujos.length) {
+      ctx.fillStyle = pal.muted;
+      ctx.font = "600 13px Inter, sans-serif";
+      ctx.fillText("Registre o sincronice ingresos para visualizar el flujo Sankey en vivo.", 24, h / 2);
+      return;
+    }
+
+    const sumaDest = flujos.reduce((a, f) => a + Number(f.monto), 0) || 1;
+    const leftX = 24, leftW = 18, rightX = w - 190, rightW = 16;
+    const topPad = 24, availH = h - 48;
+    const tonos = { amber: pal.amber, violet: pal.violet, cyan: pal.cyan, rose: pal.rose, emerald: pal.emerald };
+
+    // Nodo fuente (Ingresos)
+    ctx.fillStyle = pal.cyan;
+    ctx.fillRect(leftX, topPad, leftW, availH);
+    ctx.fillStyle = pal.text;
+    ctx.font = "700 12px Inter, sans-serif";
+    ctx.fillText("INGRESOS", leftX, topPad - 7);
+    ctx.font = "600 11px Inter, sans-serif";
+    ctx.fillStyle = pal.muted;
+    ctx.fillText(fmtMoney(total), leftX + leftW + 8, topPad + 14);
+
+    let curLeftY = topPad;
+    let curRightY = topPad;
+    const gap = Math.min(10, 40 / Math.max(1, flujos.length));
+    const usableRightH = availH - gap * (flujos.length - 1);
+    const hitBands = [];
+
+    flujos.forEach((f) => {
+      const frac = Number(f.monto) / sumaDest;
+      const bandL = Math.max(6, frac * availH);
+      const bandR = Math.max(8, frac * usableRightH);
+      const col = tonos[f.tono] || pal.cyan;
+
+      ctx.beginPath();
+      ctx.moveTo(leftX + leftW, curLeftY);
+      const midX = (leftX + leftW + rightX) / 2;
+      ctx.bezierCurveTo(midX, curLeftY, midX, curRightY, rightX, curRightY);
+      ctx.lineTo(rightX, curRightY + bandR);
+      ctx.bezierCurveTo(midX, curRightY + bandR, midX, curLeftY + bandL, leftX + leftW, curLeftY + bandL);
+      ctx.closePath();
+      ctx.fillStyle = col + "44";
+      ctx.fill();
+
+      ctx.fillStyle = col;
+      ctx.fillRect(rightX, curRightY, rightW, bandR);
+
+      ctx.fillStyle = pal.text;
+      ctx.font = "600 11px Inter, sans-serif";
+      ctx.fillText(f.destino.slice(0, 22), rightX + rightW + 8, curRightY + Math.min(12, bandR / 2 + 4));
+      ctx.fillStyle = pal.muted;
+      ctx.font = "10.5px Inter, sans-serif";
+      ctx.fillText(`${fmtMoney(f.monto)} (${(frac * 100).toFixed(0)}%)`, rightX + rightW + 8, curRightY + Math.min(25, bandR / 2 + 16));
+
+      hitBands.push({ y0: curRightY, y1: curRightY + Math.max(22, bandR), destino: f.destino, monto: f.monto, pct: (frac * 100).toFixed(1) });
+      curLeftY += bandL;
+      curRightY += bandR + gap;
+    });
+    canvas._hitBands = hitBands;
+  };
+  canvas._finPaint();
+  canvas.onmousemove = (ev) => {
+    const r = canvas.getBoundingClientRect();
+    const my = ev.clientY - r.top;
+    const hit = (canvas._hitBands || []).find((b) => my >= b.y0 && my <= b.y1);
+    if (hit) mostrarReadout("#finSankeyReadout", hit.destino, fmtMoney(hit.monto), `${hit.pct} % de distribución`);
+  };
+}
+
+function pintarGaugeNeon(canvas, pct0to100, textoValor, colorKey = "cyan") {
+  canvas._finPaint = () => {
+    const prep = prepararCanvas(canvas, 132, 112);
+    if (!prep) return;
+    const { ctx, w, h } = prep;
+    const pal = coloresPaleta(st.root?.querySelector(".fin-cockpit"));
+    const color = pal[colorKey] || pal.cyan;
+    const cx = w / 2, cy = h * 0.64, rad = Math.min(w, h) * 0.42;
+    const start = Math.PI * 0.8;
+    const end = Math.PI * 2.2;
+    const clamped = Math.max(0, Math.min(100, Number(pct0to100) || 0));
+    const valAngle = start + ((end - start) * clamped) / 100;
+
+    ctx.lineCap = "round";
+    ctx.lineWidth = 9;
+    ctx.strokeStyle = pal.grid;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, start, end);
+    ctx.stroke();
+
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, start, Math.max(start + 0.02, valAngle));
+    ctx.stroke();
+
+    ctx.fillStyle = pal.text;
+    ctx.textAlign = "center";
+    ctx.font = "800 15px Inter, sans-serif";
+    ctx.fillText(String(textoValor || "—"), cx, cy + 4);
+    ctx.textAlign = "left";
+  };
+  canvas._finPaint();
+}
+
+function pintarCurvaPronostico(canvas, periodos) {
+  canvas._finPaint = () => {
+    const prep = prepararCanvas(canvas, 560, 230);
+    if (!prep) return;
+    const { ctx, w, h } = prep;
+    const pal = coloresPaleta(st.root?.querySelector(".fin-cockpit"));
+    if (!periodos || !periodos.length) {
+      ctx.fillStyle = pal.muted;
+      ctx.font = "12px Inter, sans-serif";
+      ctx.fillText("Sin períodos proyectados.", 20, h / 2);
+      return;
+    }
+    const vals = periodos.map((p) => Number(p.saldo_proyectado) || 0);
+    const min = Math.min(...vals, 0);
+    const max = Math.max(...vals, 100);
+    const span = max - min || 1;
+    const padL = 54, padR = 18, padT = 20, padB = 34;
+    const pw = w - padL - padR;
+    const ph = h - padT - padB;
+    const pts = vals.map((v, i) => ({
+      x: padL + (i / Math.max(1, vals.length - 1)) * pw,
+      y: padT + (1 - (v - min) / span) * ph,
+      v,
+      sem: `S${i + 1}`,
+    }));
+
+    ctx.strokeStyle = pal.grid;
+    ctx.beginPath();
+    const y0 = padT + (1 - (0 - min) / span) * ph;
+    ctx.moveTo(padL, y0);
+    ctx.lineTo(w - padR, y0);
+    ctx.stroke();
+
+    ctx.beginPath();
+    pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+    ctx.strokeStyle = pal.cyan;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    pts.forEach((p) => {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+      ctx.fillStyle = p.v >= 0 ? pal.emerald : pal.rose;
+      ctx.fill();
+      ctx.fillStyle = pal.muted;
+      ctx.font = "10px Inter, sans-serif";
+      ctx.fillText(p.sem, p.x - 7, h - 10);
+    });
+  };
+  canvas._finPaint();
+}
+
+/* ======================================================================
+   CARGA DE DATOS DESDE EL SERVIDOR
+   ====================================================================== */
+
+function qsRango() {
+  const p = new URLSearchParams();
+  if (st.desde) p.set("desde", st.desde);
+  if (st.hasta) p.set("hasta", st.hasta);
+  if (st.centro) p.set("centro", st.centro);
+  return p.toString();
+}
+
+async function recargarDatos() {
+  st.cargando = true;
+  pintarVista();
+  const q = qsRango();
+  try {
+    const [meRes, dossier, cuentasRes, centrosRes, plantRes, asientosRes, ratiosRes, peRes, fondoRes, presRes, recRes, pronRes, antRes, balRes, qrRes, metRes, indRes] =
+      await Promise.all([
+        api("/me").catch(() => null),
+        api(`/fin/estados-completos?${q}`),
+        api("/fin/cuentas"),
+        api("/fin/centros"),
+        api("/fin/plantillas-operacion"),
+        api(`/fin/asientos?${q}&limit=250`),
+        api(`/fin/ratios?${q}`),
+        api(`/fin/punto-equilibrio?${q}`),
+        api(`/fin/fondo-inversion?${q}`),
+        api("/fin/presupuestos"),
+        api("/fin/recurrentes"),
+        api("/fin/pronostico-caja?semanas=12"),
+        api("/fin/cuentas-cobrar-antiguedad"),
+        api(`/fin/balance-comprobacion?${q}`),
+        api("/fin/qr"),
+        api("/fin/metricas"),
+        api("/fin/indicadores"),
+      ]);
+    const rol = meRes?.user?.role || st.userRole || "ADMINISTRADOR";
+    st.userRole = rol;
+    st.canEdit = can(rol, "FINANCE_EDIT");
+    st.dossier = dossier && !dossier.error ? dossier : null;
+    st.cuentas = cuentasRes?.cuentas || [];
+    st.centros = centrosRes?.centros || [];
+    st.plantillas = plantRes?.plantillas || [];
+    st.asientos = asientosRes?.asientos || [];
+    st.ratios = ratiosRes?.ratios || [];
+    st.pe = peRes && !peRes.error ? peRes : null;
+    st.fondo = fondoRes && !fondoRes.error ? fondoRes : null;
+    st.presupuestos = presRes?.presupuestos || [];
+    st.recurrentes = recRes?.gastos || [];
+    st.pronostico = pronRes && !pronRes.error ? pronRes : null;
+    st.antiguedad = antRes && !antRes.error ? antRes : null;
+    st.balanza = balRes && !balRes.error ? balRes : null;
+    st.qr = qrRes?.config || qrRes || {};
+    st.metricas = metRes?.metricas || [];
+    st.indicadores = indRes?.indicadores || [];
+    if (st.dossier?.perfil?.tasa_operativa) {
+      st.sim.tasaCup = Number(st.dossier.perfil.tasa_operativa) || 320;
+    }
+    if (!st.mayorCuentaId && st.cuentas.length) {
+      const primeraMov = st.cuentas.find((c) => String(c.codigo).length >= 6) || st.cuentas[0];
+      st.mayorCuentaId = String(primeraMov.id);
+    }
+  } catch (e) {
+    st.toast = { kind: "err", msg: e?.message || "No se pudieron cargar los estados financieros." };
+  } finally {
+    st.cargando = false;
+    pintarVista();
+  }
+}
+
+function aviso(msg, kind = "ok") {
+  st.toast = { kind, msg };
+  pintarVista();
+}
+
+/* ======================================================================
+   VISTAS DE CADA PESTAÑA DEL COCKPIT
+   ====================================================================== */
+
+function renderCockpitEjecutivo() {
+  const d = st.dossier;
+  if (!d) return `<div class="fin-glass-card"><p class="fin-card-sub">Sincronizando telemetría financiera…</p></div>`;
+  const bg = d.balance || {};
+  const er = d.resultados || {};
+  const fe = d.flujo_efectivo || {};
+  const imp = d.impuestos || {};
+  const perfil = d.perfil || {};
+
+  // Simulador What-If en tiempo real
+  const multIng = (1 + st.sim.volPct / 100) * (1 + st.sim.precioPct / 100);
+  const multCos = (1 + st.sim.volPct / 100) * (1 + st.sim.costoPct / 100);
+  const simIng = (Number(er.ingresos) || 0) * multIng;
+  const simCos = (Number(er.costos) || 0) * multCos;
+  const simGas = Number(er.gastos_operativos_caja) || 0;
+  const simEbitda = simIng - simCos - simGas;
+  const tasaUtil = (Number(perfil.utilidades_pct) || 35) / 100;
+  const simImp = Math.max(0, simEbitda - (Number(er.depreciacion_amortizacion) || 0)) * tasaUtil;
+  const simNeta = simEbitda - (Number(er.depreciacion_amortizacion) || 0) - simImp;
+  const simNetaCup = simNeta * (Number(st.sim.tasaCup) || 320);
+
+  return `
+    <div class="fin-kpi-grid">
+      <article class="fin-holo-kpi">
+        <div class="fin-kpi-label"><span>Ingresos Operacionales</span><span class="fin-badge">NIIF 15 · NCIF</span></div>
+        <div class="fin-kpi-value">${esc(fmtMoney(er.ingresos))}</div>
+        <canvas class="fin-spark-canvas" data-spark="ingresos"></canvas>
+        <div class="fin-kpi-meta"><span>Margen bruto: <b>${esc(fmtPct(er.margen_bruto_pct))}</b></span><span>${esc(fmtMoney((er.ingresos || 0) * (perfil.tasa_operativa || 320), "CUP"))}</span></div>
+      </article>
+      <article class="fin-holo-kpi tone-emerald">
+        <div class="fin-kpi-label"><span>EBITDA Operativo</span><span class="fin-badge ${er.ebitda >= 0 ? "ok" : "bad"}">${esc(fmtPct(er.margen_ebitda_pct))}</span></div>
+        <div class="fin-kpi-value">${esc(fmtMoney(er.ebitda))}</div>
+        <canvas class="fin-spark-canvas" data-spark="ebitda"></canvas>
+        <div class="fin-kpi-meta"><span>EBIT: <b>${esc(fmtMoney(er.ebit))}</b></span><span>D&amp;A: ${esc(fmtMoney(er.depreciacion_amortizacion))}</span></div>
+      </article>
+      <article class="fin-holo-kpi ${er.utilidad >= 0 ? "tone-emerald" : "tone-rose"}">
+        <div class="fin-kpi-label"><span>Utilidad Neta Disponible</span><span class="fin-badge ${er.utilidad >= 0 ? "ok" : "bad"}">${esc(fmtPct(er.margen_neto_pct))}</span></div>
+        <div class="fin-kpi-value">${esc(fmtMoney(er.utilidad_despues_impuestos))}</div>
+        <canvas class="fin-spark-canvas" data-spark="neta"></canvas>
+        <div class="fin-kpi-meta"><span>Antes de trib.: <b>${esc(fmtMoney(er.utilidad))}</b></span><span>Reserva: ${esc(fmtMoney(bg.reserva_legal_sugerida))}</span></div>
+      </article>
+      <article class="fin-holo-kpi">
+        <div class="fin-kpi-label"><span>Tesorería &amp; Bancarización</span><span class="fin-badge ${(fe.indice_bancarizacion_pct || 0) >= 70 ? "ok" : "warn"}">${esc(fmtPct(fe.indice_bancarizacion_pct))} Banco</span></div>
+        <div class="fin-kpi-value">${esc(fmtMoney(fe.efectivo_final))}</div>
+        <div class="fin-kpi-meta"><span>Caja: <b>${esc(fmtMoney(fe.caja_final))}</b></span><span>Banco: <b>${esc(fmtMoney(fe.banco_final))}</b></span></div>
+      </article>
+      <article class="fin-holo-kpi">
+        <div class="fin-kpi-label"><span>Posición Patrimonial</span><span class="fin-badge ${bg.cuadra ? "ok" : "bad"}">${bg.cuadra ? "✔ A = P + PN" : "Revisar"}</span></div>
+        <div class="fin-kpi-value">${esc(fmtMoney(bg.total_activos))}</div>
+        <div class="fin-kpi-meta"><span>Pasivos: <b>${esc(fmtMoney(bg.total_pasivos))}</b></span><span>Patrimonio: <b>${esc(fmtMoney(bg.total_patrimonio))}</b></span></div>
+      </article>
+      <article class="fin-holo-kpi tone-amber">
+        <div class="fin-kpi-label"><span>Carga Fiscal Estimada</span><span class="fin-badge warn">${esc(perfil.marco || "DUAL")}</span></div>
+        <div class="fin-kpi-value">${esc(fmtMoney(imp.cuba_onat?.total_usd || imp.impuesto_utilidades_estimado))}</div>
+        <div class="fin-kpi-meta"><span>Tasa efectiva: <b>${esc(fmtPct(imp.tasa_efectiva_pct))}</b></span><span>ONAT: ${esc(fmtMoney(imp.cuba_onat?.total_cup, "CUP"))}</span></div>
+      </article>
+    </div>
+
+    <div class="fin-grid-2">
+      <section class="fin-glass-card">
+        <div class="fin-card-head">
+          <div>
+            <h3 class="fin-card-title">Cascada Ejecutiva de Rentabilidad (P&amp;L Waterfall)</h3>
+            <span class="fin-card-sub">Pase el cursor sobre cada columna para inspeccionar el impacto exacto</span>
+          </div>
+          <span class="fin-badge">NIC 1 · NCIF</span>
+        </div>
+        <div class="fin-chart-wrap"><canvas class="fin-canvas-lg" id="finCanvasWaterfall"></canvas></div>
+        <div class="fin-hover-readout" id="finWaterfallReadout"><span>Inspección interactiva P&amp;L</span><span class="fin-mono">${esc(fmtMoney(er.utilidad_despues_impuestos))}</span></div>
+      </section>
+      <section class="fin-glass-card">
+        <div class="fin-card-head">
+          <div>
+            <h3 class="fin-card-title">Diagrama Sankey de Distribución del Ingreso</h3>
+            <span class="fin-card-sub">Flujo real de cada unidad monetaria ingresada hacia costos, gastos, fisco y utilidad</span>
+          </div>
+          <span class="fin-badge">Tiempo real</span>
+        </div>
+        <div class="fin-chart-wrap"><canvas class="fin-canvas-lg" id="finCanvasSankey"></canvas></div>
+        <div class="fin-hover-readout" id="finSankeyReadout"><span>Flujo total de ingresos</span><span class="fin-mono">${esc(fmtMoney(er.ingresos))}</span></div>
+      </section>
+    </div>
+
+    <section class="fin-glass-card">
+      <div class="fin-card-head">
+        <div>
+          <h3 class="fin-card-title">Indicadores Radiales de Salud Financiera &amp; Bancarización</h3>
+          <span class="fin-card-sub">Evaluación instantánea de liquidez, margen operativo, bancarización BCC y solvencia</span>
+        </div>
+      </div>
+      <div class="fin-gauges-row">
+        <div class="fin-gauge-box">
+          <canvas class="fin-gauge-canvas" id="finGaugeLiq"></canvas>
+          <div class="fin-gauge-title">Liquidez Corriente</div>
+          <div class="fin-gauge-hint">Meta saludable ≥ 1.5x</div>
+        </div>
+        <div class="fin-gauge-box">
+          <canvas class="fin-gauge-canvas" id="finGaugeEbitda"></canvas>
+          <div class="fin-gauge-title">Margen EBITDA</div>
+          <div class="fin-gauge-hint">Meta operativa ≥ 20 %</div>
+        </div>
+        <div class="fin-gauge-box">
+          <canvas class="fin-gauge-canvas" id="finGaugeBanc"></canvas>
+          <div class="fin-gauge-title">Bancarización BCC</div>
+          <div class="fin-gauge-hint">Tesorería en cuentas digitales</div>
+        </div>
+        <div class="fin-gauge-box">
+          <canvas class="fin-gauge-canvas" id="finGaugeSolv"></canvas>
+          <div class="fin-gauge-title">Autonomía Patrimonial</div>
+          <div class="fin-gauge-hint">Patrimonio / Activo Total</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="fin-glass-card" id="finWhatIfBox">
+      <div class="fin-card-head">
+        <div>
+          <h3 class="fin-card-title">🎛️ Simulador Estratégico «What-If» (Sensibilidad de Escenarios)</h3>
+          <span class="fin-card-sub">Deslice las variables para proyectar al instante EBITDA, Tributos ONAT/NIIF y Utilidad Neta</span>
+        </div>
+        <button type="button" class="fin-btn ghost" data-fin-act="sim-reset">Restablecer 0 %</button>
+      </div>
+      <div class="fin-sim-sliders">
+        <div class="fin-slider-card">
+          <div class="fin-slider-head"><span>Volumen de Ventas</span><span class="fin-mono">${st.sim.volPct >= 0 ? "+" : ""}${esc(st.sim.volPct)} %</span></div>
+          <input type="range" min="-50" max="100" step="5" value="${esc(st.sim.volPct)}" data-sim-field="volPct" />
+        </div>
+        <div class="fin-slider-card">
+          <div class="fin-slider-head"><span>Precio Promedio</span><span class="fin-mono">${st.sim.precioPct >= 0 ? "+" : ""}${esc(st.sim.precioPct)} %</span></div>
+          <input type="range" min="-30" max="60" step="2" value="${esc(st.sim.precioPct)}" data-sim-field="precioPct" />
+        </div>
+        <div class="fin-slider-card">
+          <div class="fin-slider-head"><span>Costo Unitario</span><span class="fin-mono">${st.sim.costoPct >= 0 ? "+" : ""}${esc(st.sim.costoPct)} %</span></div>
+          <input type="range" min="-30" max="60" step="2" value="${esc(st.sim.costoPct)}" data-sim-field="costoPct" />
+        </div>
+        <div class="fin-slider-card">
+          <div class="fin-slider-head"><span>Tasa CUP / USD</span><span class="fin-mono">${esc(st.sim.tasaCup)} CUP</span></div>
+          <input type="range" min="24" max="600" step="5" value="${esc(st.sim.tasaCup)}" data-sim-field="tasaCup" />
+        </div>
+      </div>
+      <div class="fin-kpi-grid">
+        <div class="fin-holo-kpi"><div class="fin-kpi-label">Ingresos Proyectados</div><div class="fin-kpi-value">${esc(fmtMoney(simIng))}</div></div>
+        <div class="fin-holo-kpi tone-emerald"><div class="fin-kpi-label">EBITDA Proyectado</div><div class="fin-kpi-value">${esc(fmtMoney(simEbitda))}</div></div>
+        <div class="fin-holo-kpi tone-amber"><div class="fin-kpi-label">Impuesto Utilidades Proy.</div><div class="fin-kpi-value">${esc(fmtMoney(simImp))}</div></div>
+        <div class="fin-holo-kpi ${simNeta >= 0 ? "tone-emerald" : "tone-rose"}">
+          <div class="fin-kpi-label">Utilidad Libre Proyectada</div>
+          <div class="fin-kpi-value">${esc(fmtMoney(simNeta))}</div>
+          <div class="fin-kpi-meta"><span>Equivalente nacional:</span><b>${esc(fmtMoney(simNetaCup, "CUP"))}</b></div>
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+function renderCapturaInteligente() {
+  if (!st.canEdit) {
+    return `<div class="fin-glass-card">
+      <h3 class="fin-card-title">Modo Auditoría de Solo Lectura</h3>
+      <p class="fin-card-sub">Su perfil (${esc(st.userRole)}) dispone de acceso completo a Estados Financieros, Tributos, Ratios y Dossieres Firmados ECC, sin alterar asientos contables.</p>
+    </div>`;
+  }
+  const sel = st.plantillas.find((p) => p.id === st.smartSelected) || st.plantillas[0] || { id: "venta_contado", titulo: "Venta cobrada" };
+  const optsCentros = `<option value="">Centro general</option>` + st.centros.map((c) => `<option value="${esc(c.id)}">${esc(c.codigo)} · ${esc(c.nombre)}</option>`).join("");
+  const optsCuentas = `<option value="">Seleccione cuenta…</option>` + st.cuentas.filter((c) => c.activa !== 0).map((c) => `<option value="${esc(c.id)}">${esc(c.codigo)} · ${esc(c.nombre)}</option>`).join("");
+
+  const totalDebe = st.lineasManuales.reduce((a, l) => a + (Number(l.debe) || 0), 0);
+  const totalHaber = st.lineasManuales.reduce((a, l) => a + (Number(l.haber) || 0), 0);
+  const difManual = Math.abs(totalDebe - totalHaber);
+
+  return `
+    <div class="fin-tabs-nav">
+      ${[
+        ["smart", "🪄 Asistente por Tarjetas (Recomendado)"],
+        ["cmd", "⌨️ Comando Expresivo Instantáneo"],
+        ["sync", "🔄 Sincronización Automática POS y Caja"],
+        ["manual", "📒 Comprobante Multilínea Profesional"],
+      ].map(([k, l]) => `<button type="button" class="fin-tab-btn ${st.modoCaptura === k ? "on" : ""}" data-cap-mode="${esc(k)}">${esc(l)}</button>`).join("")}
+    </div>
+
+    ${st.modoCaptura === "smart" ? `
+      <section class="fin-glass-card">
+        <div class="fin-card-head">
+          <div>
+            <h3 class="fin-card-title">1 · Elija la operación comercial o financiera (Sin hojas Excel ni códigos de memoria)</h3>
+            <span class="fin-card-sub">El motor asigna automáticamente las cuentas Debe y Haber bajo NCIF Cuba y NIIF Internacional</span>
+          </div>
+        </div>
+        <div class="fin-smart-grid">
+          ${st.plantillas.map((p) => `
+            <button type="button" class="fin-smart-card ${p.id === sel.id ? "on" : ""}" data-smart-pick="${esc(p.id)}">
+              <span class="fin-smart-ico">${esc(p.icono)}</span>
+              <span class="fin-smart-title">${esc(p.titulo)}</span>
+              <span class="fin-smart-sub">${esc(p.subtitulo)}</span>
+            </button>`).join("")}
+        </div>
+        <form id="finSmartForm" class="fin-glass-card">
+          <div class="fin-card-head">
+            <h4 class="fin-card-title">2 · Complete el importe para «${esc(sel.titulo)}»</h4>
+            <span class="fin-badge ok">Partida doble automática</span>
+          </div>
+          <div class="fin-form-grid">
+            <label>Fecha<input type="date" name="fecha" class="fin-input" value="${esc(todayISO())}" required /></label>
+            <label>Importe<input type="number" name="monto" step="0.01" min="0.01" class="fin-input" placeholder="0.00" required /></label>
+            <label>Moneda de captura
+              <select name="moneda" class="fin-select">
+                <option value="USD">USD (Moneda funcional)</option>
+                <option value="CUP">CUP (Convierte con tasa operativa)</option>
+                <option value="EUR">EUR</option>
+              </select>
+            </label>
+            <label>Canal de tesorería / contrapartida
+              <select name="canal" class="fin-select">
+                <option value="banco">🏦 Banco / Pasarela Digital (Transfermóvil · EnZona · Zelle)</option>
+                <option value="caja">💵 Efectivo en Caja</option>
+                <option value="credito">📋 Crédito Comercial / Devengo (CxC · CxP · ONAT)</option>
+              </select>
+            </label>
+            <label>Centro de costo<select name="centro_id" class="fin-select">${optsCentros}</select></label>
+            <label>Concepto / Comprobante<input type="text" name="descripcion" class="fin-input" placeholder="Ej. Factura #104, lote solar…" /></label>
+          </div>
+          <div class="fin-hero-actions fin-mt-sm">
+            <button type="submit" class="fin-btn emerald">✔ Contabilizar operación ahora</button>
+            <button type="button" class="fin-btn ghost" data-fin-act="smart-preview">👁 Previsualizar asiento</button>
+          </div>
+          ${st.smartPreview ? `
+            <div class="fin-table-wrap fin-mt-sm">
+              <table class="fin-table">
+                <thead><tr><th>Código</th><th>Cuenta contable</th><th class="r">Debe</th><th class="r">Haber</th></tr></thead>
+                <tbody>${(st.smartPreview.lineas || []).map((l) => `
+                  <tr><td class="fin-mono">${esc(l.codigo)}</td><td>${esc(l.cuenta_nombre)}</td><td class="r fin-mono">${esc(fmtMoney(l.debe))}</td><td class="r fin-mono">${esc(fmtMoney(l.haber))}</td></tr>`).join("")}
+                </tbody>
+              </table>
+            </div>` : ""}
+        </form>
+      </section>
+    ` : ""}
+
+    ${st.modoCaptura === "cmd" ? `
+      <section class="fin-glass-card">
+        <div class="fin-card-head">
+          <div>
+            <h3 class="fin-card-title">⌨️ Barra de Comando Expresivo Instantáneo</h3>
+            <span class="fin-card-sub">Escriba en lenguaje natural: operación + canal (banco / caja / crédito) + monto + detalle</span>
+          </div>
+        </div>
+        <form id="finCmdForm" class="fin-cmd-box">
+          <input type="text" name="comando" id="finCmdInput" class="fin-cmd-input" value="${esc(st.cmdText)}"
+            placeholder="Ej.: venta banco 1450 Kit solar 5kW   |   nomina banco 820 Quincena   |   electricidad banco 135" required />
+          <input type="date" name="fecha" class="fin-input" value="${esc(todayISO())}" />
+          <button type="submit" class="fin-btn emerald">⚡ Ejecutar comando</button>
+        </form>
+        <div class="fin-tabs-nav">
+          ${[
+            "venta banco 1250 Venta kit fotovoltaico",
+            "nomina banco 680 Pago nómina quincenal",
+            "compra credito 2400 Reabastecimiento mercancías",
+            "electricidad banco 145 Consumo eléctrico local",
+            "deposito banco 500 Bancarización efectivo del día",
+            "aporte banco 5000 Aporte societario inicial",
+          ].map((ej) => `<button type="button" class="fin-btn ghost" data-cmd-sample="${esc(ej)}">${esc(ej)}</button>`).join("")}
         </div>
       </section>
-      <section id="tab-panel" class="fin-tab active"></section>
-      <section id="tab-asientos" class="fin-tab"></section>
-      <section id="tab-cuentas" class="fin-tab"></section>
-      <section id="tab-informes" class="fin-tab"></section>
-      <section id="tab-cuentasT" class="fin-tab"></section>
-      <section id="tab-margenes" class="fin-tab"></section>
-      <section id="tab-planificacion" class="fin-tab"></section>
-      <section id="tab-indicadores" class="fin-tab"></section>
-      <section id="tab-qr" class="fin-tab"></section>
-    </main>
-    <div id="finToast" class="fin-toast" role="status" aria-live="polite"></div>`;
+    ` : ""}
 
-/* ---------------- tablas ---------------- */
-function tabla(cols, filas, total) {
-  const head = cols.map((c) => `<th class="${c.num ? "num" : ""}">${esc(c.label)}</th>`).join("");
-  // Solo los renderizadores declarados en el código pueden producir marcado; los
-  // valores normales de la API/SQLite se escapan antes de insertarlos en el DOM.
-  const body = filas.map((f) => `<tr>${cols.map((c) => `<td class="${c.num ? "num" : ""}">${c.render ? c.render(f) : esc(f[c.key] ?? "")}</td>`).join("")}</tr>`).join("");
-  const foot = total ? `<tr class="total">${cols.map((c) => `<td class="${c.num ? "num" : ""}">${c.num ? fmt(total[c.key]) : (c.key === cols[0].key ? "TOTAL" : "")}</td>`).join("")}</tr>` : "";
-  return `<div class="card fin-table-scroll"><table class="fin-tabla"><thead><tr class="fin-tabla-header">${head}</tr></thead><tbody>${body}${foot}</tbody></table></div>`;
-}
+    ${st.modoCaptura === "sync" ? `
+      <section class="fin-glass-card">
+        <div class="fin-card-head">
+          <div>
+            <h3 class="fin-card-title">🔄 Puente Contable Automático desde Punto de Venta, Inventario y Cuadres</h3>
+            <span class="fin-card-sub">Transforma automáticamente las ventas reales, el costo de la mercancía vendida (NIC 2) y los gastos diarios de NovaGest en asientos de partida doble sin duplicar días ya sincronizados.</span>
+          </div>
+          <span class="fin-badge ok">Idempotente · Sin Excel</span>
+        </div>
+        <div class="fin-hero-actions">
+          <button type="button" class="fin-btn emerald" data-fin-act="sync-pos">🔄 Sincronizar período ${esc(st.desde)} → ${esc(st.hasta)}</button>
+        </div>
+      </section>
+    ` : ""}
 
-/* ---------------- gráficos canvas editables ---------------- */
-const COLORES = ["#6d5cff", "#00d4ff", "#16c784", "#ffb020", "#ea3943", "#ff7a59"];
-function dibujar(id, tipo, datos, opts = {}) {
-  const cv = typeof id === "string" ? $(id) : id;
-  if (!cv) return;
-  const dpr = devicePixelRatio || 1;
-  const w = cv.clientWidth, h = cv.clientHeight;
-  cv.width = w * dpr; cv.height = h * dpr;
-  const ctx = cv.getContext("2d"); ctx.scale(dpr, dpr);
-  ctx.clearRect(0, 0, w, h);
-  const ink = getComputedStyle(document.documentElement).getPropertyValue("--fin-ink").trim() || "#333";
-  const mut = getComputedStyle(document.documentElement).getPropertyValue("--fin-mut").trim() || "#888";
-  const color = opts.color || COLORES[0];
-  const pad = 34;
-  const series = datos.series || [{ nombre: opts.nombre || "Serie", valores: datos.valores, etiquetas: datos.etiquetas }];
-  if (tipo === "gauge") return gauge(ctx, w, h, datos.valor, datos.max || 100, color, ink);
-  if (tipo === "pie" || tipo === "dona") return pie(ctx, w, h, series[0], color, ink, tipo === "dona");
-  if (tipo === "radar") return radar(ctx, w, h, series, ink);
-  if (tipo === "heatmap") return heat(ctx, w, h, datos, ink, mut);
-  const todas = series.flatMap((s) => s.valores);
-  const max = Math.max(...todas, 1), min = Math.min(0, ...todas);
-  const X = (i, n) => pad + (i * (w - pad * 2)) / Math.max(1, n - 1);
-  const Y = (v) => h - pad - ((v - min) * (h - pad * 2)) / (max - min || 1);
-  ctx.strokeStyle = mut; ctx.globalAlpha = .35; ctx.lineWidth = 1;
-  for (let g = 0; g <= 4; g++) { const y = Y(min + ((max - min) * g) / 4); ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(w - pad, y); ctx.stroke(); }
-  ctx.globalAlpha = 1; ctx.fillStyle = mut; ctx.font = "10px system-ui"; ctx.textAlign = "center";
-  (series[0].etiquetas || []).forEach((e, i) => ctx.fillText(String(e), X(i, series[0].etiquetas.length), h - 10));
-  series.forEach((s, si) => {
-    const c = s.color || COLORES[si % COLORES.length];
-    ctx.strokeStyle = c; ctx.fillStyle = c; ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    s.valores.forEach((v, i) => (i ? ctx.lineTo(X(i, s.valores.length), Y(v)) : ctx.moveTo(X(i, s.valores.length), Y(v))));
-    if (tipo === "line" || tipo === "area") { if (tipo === "area") { ctx.save(); ctx.lineTo(X(s.valores.length - 1, s.valores.length), h - pad); ctx.lineTo(pad, h - pad); ctx.closePath(); const g = ctx.createLinearGradient(0, 0, 0, h); g.addColorStop(0, c + "aa"); g.addColorStop(1, c + "11"); ctx.fillStyle = g; ctx.fill(); ctx.restore(); ctx.beginPath(); s.valores.forEach((v, i) => (i ? ctx.lineTo(X(i, s.valores.length), Y(v)) : ctx.moveTo(X(i, s.valores.length), Y(v)))); } ctx.stroke(); }
-    if (tipo === "bar") { const bw = (w - pad * 2) / s.valores.length * 0.7; s.valores.forEach((v, i) => { ctx.fillRect(X(i, s.valores.length) - bw / 2, Y(v), bw, h - pad - Y(v)); }); }
-    if (tipo === "waterfall") { let ac = 0; s.valores.forEach((v, i) => { const y1 = Y(ac), y2 = Y(ac + v); ctx.fillRect(X(i, s.valores.length) - 12, Math.min(y1, y2), 24, Math.abs(y2 - y1)); ac += v; }); }
-    if (tipo === "scatter") { s.valores.forEach((v, i) => { ctx.beginPath(); ctx.arc(X(i, s.valores.length), Y(v), 4, 0, 7); ctx.fill(); }); }
-  });
-}
-function gauge(ctx, w, h, valor, max, color, ink) {
-  const cx = w / 2, cy = h * 0.75, r = Math.min(w, h) * 0.42;
-  ctx.lineWidth = 14; ctx.lineCap = "round";
-  ctx.strokeStyle = "#8882"; ctx.beginPath(); ctx.arc(cx, cy, r, Math.PI, 0); ctx.stroke();
-  ctx.strokeStyle = color; ctx.beginPath(); ctx.arc(cx, cy, r, Math.PI, Math.PI + (Math.min(valor, max) / max) * Math.PI); ctx.stroke();
-  ctx.fillStyle = ink; ctx.font = "bold 22px system-ui"; ctx.textAlign = "center";
-  ctx.fillText(fmt(valor), cx, cy - 8);
-}
-function pie(ctx, w, h, s, color, ink, dona) {
-  const cx = w / 2, cy = h / 2, r = Math.min(w, h) * 0.38, tot = s.valores.reduce((a, b) => a + b, 0) || 1;
-  let a = -Math.PI / 2;
-  s.valores.forEach((v, i) => { const a2 = a + (v / tot) * Math.PI * 2; ctx.fillStyle = COLORES[i % COLORES.length]; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, a, a2); ctx.fill(); a = a2; });
-  if (dona) { ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--fin-card") || "#fff"; ctx.beginPath(); ctx.arc(cx, cy, r * 0.6, 0, 7); ctx.fill(); }
-  ctx.fillStyle = ink; ctx.font = "11px system-ui"; ctx.textAlign = "left";
-  s.etiquetas.forEach((e, i) => ctx.fillText(`${e}: ${fmt(s.valores[i])}`, 10, h - 12 - (s.etiquetas.length - 1 - i) * 14));
-}
-function radar(ctx, w, h, series, ink) {
-  const cx = w / 2, cy = h / 2, r = Math.min(w, h) * 0.35, n = series[0].etiquetas.length;
-  const P = (i, v, max) => [cx + (r * v) / max * Math.cos(-Math.PI / 2 + (i * 2 * Math.PI) / n), cy + (r * v) / max * Math.sin(-Math.PI / 2 + (i * 2 * Math.PI) / n)];
-  const max = Math.max(...series.flatMap((s) => s.valores), 1);
-  ctx.strokeStyle = "#8884";
-  for (let g = 1; g <= 3; g++) { ctx.beginPath(); for (let i = 0; i <= n; i++) { const [x, y] = P(i % n, (max * g) / 3, max); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } ctx.stroke(); }
-  series.forEach((s, si) => { ctx.strokeStyle = COLORES[si % COLORES.length]; ctx.fillStyle = COLORES[si % COLORES.length] + "44"; ctx.beginPath(); s.valores.forEach((v, i) => { const [x, y] = P(i, v, max); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.closePath(); ctx.fill(); ctx.stroke(); });
-}
-function heat(ctx, w, h, datos, ink, mut) {
-  const celdas = datos.celdas || [], cols = datos.cols || 7, filas = Math.ceil(celdas.length / cols) || 1;
-  const cw = (w - 60) / cols, ch = (h - 40) / filas, max = Math.max(...celdas.map((c) => c.v), 1);
-  celdas.forEach((c, i) => { const x = 50 + (i % cols) * cw, y = 20 + Math.floor(i / cols) * ch; ctx.fillStyle = `rgba(109,92,255,${0.08 + (c.v / max) * 0.92})`; ctx.fillRect(x + 1, y + 1, cw - 2, ch - 2); });
+    ${st.modoCaptura === "manual" ? `
+      <form id="finManualForm" class="fin-glass-card">
+        <div class="fin-card-head">
+          <div>
+            <h3 class="fin-card-title">📒 Comprobante de Diario Multilínea (Partida Doble Completa)</h3>
+            <span class="fin-card-sub">Para contadores y cierres complejos con múltiples centros de costo</span>
+          </div>
+          <span class="fin-badge ${difManual < 0.01 && totalDebe > 0 ? "ok" : "warn"}">
+            Debe ${esc(fmtMoney(totalDebe))} · Haber ${esc(fmtMoney(totalHaber))} ${difManual < 0.01 && totalDebe > 0 ? "✔ Cuadrado" : ""}
+          </span>
+        </div>
+        <div class="fin-form-grid fin-mb-sm">
+          <label>Fecha<input type="date" name="fecha" class="fin-input" value="${esc(todayISO())}" required /></label>
+          <label>Referencia / Comprobante<input type="text" name="referencia" class="fin-input" placeholder="Ej. COMP-001" /></label>
+          <label>Descripción general<input type="text" name="descripcion" class="fin-input" placeholder="Glosa del asiento contable" required /></label>
+        </div>
+        <div class="fin-table-wrap">
+          <table class="fin-table">
+            <thead><tr><th>Cuenta contable</th><th>Centro de costo</th><th class="r">Debe (USD)</th><th class="r">Haber (USD)</th><th></th></tr></thead>
+            <tbody>
+              ${st.lineasManuales.map((ln, idx) => `
+                <tr>
+                  <td><select class="fin-select" data-ln-idx="${idx}" data-ln-key="cuenta_id">${optsCuentas.replace(`value="${esc(ln.cuenta_id)}"`, `value="${esc(ln.cuenta_id)}" selected`)}</select></td>
+                  <td><select class="fin-select" data-ln-idx="${idx}" data-ln-key="centro_id">${optsCentros.replace(`value="${esc(ln.centro_id)}"`, `value="${esc(ln.centro_id)}" selected`)}</select></td>
+                  <td class="r"><input type="number" step="0.01" min="0" class="fin-input fin-mono" data-ln-idx="${idx}" data-ln-key="debe" value="${esc(ln.debe)}" placeholder="0.00" /></td>
+                  <td class="r"><input type="number" step="0.01" min="0" class="fin-input fin-mono" data-ln-idx="${idx}" data-ln-key="haber" value="${esc(ln.haber)}" placeholder="0.00" /></td>
+                  <td>${st.lineasManuales.length > 2 ? `<button type="button" class="fin-btn-mini" data-del-ln="${idx}">✕</button>` : ""}</td>
+                </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>
+        <div class="fin-hero-actions fin-mt-sm">
+          <button type="button" class="fin-btn ghost" data-fin-act="add-ln">＋ Añadir línea</button>
+          <button type="submit" class="fin-btn emerald">✔ Guardar comprobante contable</button>
+        </div>
+      </form>
+    ` : ""}
+  `;
 }
 
-/** Envoltura de gráfico con controles de edición (tipo, color, serie). */
-function chartCard(titulo, datos, opts = {}) {
-  const id = "cv" + Math.random().toString(36).slice(2, 9);
-  const tipos = opts.tipos || ["bar", "line", "area", "pie", "waterfall", "scatter", "radar", "gauge"];
-  const colorInicial = /^#[0-9a-fA-F]{6}$/.test(opts.color || "") ? opts.color : COLORES[0];
-  const wrap = document.createElement("div");
-  wrap.className = "card fin-chart-wrap";
-  wrap.innerHTML = `<div class="fin-chart-bar">
-      <strong>${esc(titulo)}</strong>
-      <select class="sel-tipo">${tipos.map((t) => `<option ${t === (opts.tipo || "bar") ? "selected" : ""}>${t}</option>`).join("")}</select>
-      <input type="color" class="sel-color" value="${colorInicial}" title="Color" />
-    </div><canvas class="fin-chart" id="${id}"></canvas>`;
-  requestAnimationFrame(() => {
-    const paint = () => dibujar(id, wrap.querySelector(".sel-tipo").value, datos, { color: wrap.querySelector(".sel-color").value, nombre: opts.nombre });
-    wrap.querySelector(".sel-tipo").onchange = paint;
-    wrap.querySelector(".sel-color").oninput = paint;
-    paint();
-  });
-  return wrap;
-}
+function renderEstadosFinancieros() {
+  const d = st.dossier;
+  if (!d) return `<div class="fin-glass-card"><p>Cargando estados financieros…</p></div>`;
+  const bg = d.balance || {};
+  const er = d.resultados || {};
+  const fe = d.flujo_efectivo || {};
+  const pc = d.patrimonio_cambios || {};
+  const sello = d.sello_ecc || {};
 
-/* ---------------- exportación ---------------- */
-async function exportar(formato) {
-  const tab = $("#tabs button.active")?.dataset.tab || "panel";
-  if (formato === "pdf") { window.print(); return; }
-  const cont = $("#tab-" + tab);
-  const filas = $$("#tab-" + tab + " table.fin-tabla tr", R).map((tr) => $$("td,th", tr).map((c) => c.textContent.trim()));
-  if (formato === "docx") { // Word abre HTML con extensión .doc
-    const html = `<html><head><meta charset="utf-8"></head><body><h1>NovaGest · ${tab}</h1>${cont.innerHTML}</body></html>`;
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([html], { type: "application/msword" }));
-    a.download = `novagest-${tab}.doc`; a.click(); return;
+  const navSub = `
+    <div class="fin-tabs-nav">
+      ${[
+        ["balance", "🏛️ Situación Financiera (Balance General)"],
+        ["resultados", "📈 Estado de Resultados + 5 Elementos NCIF"],
+        ["flujo", "💧 Flujo de Efectivo (NIC 7 / NCIF)"],
+        ["patrimonio", "💎 Cambios en el Patrimonio & Reserva"],
+        ["comprobacion", "⚖️ Balance de Comprobación & Mayor"],
+      ].map(([k, l]) => `<button type="button" class="fin-tab-btn ${st.subEstado === k ? "on" : ""}" data-sub-estado="${esc(k)}">${esc(l)}</button>`).join("")}
+    </div>`;
+
+  let cuerpo = "";
+  if (st.subEstado === "balance") {
+    const filasBloque = (lista) => (lista || []).map((c) => `
+      <tr><td class="fin-mono">${esc(c.codigo)}</td><td>${esc(c.nombre)}</td><td class="r fin-mono">${esc(fmtMoney(c.saldo_presentacion))}</td></tr>
+    `).join("") || `<tr><td colspan="3" class="fin-card-sub">Sin saldo en este rubro.</td></tr>`;
+
+    cuerpo = `
+      <div class="fin-card-head">
+        <div>
+          <h3 class="fin-card-title">Estado de Situación Financiera Clasificado (NIC 1 / NCIF Cuba)</h3>
+          <span class="fin-card-sub">Saldos acumulados históricos al cierre ${esc(d.hasta)} · Ecuación patrimonial verificada</span>
+        </div>
+        <span class="fin-badge ${bg.cuadra ? "ok" : "bad"}">${bg.cuadra ? "✔ Activo = Pasivo + Patrimonio" : `Descuadre: ${fmtMoney(bg.diferencia)}`}</span>
+      </div>
+      <div class="fin-grid-2">
+        <div class="fin-glass-card">
+          <h4 class="fin-card-title">ACTIVOS</h4>
+          <div class="fin-table-wrap">
+            <table class="fin-table">
+              <thead><tr><th>Código</th><th>Activo Corriente</th><th class="r">Importe</th></tr></thead>
+              <tbody>${filasBloque(bg.activos_corrientes)}
+                <tr class="tot-row"><td colspan="2">Subtotal Activo Corriente</td><td class="r fin-mono">${esc(fmtMoney(bg.total_activos_corrientes))}</td></tr>
+              </tbody>
+              <thead><tr><th>Código</th><th>Activo No Corriente</th><th class="r">Importe</th></tr></thead>
+              <tbody>${filasBloque(bg.activos_no_corrientes)}
+                <tr class="tot-row"><td colspan="2">Subtotal Activo No Corriente</td><td class="r fin-mono">${esc(fmtMoney(bg.total_activos_no_corrientes))}</td></tr>
+                <tr class="tot-row"><td colspan="2">TOTAL ACTIVOS</td><td class="r fin-mono">${esc(fmtMoney(bg.total_activos))}</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="fin-glass-card">
+          <h4 class="fin-card-title">PASIVOS Y PATRIMONIO NETO</h4>
+          <div class="fin-table-wrap">
+            <table class="fin-table">
+              <thead><tr><th>Código</th><th>Pasivo Corriente y No Corriente</th><th class="r">Importe</th></tr></thead>
+              <tbody>
+                ${filasBloque([...(bg.pasivos_corrientes || []), ...(bg.pasivos_no_corrientes || [])])}
+                <tr class="tot-row"><td colspan="2">TOTAL PASIVOS</td><td class="r fin-mono">${esc(fmtMoney(bg.total_pasivos))}</td></tr>
+              </tbody>
+              <thead><tr><th>Código</th><th>Patrimonio Neto</th><th class="r">Importe</th></tr></thead>
+              <tbody>
+                ${filasBloque(bg.patrimonio_cuentas)}
+                <tr><td class="fin-mono">3103*</td><td>Resultados acumulados períodos previos</td><td class="r fin-mono">${esc(fmtMoney(bg.utilidades_retenidas_previas))}</td></tr>
+                <tr><td class="fin-mono">RES-EJ</td><td>Utilidad / Resultado del período actual</td><td class="r fin-mono">${esc(fmtMoney(bg.utilidad_ejercicio))}</td></tr>
+                <tr class="tot-row"><td colspan="2">TOTAL PATRIMONIO NETO</td><td class="r fin-mono">${esc(fmtMoney(bg.total_patrimonio))}</td></tr>
+                <tr class="tot-row"><td colspan="2">TOTAL PASIVO + PATRIMONIO</td><td class="r fin-mono">${esc(fmtMoney(bg.total_pasivos_patrimonio))}</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>`;
+  } else if (st.subEstado === "resultados") {
+    const maxElem = Math.max(1, ...(er.elementos_gasto_ncif || []).map((e) => Number(e.monto) || 0));
+    cuerpo = `
+      <div class="fin-grid-2">
+        <div class="fin-glass-card">
+          <div class="fin-card-head">
+            <h3 class="fin-card-title">Estado de Rendimiento Financiero (NIIF / NCIF)</h3>
+            <span class="fin-badge">${esc(d.desde)} → ${esc(d.hasta)}</span>
+          </div>
+          <div class="fin-table-wrap">
+            <table class="fin-table">
+              <tbody>
+                <tr><td><b>(+) Ingresos Operacionales</b></td><td class="r fin-mono"><b>${esc(fmtMoney(er.ingresos))}</b></td></tr>
+                <tr><td>(−) Costo de Ventas (NIC 2)</td><td class="r fin-mono">${esc(fmtMoney(-er.costos))}</td></tr>
+                <tr class="tot-row"><td>= UTILIDAD BRUTA (${esc(fmtPct(er.margen_bruto_pct))})</td><td class="r fin-mono">${esc(fmtMoney(er.utilidad_bruta))}</td></tr>
+                <tr><td>(−) Gastos Operativos y Administrativos</td><td class="r fin-mono">${esc(fmtMoney(-er.gastos_operativos_caja))}</td></tr>
+                <tr class="tot-row"><td>= EBITDA (${esc(fmtPct(er.margen_ebitda_pct))})</td><td class="r fin-mono">${esc(fmtMoney(er.ebitda))}</td></tr>
+                <tr><td>(−) Depreciación y Amortización</td><td class="r fin-mono">${esc(fmtMoney(-er.depreciacion_amortizacion))}</td></tr>
+                <tr><td>= EBIT (Resultado de Explotación)</td><td class="r fin-mono">${esc(fmtMoney(er.ebit))}</td></tr>
+                <tr><td>(−) Gastos Financieros y Bancarios</td><td class="r fin-mono">${esc(fmtMoney(-er.gastos_financieros))}</td></tr>
+                <tr class="tot-row"><td>= UTILIDAD ANTES DE IMPUESTOS</td><td class="r fin-mono">${esc(fmtMoney(er.utilidad))}</td></tr>
+                <tr><td>(−) Provisión Impuesto s/ Utilidades (${esc(d.perfil?.utilidades_pct || 35)} %)</td><td class="r fin-mono">${esc(fmtMoney(-er.impuesto_utilidades_estimado))}</td></tr>
+                <tr class="tot-row"><td>= UTILIDAD NETA DISPONIBLE</td><td class="r fin-mono">${esc(fmtMoney(er.utilidad_despues_impuestos))}</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="fin-glass-card">
+          <div class="fin-card-head">
+            <h3 class="fin-card-title">🇨🇺 Anexo Oficial: Gastos por los 5 Elementos (NCIF Cuba)</h3>
+            <span class="fin-badge">MFP · ONAT</span>
+          </div>
+          <div class="fin-table-wrap">
+            <table class="fin-table">
+              <thead><tr><th>Cód.</th><th>Elemento del Gasto</th><th>Peso</th><th class="r">Importe</th></tr></thead>
+              <tbody>
+                ${(er.elementos_gasto_ncif || []).map((e) => `
+                  <tr>
+                    <td class="fin-mono">${esc(e.codigo)}</td>
+                    <td>${esc(e.nombre)}</td>
+                    <td><progress class="fin-prog" max="${esc(maxElem)}" value="${esc(Math.max(0, Number(e.monto) || 0))}"></progress></td>
+                    <td class="r fin-mono">${esc(fmtMoney(e.monto))}</td>
+                  </tr>`).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>`;
+  } else if (st.subEstado === "flujo") {
+    cuerpo = `
+      <div class="fin-glass-card">
+        <div class="fin-card-head">
+          <div>
+            <h3 class="fin-card-title">Estado de Flujos de Efectivo (NIC 7 / NCIF) y Conciliación Bancaria</h3>
+            <span class="fin-card-sub">Clasificación directa en actividades de Operación, Inversión y Financiación</span>
+          </div>
+          <span class="fin-badge ${fe.conciliado ? "ok" : "warn"}">${fe.conciliado ? "✔ Tesorería Conciliada" : "Revisar"}</span>
+        </div>
+        <div class="fin-table-wrap">
+          <table class="fin-table">
+            <tbody>
+              <tr><td>Cobros operativos por ventas y clientes</td><td class="r fin-mono">${esc(fmtMoney(fe.operacion?.cobros_operativos))}</td></tr>
+              <tr><td>Pagos operativos a proveedores, salarios, servicios y tributos</td><td class="r fin-mono">${esc(fmtMoney(fe.operacion?.pagos_operativos))}</td></tr>
+              <tr class="tot-row"><td>1 · Flujo Neto de Actividades de Operación</td><td class="r fin-mono">${esc(fmtMoney(fe.operacion?.flujo_neto))}</td></tr>
+              <tr class="tot-row"><td>2 · Flujo Neto de Actividades de Inversión (CAPEX)</td><td class="r fin-mono">${esc(fmtMoney(fe.inversion?.flujo_neto))}</td></tr>
+              <tr class="tot-row"><td>3 · Flujo Neto de Actividades de Financiación (Capital y Deuda LP)</td><td class="r fin-mono">${esc(fmtMoney(fe.financiacion?.flujo_neto))}</td></tr>
+              <tr><td>Variación Neta de Efectivo y Equivalentes (1 + 2 + 3)</td><td class="r fin-mono"><b>${esc(fmtMoney(fe.variacion_neta))}</b></td></tr>
+              <tr><td>(+) Efectivo y Equivalentes al Inicio del Período</td><td class="r fin-mono">${esc(fmtMoney(fe.efectivo_inicial))}</td></tr>
+              <tr class="tot-row"><td>= EFECTIVO Y EQUIVALENTES AL CIERRE (${esc(fmtPct(fe.indice_bancarizacion_pct))} Bancarizado)</td><td class="r fin-mono">${esc(fmtMoney(fe.efectivo_final))}</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>`;
+  } else if (st.subEstado === "patrimonio") {
+    cuerpo = `
+      <div class="fin-grid-2">
+        <div class="fin-glass-card">
+          <h3 class="fin-card-title">Estado de Cambios en el Patrimonio Neto</h3>
+          <div class="fin-table-wrap">
+            <table class="fin-table">
+              <tbody>
+                <tr><td>Capital Social / Patrimonio Aportado (3101*)</td><td class="r fin-mono">${esc(fmtMoney(pc.capital_aportado))}</td></tr>
+                <tr><td>Reserva Legal y Estatutaria Acumulada (3102*)</td><td class="r fin-mono">${esc(fmtMoney(pc.reservas_acumuladas))}</td></tr>
+                <tr><td>Resultados Acumulados Ejercicios Anteriores</td><td class="r fin-mono">${esc(fmtMoney(pc.resultados_acumulados_previos))}</td></tr>
+                <tr><td>(+) Resultado del Ejercicio Actual</td><td class="r fin-mono">${esc(fmtMoney(pc.utilidad_ejercicio))}</td></tr>
+                <tr><td>(−) Extracciones de Socios / Dividendos (3104*)</td><td class="r fin-mono">${esc(fmtMoney(pc.extracciones_dividendos))}</td></tr>
+                <tr class="tot-row"><td>PATRIMONIO NETO AL CIERRE</td><td class="r fin-mono">${esc(fmtMoney(pc.patrimonio_final))}</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="fin-glass-card">
+          <h3 class="fin-card-title">${esc(st.fondo?.titulo_normativo || "Reserva Legal e Inversión")}</h3>
+          <div class="fin-table-wrap">
+            <table class="fin-table">
+              <tbody>
+                <tr><td>Ingresos del período</td><td class="r fin-mono">${esc(fmtMoney(st.fondo?.ingresos))}</td></tr>
+                <tr><td>Egresos operativos y costos</td><td class="r fin-mono">${esc(fmtMoney(st.fondo?.egresos))}</td></tr>
+                <tr><td>Inversión aplicada en activos no corrientes (CAPEX)</td><td class="r fin-mono">${esc(fmtMoney(st.fondo?.inversion_activos))}</td></tr>
+                <tr class="tot-row"><td>Variación Neta del Fondo</td><td class="r fin-mono">${esc(fmtMoney(st.fondo?.variacion_fondo))}</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>`;
+  } else {
+    const filasBalanza = (st.balanza?.filas || []).filter((f) => Math.abs(f.debe) > 0 || Math.abs(f.haber) > 0 || Math.abs(f.saldo_final) > 0);
+    cuerpo = `
+      <div class="fin-glass-card">
+        <div class="fin-card-head">
+          <h3 class="fin-card-title">Balance de Comprobación de Sumas y Saldos</h3>
+          <span class="fin-badge ${st.balanza?.cuadre?.cuadra ? "ok" : "bad"}">
+            Debe ${esc(fmtMoney(st.balanza?.cuadre?.debe))} = Haber ${esc(fmtMoney(st.balanza?.cuadre?.haber))}
+          </span>
+        </div>
+        <div class="fin-table-wrap">
+          <table class="fin-table">
+            <thead><tr><th>Código</th><th>Cuenta</th><th>Naturaleza</th><th class="r">Saldo Inicial</th><th class="r">Debe</th><th class="r">Haber</th><th class="r">Saldo Final</th></tr></thead>
+            <tbody>
+              ${filasBalanza.map((f) => `
+                <tr>
+                  <td class="fin-mono">${esc(f.codigo)}</td>
+                  <td><button type="button" class="fin-btn-mini" data-ver-mayor="${esc(f.cuenta_id)}">${esc(f.nombre)}</button></td>
+                  <td>${esc(f.naturaleza)}</td>
+                  <td class="r fin-mono">${esc(fmtMoney(f.saldo_inicial))}</td>
+                  <td class="r fin-mono">${esc(fmtMoney(f.debe))}</td>
+                  <td class="r fin-mono">${esc(fmtMoney(f.haber))}</td>
+                  <td class="r fin-mono"><b>${esc(fmtMoney(f.saldo_final))}</b></td>
+                </tr>`).join("") || `<tr><td colspan="7" class="fin-card-sub">Sin movimientos contabilizados en el rango.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+        ${st.mayor ? `
+          <div class="fin-mt-sm">
+            <h4 class="fin-card-title">Libro Mayor · ${esc(st.mayor.cuenta?.codigo)} ${esc(st.mayor.cuenta?.nombre)} (Saldo final: ${esc(fmtMoney(st.mayor.saldo_final))})</h4>
+            <div class="fin-table-wrap">
+              <table class="fin-table">
+                <thead><tr><th>Fecha</th><th>Asiento</th><th>Descripción</th><th class="r">Debe</th><th class="r">Haber</th><th class="r">Saldo</th></tr></thead>
+                <tbody>
+                  ${(st.mayor.lineas || []).map((l) => `
+                    <tr><td>${esc(l.fecha)}</td><td class="fin-mono">#${esc(l.asiento_id)}</td><td>${esc(l.descripcion)}</td>
+                    <td class="r fin-mono">${esc(fmtMoney(l.debe))}</td><td class="r fin-mono">${esc(fmtMoney(l.haber))}</td><td class="r fin-mono">${esc(fmtMoney(l.saldo))}</td></tr>`).join("")}
+                </tbody>
+              </table>
+            </div>
+          </div>` : ""}
+      </div>`;
   }
-  const XLSX = await import("../vendor/xlsx.full.min.js");
-  const ws = XLSX.utils.aoa_to_sheet(filas.length ? filas : [["Sin datos"]]);
-  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, tab);
-  XLSX.writeFile(wb, `novagest-${tab}.xlsx`);
+
+  return `
+    ${navSub}
+    ${cuerpo}
+    <footer class="fin-ecc-footer">
+      <div>
+        <b>🔐 Sello Criptográfico Oficial NovaGest ECC (${esc(sello.algoritmo || "ECDSA-P256-SHA256")})</b>
+        <div class="fin-card-sub">Curva ${esc(sello.curva || "secp256r1")} · Huella SHA-256: <span class="fin-mono">${esc((sello.sha256 || "").slice(0, 32))}…</span></div>
+      </div>
+      <div class="fin-mono fin-badge ok">Emitido ${esc(sello.emitidoIso || "")}</div>
+    </footer>
+  `;
 }
 
-/* ---------------- vistas (pestañas) ---------------- */
-async function loadPanel() {
-  const el = $("#tab-panel"); el.innerHTML = "<p class='card'>Cargando…</p>";
-  const [er, bg, pe] = await Promise.all([api("/fin/estado-resultados" + qs()), api("/fin/balance-general" + qs()), api("/fin/punto-equilibrio" + qs({ precio: 100, cvu: 60 }))]);
-  const k = (t, v, d) => `<div class="kpi"><h3>${t}</h3><div class="v">${fmt(v)}</div><p>${d}</p></div>`;
-  el.innerHTML = `<div class="fin-grid">
-      ${k("Ingresos", er.ingresos, "Estado de resultados del período")}
-      ${k("Utilidad neta", er.utilidad, "Ingresos − costos − gastos")}
-      ${k("Total activos", bg.activos, bg.cuadra ? '<span class="ok">Balance cuadra</span>' : '<span class="bad">No cuadra</span>')}
-      ${k("Punto de equilibrio", pe.peb_moneda, "En ventas para cubrir costos fijos")}
-    </div>`;
-  el.appendChild(chartCard("Evolución del resultado", {
-    etiquetas: (er.evolucion || []).map((e) => e.periodo),
-    series: [{ nombre: "Ingresos", valores: (er.evolucion || []).map((e) => e.ingresos) },
-             { nombre: "Utilidad", valores: (er.evolucion || []).map((e) => e.utilidad) }],
-  }));
-  el.appendChild(chartCard("Composición del período", {
-    etiquetas: ["Ingresos", "Costos", "Gastos", "Utilidad"],
-    valores: [er.ingresos, er.costos, er.gastos, er.utilidad],
-  }, { tipos: ["pie", "dona", "bar"], tipo: "dona" }));
-}
+function renderImpuestosYBancarizacion() {
+  const d = st.dossier;
+  const perfil = d?.perfil || {};
+  const imp = d?.impuestos || {};
+  const cuba = imp.cuba_onat || {};
+  const intl = imp.internacional_niif || {};
+  const fe = d?.flujo_efectivo || {};
 
-async function loadAsientos() {
-  const el = $("#tab-asientos");
-  const [a, c, ce] = await Promise.all([api("/fin/asientos" + qs()), api("/fin/cuentas"), api("/fin/centros")]);
-  const optsC = c.cuentas.map((x) => `<option value="${x.id}">${esc(x.codigo)} · ${esc(x.nombre)}</option>`).join("");
-  const optsCe = ce.centros.map((x) => `<option value="${x.id}">${esc(x.nombre)}</option>`).join("");
-  el.innerHTML = `
-    <div class="card fin-form">
-      <h2>Nuevo asiento</h2>
-      <div class="fila"><label>Fecha <input type="date" id="naFecha" /></label><label>Descripción <input id="naDesc" placeholder="Ej. Venta del día" /></label></div>
-      <div class="fin-lineas" id="naLineas"></div>
-      <div><button class="fin-btn ghost" id="naAdd">+ línea</button></div>
-      <p id="naCuadre"></p>
-      <button class="fin-btn primary" id="naGuardar">Guardar asiento</button>
+  return `
+    <div class="fin-grid-2">
+      <section class="fin-glass-card">
+        <div class="fin-card-head">
+          <div>
+            <h3 class="fin-card-title">🇨🇺 Liquidación Tributaria Cuba · Ley 113 ONAT &amp; Bancarización BCC</h3>
+            <span class="fin-card-sub">${esc(perfil.entidad_info?.regimen || "")}</span>
+          </div>
+          <span class="fin-badge warn">Tasa ${esc(cuba.tasa_conversion_cup || perfil.tasa_operativa)} CUP/USD</span>
+        </div>
+        <div class="fin-table-wrap">
+          <table class="fin-table">
+            <thead><tr><th>Párrafo ONAT</th><th>Tributo / Contribución</th><th>Calendario</th><th class="r">USD</th><th class="r">Equivalente CUP</th></tr></thead>
+            <tbody>
+              ${(cuba.conceptos || []).map((c) => `
+                <tr>
+                  <td class="fin-mono">${esc(c.codigo)}</td>
+                  <td>${esc(c.concepto)}</td>
+                  <td class="fin-card-sub">${esc(c.periodicidad)}</td>
+                  <td class="r fin-mono">${esc(fmtMoney(c.monto))}</td>
+                  <td class="r fin-mono">${esc(fmtMoney(c.monto_cup, "CUP"))}</td>
+                </tr>`).join("")}
+              <tr class="tot-row">
+                <td colspan="3">TOTAL OBLIGACIÓN ESTIMADA ONAT</td>
+                <td class="r fin-mono">${esc(fmtMoney(cuba.total_usd))}</td>
+                <td class="r fin-mono">${esc(fmtMoney(cuba.total_cup, "CUP"))}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="fin-ecc-footer">
+          <span>🏦 <b>Índice de Bancarización BCC:</b> ${esc(fmtPct(fe.indice_bancarizacion_pct))} en cuentas bancarias/pasarelas digitales</span>
+          <span class="fin-badge ${(fe.indice_bancarizacion_pct || 0) >= 70 ? "ok" : "warn"}">Umbral caja: ${esc(perfil.bancarizacion_umbral_cup || 5000)} CUP</span>
+        </div>
+      </section>
+
+      <section class="fin-glass-card">
+        <div class="fin-card-head">
+          <div>
+            <h3 class="fin-card-title">🌐 Liquidación Internacional · IVA &amp; Impuesto Sociedades (NIIF)</h3>
+            <span class="fin-card-sub">Cálculo simultáneo para filiales internacionales o régimen comparativo</span>
+          </div>
+          <span class="fin-badge">IFRS / VAT</span>
+        </div>
+        <div class="fin-table-wrap">
+          <table class="fin-table">
+            <thead><tr><th>Código</th><th>Concepto Fiscal</th><th>Frecuencia</th><th class="r">Importe</th></tr></thead>
+            <tbody>
+              ${(intl.conceptos || []).map((c) => `
+                <tr><td class="fin-mono">${esc(c.codigo)}</td><td>${esc(c.concepto)}</td><td class="fin-card-sub">${esc(c.periodicidad)}</td><td class="r fin-mono">${esc(fmtMoney(c.monto))}</td></tr>`).join("")}
+              <tr class="tot-row"><td colspan="3">TOTAL COMPROMISO INTERNACIONAL</td><td class="r fin-mono">${esc(fmtMoney(intl.total))}</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        ${st.canEdit ? `
+          <form id="finPerfilForm" class="fin-mt-sm">
+            <h4 class="fin-card-title fin-mb-sm">⚙️ Configurar Perfil Normativo y Tasas Impositivas</h4>
+            <div class="fin-form-grid">
+              <label>Marco Normativo
+                <select name="marco" class="fin-select">
+                  ${[["DUAL", "Dual (Cuba NCIF + NIIF Global)"], ["CUBA_NCIF", "Nacional Cuba (NCIF · ONAT · BCC)"], ["NIIF_GLOBAL", "Internacional (NIIF / IFRS)"]].map(([k, l]) => `<option value="${k}" ${perfil.marco === k ? "selected" : ""}>${esc(l)}</option>`).join("")}
+                </select>
+              </label>
+              <label>Tipo de Entidad
+                <select name="tipo_entidad" class="fin-select">
+                  ${[
+                    ["MIPYME_PRIVADA", "MIPYME Privada (S.R.L. · Cuba)"],
+                    ["TCP", "Trabajador por Cuenta Propia (TCP · Cuba)"],
+                    ["CNA", "Cooperativa No Agropecuaria (CNA)"],
+                    ["EMPRESA_ESTATAL", "Empresa Estatal / MIPYME Estatal"],
+                    ["SOCIEDAD_MERCANTIL", "Sociedad Mercantil Internacional (LLC / S.A.)"],
+                    ["AUTONOMO_PROFESIONAL", "Autónomo / Profesional Internacional"],
+                  ].map(([k, l]) => `<option value="${k}" ${perfil.tipo_entidad === k ? "selected" : ""}>${esc(l)}</option>`).join("")}
+                </select>
+              </label>
+              <label>Tasa Operativa CUP/USD<input type="number" step="0.01" name="tasa_operativa" class="fin-input" value="${esc(perfil.tasa_operativa ?? 320)}" /></label>
+              <label>Tasa Oficial BCC CUP/USD<input type="number" step="0.01" name="tasa_oficial" class="fin-input" value="${esc(perfil.tasa_oficial ?? 120)}" /></label>
+              <label>Imp. Ventas ONAT (%)<input type="number" step="0.1" name="impuesto_ventas_pct" class="fin-input" value="${esc(perfil.impuesto_ventas_pct ?? 10)}" /></label>
+              <label>Imp. Utilidades / ISR (%)<input type="number" step="0.1" name="utilidades_pct" class="fin-input" value="${esc(perfil.utilidades_pct ?? 35)}" /></label>
+              <label>Seguridad Social (%)<input type="number" step="0.1" name="seguridad_social_pct" class="fin-input" value="${esc(perfil.seguridad_social_pct ?? 14)}" /></label>
+              <label>IVA Internacional (%)<input type="number" step="0.1" name="iva_pct" class="fin-input" value="${esc(perfil.iva_pct ?? 16)}" /></label>
+            </div>
+            <div class="fin-hero-actions fin-mt-sm">
+              <button type="submit" class="fin-btn emerald">💾 Guardar perfil normativo</button>
+            </div>
+          </form>
+        ` : ""}
+      </section>
     </div>
-    <div id="naTabla"></div>`;
-  const cont = $("#naLineas");
-  const linea = () => { const d = document.createElement("div"); d.className = "fin-linea";
-    d.innerHTML = `<select class="l-cuenta">${optsC}</select> <!-- nosec: optsC/optsCe ya se construyen con esc() --><select class="l-centro"><option value="">Sin centro</option>${optsCe}</select>
-      <input class="l-debe num" type="number" step="0.01" min="0" placeholder="Debe" /><input class="l-haber num" type="number" step="0.01" min="0" placeholder="Haber" />
-      <button class="fin-btn danger l-del">✕</button>`;
-    d.querySelector(".l-del").onclick = () => d.remove(); cont.appendChild(d); };
-  linea(); linea();
-  $("#naAdd").onclick = linea;
-  // nosec: el cuadre usa fmt() (numérico) y clases estáticas
-  const cuadre = () => { let d = 0, h = 0; $$(".fin-linea", cont).forEach((l) => { d += +l.querySelector(".l-debe").value || 0; h += +l.querySelector(".l-haber").value || 0; });
-    const msg = `Debe <b>${fmt(d)}</b> · Haber <b>${fmt(h)}</b> · <span class="${Math.abs(d - h) < 0.005 ? "ok" : "bad"}">${Math.abs(d - h) < 0.005 ? "CUADRA" : "NO CUADRA"}</span>`;
-    $("#naCuadre").innerHTML = msg; }; // nosec: fmt() es numérico y la clase es estática
-  cont.addEventListener("input", cuadre); cuadre();
-  $("#naGuardar").onclick = async () => {
-    const lineas = $$(".fin-linea", cont).map((l) => ({ cuenta_id: +l.querySelector(".l-cuenta").value, centro_id: +l.querySelector(".l-centro").value || null, debe: +l.querySelector(".l-debe").value || 0, haber: +l.querySelector(".l-haber").value || 0 }));
-    const r = await api("/fin/asientos", { method: "POST", body: { fecha: $("#naFecha").value, descripcion: $("#naDesc").value, lineas } });
-    if (r.error) return toast(r.error);
-    toast("Asiento guardado"); loadAsientos();
-  };
-  const filas = a.asientos.map((x) => ({ ...x, lineasTxt: x.lineas.map((l) => `${l.codigo} ${l.cuenta_nombre} D${fmt(l.debe)} H${fmt(l.haber)}`).join("; ") }));
-  $("#naTabla").innerHTML = tabla(
-    [{ key: "fecha", label: "Fecha" }, { key: "descripcion", label: "Descripción" }, { key: "lineasTxt", label: "Líneas" },
-     { key: "cuadre", label: "Cuadre", render: (f) => `<span class="${f.cuadre.cuadra ? "ok" : "bad"}">${f.cuadre.cuadra ? "✓" : "✗"}</span>` },
-     { key: "id", label: "", render: (f) => `<button class="fin-btn danger" data-del="${f.id}">✕</button>` }], filas);
-  $$("#naTabla [data-del]").forEach((b) => (b.onclick = async () => { await api("/fin/asientos/" + b.dataset.del, { method: "DELETE" }); loadAsientos(); }));
+  `;
 }
 
-async function loadCuentas() {
-  const el = $("#tab-cuentas");
-  const [c, ce] = await Promise.all([api("/fin/cuentas"), api("/fin/centros")]);
-  el.innerHTML = tabla(
-    [{ key: "codigo", label: "Código" }, { key: "nombre", label: "Nombre" }, { key: "naturaleza", label: "Naturaleza" },
-     { key: "saldo_normal", label: "Saldo normal" }, { key: "tipo_costo", label: "Tipo costo", render: (f) => esc(f.tipo_costo || "—") }], c.cuentas)
-    + `<div class="card"><h2>Nueva cuenta</h2><div class="fin-form">
-        <div class="fila"><label>Código <input id="ncCod" /></label><label>Nombre <input id="ncNom" /></label></div>
-        <div class="fila"><label>Naturaleza <select id="ncNat"><option>ACTIVO</option><option>PASIVO</option><option>PATRIMONIO</option><option>INGRESO</option><option>GASTO</option><option>COSTO</option></select></label>
-        <label>Cuenta padre <select id="ncPadre"><option value="">—</option>${c.cuentas.map((x) => `<option value="${x.codigo}">${esc(x.codigo)} · ${esc(x.nombre)}</option>`).join("")}</select></label></div>
-        <button class="fin-btn primary" id="ncGuardar">Crear cuenta</button></div></div>
-      <div class="card"><h2>Centros de costo</h2><div class="fin-form">
-        <div class="fila"><label>Código <input id="nceCod" /></label><label>Nombre <input id="nceNom" /></label></div>
-        <button class="fin-btn primary" id="nceGuardar">Crear centro</button></div>
-        ${tabla([{ key: "codigo", label: "Código" }, { key: "nombre", label: "Nombre" }, { key: "responsable", label: "Responsable" }], ce.centros)}</div>`;
-  $("#ncGuardar").onclick = async () => { const r = await api("/fin/cuentas", { method: "POST", body: { codigo: $("#ncCod").value, nombre: $("#ncNom").value, naturaleza: $("#ncNat").value, padre: $("#ncPadre").value } }); r.error ? toast(r.error) : (toast("Cuenta creada"), loadCuentas()); };
-  $("#nceGuardar").onclick = async () => { const r = await api("/fin/centros", { method: "POST", body: { codigo: $("#nceCod").value, nombre: $("#nceNom").value } }); r.error ? toast(r.error) : (toast("Centro creado"), loadCuentas()); };
-}
-
-async function loadInformes() {
-  const el = $("#tab-informes");
-  const q = qs();
-  const [bc, er, bg, fi, pe] = await Promise.all([
-    api("/fin/balance-comprobacion" + q), api("/fin/estado-resultados" + q), api("/fin/balance-general" + q),
-    api("/fin/fondo-inversion" + q), api("/fin/punto-equilibrio" + qs({ precio: 100, cvu: 60 }))]);
-  el.innerHTML = "";
-  el.insertAdjacentHTML("beforeend", `<h2 class="card">Balance de comprobación por saldos <span class="${bc.cuadre.cuadra ? "ok" : "bad"}">(${bc.cuadre.cuadra ? "cuadra ✓" : "NO cuadra ✗"})</span></h2>` +
-    tabla([{ key: "codigo", label: "Código" }, { key: "nombre", label: "Cuenta" }, { key: "naturaleza", label: "Naturaleza" },
-      { key: "saldo_inicial", label: "Saldo inicial", num: 1 }, { key: "debe", label: "Debe", num: 1 }, { key: "haber", label: "Haber", num: 1 }, { key: "saldo_final", label: "Saldo final", num: 1 }],
-      bc.filas, { saldo_inicial: bc.filas.reduce((a, f) => a + f.saldo_inicial, 0), debe: bc.cuadre.debe, haber: bc.cuadre.haber, saldo_final: bc.filas.reduce((a, f) => a + f.saldo_final, 0) }));
-  el.insertAdjacentHTML("beforeend", `<h2 class="card">Estado de resultados</h2>` + tabla(
-    [{ key: "k", label: "Concepto" }, { key: "v", label: "Monto", num: 1 }],
-    [{ k: "Ingresos", v: er.ingresos }, { k: "(−) Costos", v: -er.costos }, { k: "(−) Gastos", v: -er.gastos }], { k: "UTILIDAD NETA", v: er.utilidad }));
-  el.insertAdjacentHTML("beforeend", `<h2 class="card">Balance general <span class="${bg.cuadra ? "ok" : "bad"}">(${bg.cuadra ? "cuadra ✓" : "NO cuadra ✗"})</span></h2>` + tabla(
-    [{ key: "k", label: "Concepto" }, { key: "v", label: "Monto", num: 1 }],
-    [{ k: "Activos", v: bg.activos }, { k: "Pasivos", v: bg.pasivos }, { k: "Patrimonio (incl. utilidad)", v: bg.patrimonio }], { k: "Total pasivo + patrimonio", v: bg.total_pasivos_patrimonio }));
-  el.insertAdjacentHTML("beforeend", `<h2 class="card">Estado del fondo de inversión estatal</h2>` + tabla(
-    [{ key: "k", label: "Concepto" }, { key: "v", label: "Monto", num: 1 }],
-    [{ k: "Ingresos del período", v: fi.ingresos }, { k: "(−) Egresos", v: -fi.egresos }, { k: "(−) Inversión en activos", v: -fi.inversion_activos }], { k: "Variación del fondo", v: fi.variacion_fondo }));
-  el.insertAdjacentHTML("beforeend", `<h2 class="card">Punto de equilibrio</h2>` + tabla(
-    [{ key: "k", label: "Concepto" }, { key: "v", label: "Valor", num: 1 }],
-    [{ k: "Costos fijos", v: pe.costos_fijos }, { k: "Costos variables", v: pe.costos_variables }, { k: "PEB en unidades", v: pe.peb_unidades }, { k: "PEB en ventas ($)", v: pe.peb_moneda }]));
-  el.appendChild(chartCard("Punto de equilibrio (ventas vs. costos)", {
-    etiquetas: [0, 25, 50, 75, 100].map((u) => u + "%"),
-    series: [{ nombre: "Ingresos", valores: [0, 25, 50, 75, 100].map((u) => u * (pe.precio_unitario || 100) / 100) },
-             { nombre: "Costos totales", valores: [0, 25, 50, 75, 100].map((u) => pe.costos_fijos + (pe.costos_variables || 0) * u / 100) }],
-  }, { tipos: ["line", "area", "bar"] }));
-  el.appendChild(chartCard("Evolución de ingresos vs. utilidad", {
-    etiquetas: (er.evolucion || []).map((e) => e.periodo),
-    series: [{ nombre: "Ingresos", valores: (er.evolucion || []).map((e) => e.ingresos) }, { nombre: "Utilidad", valores: (er.evolucion || []).map((e) => e.utilidad) }],
-  }));
-}
-
-async function loadCuentasT() {
-  const el = $("#tab-cuentasT");
-  const [t, c] = await Promise.all([api("/fin/cuentas-t" + qs()), api("/fin/cuentas")]);
-  el.innerHTML = `<div class="card"><label>Libro mayor de: <select id="lmCuenta">${c.cuentas.map((x) => `<option value="${x.id}">${esc(x.codigo)} · ${esc(x.nombre)}</option>`).join("")}</select></label><div id="lmTabla"></div></div>
-    <h2 class="card">Cuentas T <span class="${t.cuadre.cuadra ? "ok" : "bad"}">(${t.cuadre.cuadra ? "cuadra ✓" : "NO cuadra ✗"})</span></h2>` +
-    tabla([{ key: "codigo", label: "Código" }, { key: "nombre", label: "Cuenta" }, { key: "naturaleza", label: "Naturaleza" },
-      { key: "debe", label: "Debe", num: 1 }, { key: "haber", label: "Haber", num: 1 }, { key: "saldo", label: "Saldo", num: 1, render: (f) => `${fmt(f.saldo)} ${f.saldo_normal === "DEUDOR" ? "Dr" : "Cr"}` }],
-      t.cuentas, { debe: t.cuadre.debe, haber: t.cuadre.haber });
-  const lm = async () => { const r = await api("/fin/libro-mayor" + qs({ cuenta: $("#lmCuenta").value }));
-    $("#lmTabla").innerHTML = r.error ? `<div class="card fin-error">${esc(r.error)}</div>` : tabla(
-      [{ key: "fecha", label: "Fecha" }, { key: "descripcion", label: "Descripción" }, { key: "debe", label: "Debe", num: 1 }, { key: "haber", label: "Haber", num: 1 }, { key: "saldo", label: "Saldo", num: 1 }],
-      r.lineas, { debe: r.lineas.reduce((a, l) => a + l.debe, 0), haber: r.lineas.reduce((a, l) => a + l.haber, 0), saldo: r.saldo_final }); };
-  $("#lmCuenta").onchange = lm; lm();
-}
-
-async function loadMargenes() {
-  const el = $("#tab-margenes");
-  const [m, r] = await Promise.all([api("/fin/margenes" + qs()), api("/fin/ratios" + qs())]);
-  el.innerHTML = `<h2 class="card">Márgenes financieros</h2>` + tabla(
-    [{ key: "nombre", label: "Margen" }, { key: "formula", label: "Fórmula" }, { key: "valor", label: "%", num: 1, render: (f) => f.valor === null ? "—" : f.valor.toFixed(2) + " %" }],
-    [{ nombre: "Margen bruto", formula: m.formulas.bruto, valor: m.margen_bruto }, { nombre: "Margen operativo", formula: m.formulas.operativo, valor: m.margen_operativo },
-     { nombre: "Margen antes de impuestos", formula: m.formulas.operativo, valor: m.margen_antes_impuestos }, { nombre: "Margen neto", formula: m.formulas.neto, valor: m.margen_neto }])
-    + `<h2 class="card">Ratios financieros</h2>` + tabla(
-      [{ key: "categoria", label: "Categoría" }, { key: "nombre", label: "Ratio" }, { key: "formula", label: "Fórmula" }, { key: "valor", label: "Resultado", num: 1 }, { key: "interpretacion", label: "Interpretación / decisión" }],
-      r.ratios);
-  el.appendChild(chartCard("Evolución de márgenes por período (%)", {
-    etiquetas: (m.evolucion || []).map((e) => e.periodo),
-    series: [{ nombre: "Bruto", valores: (m.evolucion || []).map((e) => e.margen_bruto) }, { nombre: "Operativo", valores: (m.evolucion || []).map((e) => e.margen_operativo) }, { nombre: "Neto", valores: (m.evolucion || []).map((e) => e.margen_neto) }],
-  }, { tipos: ["line", "area", "bar", "radar"] }));
-  el.appendChild(chartCard("Radar de ratios", {
-    etiquetas: r.ratios.map((x) => x.nombre),
-    series: [{ nombre: "Ratios", valores: r.ratios.map((x) => x.valor ?? 0), etiquetas: r.ratios.map((x) => x.nombre) }],
-  }, { tipos: ["radar", "line"] }));
-}
-
-async function loadPlanificacion() {
-  const el = $("#tab-planificacion");
-  el.innerHTML = "<p class='card'>Cargando planificación…</p>";
-  const [re, budgets, ac, centers, forecast, aging] = await Promise.all([
-    api("/fin/recurrentes"), api("/fin/presupuestos"), api("/fin/cuentas"), api("/fin/centros"),
-    api("/fin/pronostico-caja?semanas=4"), api("/fin/cuentas-cobrar-antiguedad"),
-  ]);
-  if (re.error || budgets.error) { el.innerHTML = `<div class="card fin-error">${esc(re.error || budgets.error)}</div>`; return; }
-  const gastos = (re.gastos || []), cuentasGasto = (ac.cuentas || []).filter((c) => c.naturaleza === "GASTO" && c.activa);
-  const gastosOpts = cuentasGasto.map((c) => `<option value="${c.id}">${esc(c.codigo)} · ${esc(c.nombre)}</option>`).join("");
-  const centroOpts = (centers.centros || []).map((c) => `<option value="${c.id}">${esc(c.nombre)}</option>`).join("");
-  const hoy = new Date();
-  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
-  const fechaHoy = iso(hoy), monthNow = fechaHoy.slice(0,7);
-  const weekNo = (() => { const x = new Date(Date.UTC(hoy.getFullYear(), hoy.getMonth(), hoy.getDate())); x.setUTCDate(x.getUTCDate()+4-(x.getUTCDay()||7)); const y = x.getUTCFullYear(); const first = new Date(Date.UTC(y,0,1)); return `${y}-W${String(Math.ceil((((x-first)/86400000)+1)/7)).padStart(2,"0")}`; })();
-  el.innerHTML = `
-    <div class="card"><h2>Gastos fijos configurables</h2><p class="hint">Define importe, periodicidad, moneda, centro/almacén y referencia del comprobante. La configuración y sus cambios no alteran asientos históricos. La referencia de comprobante admite texto o URL; no carga archivos.</p>
-      <div class="fin-form" id="recForm"><div class="fila"><label>Nombre <input id="rNombre" maxlength="120" placeholder="Alquiler del local"></label><label>Categoría <input id="rCat" maxlength="80" placeholder="Local, servicios…"></label></div>
-      <div class="fila"><label>Importe <input id="rMonto" type="number" min="0.01" step="0.01"></label><label>Moneda <input id="rMoneda" maxlength="8" value="USD"></label><label>Frecuencia <select id="rFrecuencia"><option>SEMANAL</option><option selected>MENSUAL</option><option>TRIMESTRAL</option><option>ANUAL</option></select></label></div>
-      <div class="fila"><label>Cuenta gasto <select id="rCuenta"><option value="">Sin asignar</option>${gastosOpts}</select></label><label>Centro de costo <select id="rCentro"><option value="">General / sin asignar</option>${centroOpts}</select></label><label>Almacén <input id="rAlmacen" placeholder="Opcional"></label></div>
-      <div class="fila"><label>Inicio <input id="rInicio" type="date" value="${fechaHoy}"></label><label>Próximo vencimiento <input id="rProximo" type="date" value="${fechaHoy}"></label><label>Fin (opcional) <input id="rFin" type="date"></label><label>Comprobante (ref./URL) <input id="rComprobante" maxlength="500"></label></div>
-      <button class="fin-btn primary" id="rGuardar">Guardar gasto</button> <button class="fin-btn ghost" id="rCancelar" hidden>Cancelar edición</button></div>
-      <div id="recTable"></div>
+function renderRatiosYEquilibrio() {
+  const pe = st.pe || {};
+  return `
+    <div class="fin-kpi-grid">
+      ${st.ratios.map((r) => `
+        <article class="fin-holo-kpi">
+          <div class="fin-kpi-label"><span>${esc(r.categoria)}</span><span class="fin-badge">KPI</span></div>
+          <div class="fin-kpi-value">${r.valor == null ? "—" : esc(Number(r.valor).toLocaleString("en-US", { maximumFractionDigits: 2 }))}</div>
+          <div class="fin-kpi-meta"><b>${esc(r.nombre)}</b></div>
+          <div class="fin-card-sub">${esc(r.interpretacion)}</div>
+        </article>`).join("")}
     </div>
-    <div class="card"><h2>Presupuesto frente a gasto real</h2><p class="hint">Presupuestos en USD, comparados con asientos registrados en la cuenta y centro. Semanas ISO lunes–domingo.</p>
-      <div class="fin-form"><div class="fila"><label>Período <select id="bTipo"><option value="MES">Mes</option><option value="SEMANA">Semana ISO</option></select></label><label>Clave del período <input id="bPeriodo" value="${monthNow}" placeholder="AAAA-MM o AAAA-Www"></label><label>Cuenta de gasto <select id="bCuenta">${gastosOpts}</select></label><label>Centro <select id="bCentro"><option value="">Todos</option>${centroOpts}</select></label><label>Presupuesto (USD) <input id="bMonto" type="number" min="0.01" step="0.01"></label></div>
-      <button class="fin-btn primary" id="bGuardar">Guardar / actualizar presupuesto</button></div><div id="budgetTable"></div>
+    <div class="fin-grid-2">
+      <section class="fin-glass-card">
+        <div class="fin-card-head">
+          <h3 class="fin-card-title">⚖️ Análisis Costo-Volumen-Utilidad (Punto de Equilibrio)</h3>
+          <span class="fin-badge">CVU</span>
+        </div>
+        <div class="fin-table-wrap">
+          <table class="fin-table">
+            <tbody>
+              <tr><td>Ingresos del período</td><td class="r fin-mono">${esc(fmtMoney(pe.ingresos))}</td></tr>
+              <tr><td>Costos y Gastos Fijos</td><td class="r fin-mono">${esc(fmtMoney(pe.costos_fijos))}</td></tr>
+              <tr><td>Costos y Gastos Variables</td><td class="r fin-mono">${esc(fmtMoney(pe.costos_variables))}</td></tr>
+              <tr><td>Razón de Margen de Contribución</td><td class="r fin-mono">${pe.margen_contribucion == null ? "—" : esc((pe.margen_contribucion * 100).toFixed(1) + " %")}</td></tr>
+              <tr class="tot-row"><td>Punto de Equilibrio Monetario</td><td class="r fin-mono">${pe.peb_moneda == null ? "—" : esc(fmtMoney(pe.peb_moneda))}</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section class="fin-glass-card">
+        <div class="fin-card-head">
+          <h3 class="fin-card-title">📡 Embudo Digital y Métricas Unitarias (CAC · ARPU · MRR)</h3>
+        </div>
+        ${st.canEdit ? `
+          <form id="finMetricasForm" class="fin-form-grid fin-mb-sm">
+            <label>Período (AAAA-MM)<input type="month" name="periodo" class="fin-input" value="${esc(todayISO().slice(0, 7))}" required /></label>
+            <label>Visitantes<input type="number" name="visitantes" min="0" class="fin-input" placeholder="0" /></label>
+            <label>Compras<input type="number" name="compras" min="0" class="fin-input" placeholder="0" /></label>
+            <label>Clientes nuevos<input type="number" name="clientes_nuevos" min="0" class="fin-input" placeholder="0" /></label>
+            <label>Usuarios activos<input type="number" name="usuarios_activos" min="0" class="fin-input" placeholder="0" /></label>
+            <label>Gasto marketing ($)<input type="number" step="0.01" name="gasto_marketing" min="0" class="fin-input" placeholder="0.00" /></label>
+            <label>Costo infra ($)<input type="number" step="0.01" name="costo_infra" min="0" class="fin-input" placeholder="0.00" /></label>
+            <label>MRR / Ingreso rec. ($)<input type="number" step="0.01" name="mrr" min="0" class="fin-input" placeholder="0.00" /></label>
+            <div class="fin-hero-actions"><button type="submit" class="fin-btn">Guardar métricas</button></div>
+          </form>` : ""}
+        <div class="fin-table-wrap">
+          <table class="fin-table">
+            <thead><tr><th>Mes</th><th class="r">Conv.</th><th class="r">CAC</th><th class="r">ARPU</th><th class="r">MRR</th><th class="r">ROI</th></tr></thead>
+            <tbody>
+              ${st.indicadores.map((m) => `
+                <tr>
+                  <td class="fin-mono">${esc(m.periodo)}</td>
+                  <td class="r fin-mono">${esc(fmtPct(m.tasa_conversion))}</td>
+                  <td class="r fin-mono">${m.cac == null ? "—" : esc(fmtMoney(m.cac))}</td>
+                  <td class="r fin-mono">${m.arpu == null ? "—" : esc(fmtMoney(m.arpu))}</td>
+                  <td class="r fin-mono">${esc(fmtMoney(m.mrr))}</td>
+                  <td class="r fin-mono">${esc(fmtPct(m.roi))}</td>
+                </tr>`).join("") || `<tr><td colspan="6" class="fin-card-sub">Sin métricas registradas aún.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
-    <div class="card"><h2>Pronóstico de caja · 4–12 semanas</h2><p class="hint">Estimación orientativa en USD: saldo contable actual de caja/banco + cobros de fiados por vencimiento − gastos recurrentes USD. Los gastos en otras monedas se muestran aparte, sin conversión. No predice ventas futuras ni sustituye una conciliación bancaria.</p>
-      <label>Horizonte <select id="fcWeeks"><option>4</option><option>8</option><option>12</option></select></label><div id="fcTable"></div>
-    </div>
-    <div class="card"><h2>Comparativa entre períodos</h2><p class="hint">Compara el rango seleccionado con el rango inmediatamente anterior de igual duración. También permite comparar semana o mes contra período precedente.</p>
-      <div class="fila"><label>Desde <input id="cmpDesde" type="date" value="${iso(new Date(hoy.getFullYear(),hoy.getMonth(),hoy.getDate()-6))}"></label><label>Hasta <input id="cmpHasta" type="date" value="${fechaHoy}"></label>
-      <button class="fin-btn ghost" id="cmpSemana">Semana actual</button><button class="fin-btn ghost" id="cmpMes">Mes actual</button><button class="fin-btn primary" id="cmpAplicar">Comparar</button></div><div id="cmpTable"></div>
-    </div>
-    <div class="card"><h2>Antigüedad de cuentas por cobrar</h2><p class="hint">Se basa en los fiados registrados en NovaGest. Vencido se agrupa por días desde la fecha de vencimiento; sin vencimiento se presenta como vigente. Los recordatorios se muestran aquí; el envío automático de mensajes requiere integración externa.</p>
-      <div class="fila"><button class="fin-btn ghost" id="agingCsv">Exportar CSV</button><button class="fin-btn ghost" id="agingPrint">Imprimir / PDF</button></div><div id="agingKpis" class="fin-grid"></div><div id="agingTable"></div>
-    </div>`;
-  let editing = null;
-  const recTable = () => {
-    $("#recTable").innerHTML = tabla([
-      {key:"nombre",label:"Gasto",render:f=>`<strong>${esc(f.nombre)}</strong><div class="hint">${esc(f.categoria||"")} · ${esc(f.almacen||"Todos los almacenes")}</div>`},
-      {key:"monto",label:"Importe",num:1},{key:"moneda",label:"Moneda"},{key:"frecuencia",label:"Frecuencia"},
-      {key:"proximo",label:"Próximo"},{key:"centro_nombre",label:"Centro",render:f=>esc(f.centro_nombre||"—")},
-      {key:"activo",label:"Estado",render:f=>f.activo?"Activo":"Pausado"},
-      {key:"id",label:"Acciones",render:f=>`<button class="fin-btn ghost" data-edit-rec="${f.id}">Editar</button> <button class="fin-btn ghost" data-toggle-rec="${f.id}" data-active="${f.activo?0:1}">${f.activo?"Pausar":"Activar"}</button> <button class="fin-btn danger" data-del-rec="${f.id}">Eliminar</button>`}
-    ], gastos);
-    $$("[data-edit-rec]").forEach(b=>b.onclick=()=>{ editing=gastos.find(x=>x.id===Number(b.dataset.editRec)); if(!editing)return;
-      const vals={rNombre:editing.nombre,rCat:editing.categoria,rMonto:editing.monto,rMoneda:editing.moneda,rFrecuencia:editing.frecuencia,rCuenta:editing.cuenta_id||"",rCentro:editing.centro_id||"",rAlmacen:editing.almacen,rInicio:editing.inicio,rProximo:editing.proximo,rFin:editing.fin,rComprobante:editing.comprobante};
-      Object.entries(vals).forEach(([id,v])=>{const x=$("#"+id);if(x)x.value=v??"";}); $("#rGuardar").textContent="Guardar cambios"; $("#rCancelar").hidden=false; });
-    $$("[data-toggle-rec]").forEach(b=>b.onclick=async()=>{const r=await api(`/fin/recurrentes/${b.dataset.toggleRec}`,{method:"PUT",body:{activo:b.dataset.active==="1"}});r.error?toast(r.error):loadPlanificacion();});
-    $$("[data-del-rec]").forEach(b=>b.onclick=async()=>{if(!confirm("¿Eliminar este gasto recurrente?"))return;const r=await api(`/fin/recurrentes/${b.dataset.delRec}`,{method:"DELETE"});r.error?toast(r.error):loadPlanificacion();});
-  };
-  recTable();
-  $("#rCancelar").onclick=()=>loadPlanificacion();
-  $("#rGuardar").onclick=async()=>{
-    const body={nombre:$("#rNombre").value,categoria:$("#rCat").value,monto:Number($("#rMonto").value),moneda:$("#rMoneda").value,frecuencia:$("#rFrecuencia").value,
-      cuenta_id:$("#rCuenta").value||null,centro_id:$("#rCentro").value||null,almacen:$("#rAlmacen").value,comprobante:$("#rComprobante").value,inicio:$("#rInicio").value,proximo:$("#rProximo").value,fin:$("#rFin").value};
-    const r=await api(editing?`/fin/recurrentes/${editing.id}`:"/fin/recurrentes",{method:editing?"PUT":"POST",body});
-    if(r.error)return toast(r.error);toast(editing?"Gasto actualizado":"Gasto recurrente guardado");loadPlanificacion();
-  };
-  $("#bTipo").onchange=()=>{$("#bPeriodo").value=$("#bTipo").value==="MES"?monthNow:weekNo;};
-  $("#bGuardar").onclick=async()=>{const r=await api("/fin/presupuestos",{method:"POST",body:{tipo_periodo:$("#bTipo").value,periodo:$("#bPeriodo").value,cuenta_id:Number($("#bCuenta").value),centro_id:$("#bCentro").value||null,monto:Number($("#bMonto").value),moneda:"USD"}});r.error?toast(r.error):(toast("Presupuesto guardado"),loadPlanificacion());};
-  $("#budgetTable").innerHTML=tabla([
-    {key:"periodo",label:"Período",render:f=>`${f.tipo_periodo==="MES"?"Mes":"Semana"} ${esc(f.periodo)}`},{key:"cuenta_nombre",label:"Cuenta"},{key:"centro_nombre",label:"Centro",render:f=>esc(f.centro_nombre||"Todos")},
-    {key:"monto",label:"Presupuesto",num:1},{key:"actual",label:"Real",num:1},{key:"desviacion",label:"Desviación",num:1,render:f=>`<span class="${f.desviacion>0?"bad":"ok"}">${fmt(f.desviacion)} (${f.porcentaje==null?"—":fmt(f.porcentaje)+"%"})</span>`},
-    {key:"id",label:"",render:f=>`<button class="fin-btn danger" data-del-budget="${f.id}">Eliminar</button>`}
-  ],budgets.presupuestos||[]);
-  $$("[data-del-budget]").forEach(b=>b.onclick=async()=>{const r=await api(`/fin/presupuestos/${b.dataset.delBudget}`,{method:"DELETE"});r.error?toast(r.error):loadPlanificacion();});
-  const paintForecast=async()=>{const f=await api(`/fin/pronostico-caja?semanas=${$("#fcWeeks").value}`);$("#fcTable").innerHTML=tabla([
-    {key:"desde",label:"Semana desde"},{key:"hasta",label:"hasta"},{key:"cobros_fiados",label:"Cobros previstos",num:1},{key:"gastos_recurrentes",label:"Gastos fijos USD",num:1},{key:"gastos_por_moneda",label:"Otras monedas",render:r=>Object.entries(r.gastos_por_moneda||{}).filter(([m])=>m!=="USD").map(([m,v])=>`${fmt(v)} ${esc(m)}`).join(" · ")||"—"},{key:"saldo_proyectado",label:"Saldo proyectado USD",num:1,render:r=>`<strong class="${r.saldo_proyectado<0?"bad":"ok"}">${fmt(r.saldo_proyectado)}</strong>`}
-  ],f.periodos||[]);};
-  $("#fcWeeks").onchange=paintForecast; paintForecast();
-  const compare=async(modo="rango")=>{const d=$("#cmpDesde").value,h=$("#cmpHasta").value;const c=await api(`/fin/comparativa?desde=${encodeURIComponent(d)}&hasta=${encodeURIComponent(h)}&modo=${encodeURIComponent(modo)}&centro=${encodeURIComponent(filtros().centro||"")}`);
-    if(c.error){$("#cmpTable").innerHTML=`<p class="fin-error">${esc(c.error)}</p>`;return;}
-    $("#cmpTable").innerHTML=tabla([{key:"concepto",label:"Indicador"},{key:"actual",label:`Actual · ${c.actual.desde} a ${c.actual.hasta}`,num:1},{key:"anterior",label:`Anterior · ${c.anterior.desde} a ${c.anterior.hasta}`,num:1},{key:"cambio",label:"Variación",num:1}],
-      ["ingresos","costos","gastos","utilidad"].map(k=>({concepto:{ingresos:"Ingresos",costos:"Costos",gastos:"Gastos",utilidad:"Utilidad neta"}[k],actual:c.actual[k],anterior:c.anterior[k],cambio:`${fmt(c.variacion[k])} · ${c.porcentaje[k]==null?"sin base":fmt(c.porcentaje[k])+"%"}`})));
-  };
-  $("#cmpAplicar").onclick=compare;
-  $("#cmpSemana").onclick=()=>{const day=(hoy.getDay()+6)%7;const mon=new Date(hoy);mon.setDate(hoy.getDate()-day);$("#cmpDesde").value=iso(mon);$("#cmpHasta").value=fechaHoy;compare("semana");};
-  $("#cmpMes").onclick=()=>{$("#cmpDesde").value=iso(new Date(hoy.getFullYear(),hoy.getMonth(),1));$("#cmpHasta").value=fechaHoy;compare("mes");};
-  compare();
-  const money=(v)=>fmt(v);
-  $("#agingKpis").innerHTML=Object.entries({"Total por cobrar":aging.total||0,"Por vencer / sin vencimiento":aging.tramos?.vigente||0,"1–30 días vencido":aging.tramos?.["1_30"]||0,"31–60 días vencido":aging.tramos?.["31_60"]||0,"Más de 60 días vencido":aging.tramos?.["61_mas"]||0}).map(([k,v])=>`<div class="kpi"><h3>${esc(k)}</h3><div class="v">${money(v)}</div></div>`).join("");
-  $("#agingTable").innerHTML=tabla([{key:"cliente",label:"Cliente"},{key:"concepto",label:"Concepto"},{key:"vence",label:"Vencimiento",render:f=>esc(f.vence||"Sin fecha")},{key:"dias_vencido",label:"Días vencido",num:1},{key:"pendiente",label:"Pendiente",num:1},{key:"estado",label:"Alerta",render:f=>`<span class="${f.estado==="VENCIDO"?"bad":"ok"}">${f.estado}</span>`}],aging.cuentas||[]);
-  $("#agingPrint").onclick=()=>{document.body.classList.add("fin-print-aging");const clean=()=>document.body.classList.remove("fin-print-aging");window.addEventListener("afterprint",clean,{once:true});window.print();setTimeout(clean,30000);};
-  $("#agingCsv").onclick=()=>{
-    const cell=(v)=>{let x=String(v??"");if(/^[=+@-]/.test(x))x="'"+x;return `"${x.replace(/"/g,'""')}"`;};
-    const rows=[["Cliente","Concepto","Vence","Días vencido","Pendiente USD","Estado"],...(aging.cuentas||[]).map(x=>[x.cliente,x.concepto,x.vence,x.dias_vencido,x.pendiente,x.estado])];
-    const blob=new Blob(["\ufeff"+rows.map(r=>r.map(cell).join(",")).join("\r\n")],{type:"text/csv;charset=utf-8"});
-    const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="novagest-antiguedad-cuentas-cobrar.csv";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
-  };
+  `;
 }
 
-const IND_INFO = {
-  cac: ["CAC — Costo de adquisición de cliente", "Gasto en marketing / clientes nuevos. Decide si un canal de adquisición es rentable: CAC debe ser < LTV/3."],
-  tasa_conversion: ["Tasa de conversión", "Compras / visitantes × 100. Decide si invertir en mejorar la web o en atraer más tráfico."],
-  arpu: ["ARPU / ingreso por usuario", "MRR / usuarios activos. Mide el valor promedio que deja cada usuario de la app."],
-  costo_infra_usuario: ["Costo de infraestructura por usuario", "Costo del servidor / usuarios activos. Alerta cuando escalar usuarios encarece el servicio."],
-  mrr: ["MRR — Ingreso recurrente mensual", "Base de ingresos predecibles; permite proyecciones y valoración del negocio."],
-  roi: ["ROI del período", "(MRR − marketing − infraestructura) / inversión × 100. Decide si seguir invirtiendo en crecimiento."],
-};
-async function loadIndicadores() {
-  const el = $("#tab-indicadores");
-  const [m, ind] = await Promise.all([api("/fin/metricas"), api("/fin/indicadores" + qs())]);
-  el.innerHTML = `<div class="card fin-form"><h2>Registrar métricas del período (web / servidor / app)</h2>
-    <div class="fila"><label>Período (AAAA-MM) <input id="mPer" placeholder="2026-10" /></label><label>Visitantes <input id="mVis" type="number" /></label></div>
-    <div class="fila"><label>Registros <input id="mReg" type="number" /></label><label>Compras <input id="mCom" type="number" /></label></div>
-    <div class="fila"><label>Clientes nuevos <input id="mCli" type="number" /></label><label>Usuarios activos <input id="mUsu" type="number" /></label></div>
-    <div class="fila"><label>Gasto marketing <input id="mMkt" type="number" step="0.01" /></label><label>Costo infraestructura <input id="mInf" type="number" step="0.01" /></label></div>
-    <div class="fila"><label>MRR <input id="mMrr" type="number" step="0.01" /></label></div>
-    <button class="fin-btn primary" id="mGuardar">Guardar métricas</button></div>`;
-  $("#mGuardar").onclick = async () => {
-    const r = await api("/fin/metricas", { method: "POST", body: { periodo: $("#mPer").value, visitantes: +$("#mVis").value, registros: +$("#mReg").value, compras: +$("#mCom").value, clientes_nuevos: +$("#mCli").value, usuarios_activos: +$("#mUsu").value, gasto_marketing: +$("#mMkt").value, costo_infra: +$("#mInf").value, mrr: +$("#mMrr").value } });
-    r.error ? toast(r.error) : (toast("Métricas guardadas"), loadIndicadores());
-  };
-  const filas = ind.indicadores.map((x) => ({ periodo: x.periodo, cac: x.cac, tasa_conversion: x.tasa_conversion, mrr: x.mrr, arpu: x.arpu, costo_infra_usuario: x.costo_infra_usuario, roi: x.roi }));
-  el.insertAdjacentHTML("beforeend", `<h2 class="card">Indicadores económicos</h2>` + tabla(
-    [{ key: "periodo", label: "Período" }, { key: "tasa_conversion", label: "Conversión %", num: 1, render: (f) => f.tasa_conversion === null ? "—" : f.tasa_conversion.toFixed(2) },
-     { key: "cac", label: "CAC", num: 1 }, { key: "arpu", label: "ARPU", num: 1 }, { key: "costo_infra_usuario", label: "Infra/usuario", num: 1 },
-     { key: "mrr", label: "MRR", num: 1 }, { key: "roi", label: "ROI %", num: 1, render: (f) => f.roi === null ? "—" : f.roi.toFixed(1) }], filas));
-  el.insertAdjacentHTML("beforeend", `<div class="fin-grid">${Object.entries(IND_INFO).map(([k, [t, d]]) => `<div class="kpi"><h3>${t}</h3><p>${d}</p></div>`).join("")}</div>`);
-  el.appendChild(chartCard("Conversión y CAC por período", {
-    etiquetas: ind.indicadores.map((x) => x.periodo),
-    series: [{ nombre: "Conversión %", valores: ind.indicadores.map((x) => x.tasa_conversion ?? 0) }, { nombre: "CAC", valores: ind.indicadores.map((x) => x.cac ?? 0) }],
-  }));
-  el.appendChild(chartCard("Mapa de calor: actividad por período", {
-    celdas: ind.indicadores.map((x) => ({ v: (x.compras || 0) + (x.usuarios_activos || 0) })), cols: 6,
-  }, { tipos: ["heatmap", "bar"] }));
-}
+function renderPlanificacionYCaja() {
+  const cuentasGasto = st.cuentas.filter((c) => c.activa !== 0 && (c.naturaleza === "GASTO" || c.naturaleza === "COSTO"));
+  const optsGasto = cuentasGasto.map((c) => `<option value="${esc(c.id)}">${esc(c.codigo)} · ${esc(c.nombre)}</option>`).join("");
+  const ant = st.antiguedad || { tramos: {} };
 
-async function loadQr() {
-  const el = $("#tab-qr");
-  const cfg = await api("/fin/qr");
-  el.innerHTML = `<div class="card fin-form"><h2>Datos de cobro</h2>
-      <div class="fila"><label>Titular <input id="qTit" value="${esc(cfg.config.titular || "")}" /></label><label>Banco <input id="qBan" value="${esc(cfg.config.banco || "")}" /></label></div>
-      <div class="fila"><label>Número de cuenta <input id="qCta" value="${esc(cfg.config.cuenta || "")}" /></label><label>Moneda <input id="qMon" value="${esc(cfg.config.moneda || "USD")}" /></label></div>
-      <div class="fila"><label>Referencia <input id="qRef" value="${esc(cfg.config.referencia || "")}" /></label><label>Monto a cobrar <input id="qMonto" type="number" step="0.01" placeholder="0.00" /></label></div>
-      <div><button class="fin-btn primary" id="qGuardar">Guardar datos</button> <button class="fin-btn" id="qGenerar">Generar QR</button></div>
+  return `
+    <div class="fin-grid-2">
+      <section class="fin-glass-card">
+        <div class="fin-card-head">
+          <div>
+            <h3 class="fin-card-title">🔭 Pronóstico de Liquidez a 12 Semanas (Runway)</h3>
+            <span class="fin-card-sub">${esc(st.pronostico?.estimacion || "")}</span>
+          </div>
+          <span class="fin-badge">Saldo hoy: ${esc(fmtMoney(st.pronostico?.saldo_inicial))}</span>
+        </div>
+        <div class="fin-chart-wrap"><canvas class="fin-canvas-lg" id="finCanvasPronostico"></canvas></div>
+      </section>
+
+      <section class="fin-glass-card">
+        <div class="fin-card-head">
+          <h3 class="fin-card-title">⏳ Antigüedad de Cuentas por Cobrar (Aging)</h3>
+          <span class="fin-badge warn">Total pendiente: ${esc(fmtMoney(ant.total))}</span>
+        </div>
+        <div class="fin-kpi-grid">
+          <div class="fin-holo-kpi tone-emerald"><div class="fin-kpi-label">Vigente</div><div class="fin-kpi-value">${esc(fmtMoney(ant.tramos?.vigente))}</div></div>
+          <div class="fin-holo-kpi"><div class="fin-kpi-label">1 – 30 días</div><div class="fin-kpi-value">${esc(fmtMoney(ant.tramos?.["1_30"]))}</div></div>
+          <div class="fin-holo-kpi tone-amber"><div class="fin-kpi-label">31 – 60 días</div><div class="fin-kpi-value">${esc(fmtMoney(ant.tramos?.["31_60"]))}</div></div>
+          <div class="fin-holo-kpi tone-rose"><div class="fin-kpi-label">61+ días</div><div class="fin-kpi-value">${esc(fmtMoney(ant.tramos?.["61_mas"]))}</div></div>
+        </div>
+      </section>
     </div>
-    <div class="card fin-qr fin-hidden" id="qVista"><div id="qCanvas"></div><p id="qTexto"></p><button class="fin-btn ghost" id="qDescargar">Descargar QR</button></div>`;
-  $("#qGuardar").onclick = async () => { const r = await api("/fin/qr", { method: "PUT", body: { titular: $("#qTit").value, banco: $("#qBan").value, cuenta: $("#qCta").value, moneda: $("#qMon").value, referencia: $("#qRef").value } }); r.error ? toast(r.error) : toast("Datos guardados"); };
-  $("#qGenerar").onclick = async () => {
-    const r = await api("/fin/qr/pago?monto=" + encodeURIComponent($("#qMonto").value || ""));
-    if (r.error) return toast(r.error);
-    const qr = qrcode(0, "M"); qr.addData(r.payload); qr.make();
-    const n = qr.getModuleCount(), size = 6, canvas = document.createElement("canvas");
-    canvas.width = canvas.height = (n + 8) * size;
-    const ctx = canvas.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, canvas.width, canvas.height); ctx.fillStyle = "#000";
-    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (qr.isDark(y, x)) ctx.fillRect((x + 4) * size, (y + 4) * size, size, size);
-    $("#qCanvas").innerHTML = ""; $("#qCanvas").appendChild(canvas);
-    $("#qTexto").textContent = `Pagar ${r.datos.monto ? fmt(r.datos.monto) + " " + r.datos.moneda : ""} a ${r.datos.titular} · ${r.datos.banco} · cuenta ${r.datos.cuenta} · ref ${r.datos.referencia}`;
-    $("#qVista").classList.remove("fin-hidden");
-    $("#qDescargar").onclick = () => { const a = document.createElement("a"); a.href = canvas.toDataURL("image/png"); a.download = "cobro-qr.png"; a.click(); };
-    toast("QR generado: al escanearlo se abre la pantalla de pago");
-  };
+
+    <div class="fin-grid-2">
+      <section class="fin-glass-card">
+        <h3 class="fin-card-title">🎯 Control Presupuestario por Partida</h3>
+        ${st.canEdit ? `
+          <form id="finPresForm" class="fin-form-grid fin-my-sm">
+            <label>Mes<input type="month" name="periodo" class="fin-input" value="${esc(todayISO().slice(0, 7))}" required /></label>
+            <label>Cuenta de gasto<select name="cuenta_id" class="fin-select">${optsGasto}</select></label>
+            <label>Tope mensual ($)<input type="number" step="0.01" min="0.01" name="monto" class="fin-input" required /></label>
+            <div class="fin-hero-actions"><button type="submit" class="fin-btn">Guardar tope</button></div>
+          </form>` : ""}
+        <div class="fin-table-wrap">
+          <table class="fin-table">
+            <thead><tr><th>Período</th><th>Cuenta</th><th class="r">Presupuesto</th><th class="r">Ejecutado</th><th>Ejecución</th><th></th></tr></thead>
+            <tbody>
+              ${st.presupuestos.map((p) => `
+                <tr>
+                  <td class="fin-mono">${esc(p.periodo)}</td>
+                  <td>${esc(p.cuenta_codigo)} · ${esc(p.cuenta_nombre)}</td>
+                  <td class="r fin-mono">${esc(fmtMoney(p.monto))}</td>
+                  <td class="r fin-mono">${esc(fmtMoney(p.actual))}</td>
+                  <td><progress class="fin-prog" max="${esc(Math.max(1, Number(p.monto) || 1))}" value="${esc(Math.min(Number(p.monto) || 1, Math.max(0, Number(p.actual) || 0)))}"></progress></td>
+                  <td>${st.canEdit ? `<button type="button" class="fin-btn-mini" data-del-pres="${esc(p.id)}">✕</button>` : ""}</td>
+                </tr>`).join("") || `<tr><td colspan="6" class="fin-card-sub">Sin presupuestos configurados.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="fin-glass-card">
+        <h3 class="fin-card-title">🔁 Compromisos y Gastos Recurrentes</h3>
+        ${st.canEdit ? `
+          <form id="finRecForm" class="fin-form-grid fin-my-sm">
+            <label>Concepto<input type="text" name="nombre" class="fin-input" placeholder="Ej. Arrendamiento, ETECSA…" required /></label>
+            <label>Monto<input type="number" step="0.01" min="0.01" name="monto" class="fin-input" required /></label>
+            <label>Moneda<select name="moneda" class="fin-select"><option value="USD">USD</option><option value="CUP">CUP</option><option value="EUR">EUR</option></select></label>
+            <label>Frecuencia<select name="frecuencia" class="fin-select"><option value="MENSUAL">Mensual</option><option value="QUINCENAL">Quincenal</option><option value="SEMANAL">Semanal</option><option value="TRIMESTRAL">Trimestral</option><option value="ANUAL">Anual</option></select></label>
+            <label>Próximo pago<input type="date" name="proximo" class="fin-input" value="${esc(todayISO())}" required /></label>
+            <div class="fin-hero-actions"><button type="submit" class="fin-btn">Añadir compromiso</button></div>
+          </form>` : ""}
+        <div class="fin-table-wrap">
+          <table class="fin-table">
+            <thead><tr><th>Concepto</th><th>Frecuencia</th><th>Próximo</th><th class="r">Importe</th><th></th></tr></thead>
+            <tbody>
+              ${st.recurrentes.map((r) => `
+                <tr>
+                  <td>${esc(r.nombre)}</td>
+                  <td>${esc(r.frecuencia)}</td>
+                  <td class="fin-mono">${esc(r.proximo)}</td>
+                  <td class="r fin-mono">${esc(r.monto)} ${esc(r.moneda)}</td>
+                  <td>${st.canEdit ? `<button type="button" class="fin-btn-mini" data-del-rec="${esc(r.id)}">✕</button>` : ""}</td>
+                </tr>`).join("") || `<tr><td colspan="5" class="fin-card-sub">Sin gastos recurrentes activos.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  `;
 }
 
-/* ---------------- montaje ---------------- */
-const LOADERS = { panel: loadPanel, asientos: loadAsientos, cuentas: loadCuentas, informes: loadInformes, cuentasT: loadCuentasT, margenes: loadMargenes, planificacion: loadPlanificacion, indicadores: loadIndicadores, qr: loadQr };
-function loadTab(t) { (LOADERS[t] || loadPanel)(); }
-
-function filtros() { return { desde: $("#fDesde").value, hasta: $("#fHasta").value, cuenta: $("#fCuenta").value, centro: $("#fCentro").value }; }
-function qs(extra = {}) { const p = new URLSearchParams({ ...filtros(), ...extra }); return "?" + p.toString(); }
-
-async function cargarFiltros() {
-  const c = await api("/fin/cuentas"), ce = await api("/fin/centros");
-  $("#fCuenta").innerHTML = '<option value="">Todas</option>' + c.cuentas.map((x) => `<option value="${x.id}">${esc(x.codigo)} · ${esc(x.nombre)}</option>`).join("");
-  $("#fCentro").innerHTML = '<option value="">Todos</option>' + ce.centros.map((x) => `<option value="${x.id}">${esc(x.nombre)}</option>`).join("");
+function renderLibroDiario() {
+  return `
+    <section class="fin-glass-card">
+      <div class="fin-card-head">
+        <div>
+          <h3 class="fin-card-title">📒 Libro Diario General Auditado (${esc(st.asientos.length)} asientos)</h3>
+          <span class="fin-card-sub">Protegido por bloqueo de días cerrados y reversión trazable NCIF/NIIF</span>
+        </div>
+      </div>
+      ${st.asientos.map((a) => `
+        <article class="fin-glass-card fin-mb-sm">
+          <div class="fin-card-head">
+            <div>
+              <span class="fin-mono"><b>#${esc(a.id)}</b> · ${esc(a.fecha)}</span>
+              <span class="fin-badge">${esc(a.origen || "MANUAL")}</span>
+              ${a.reversado_por ? `<span class="fin-badge warn">Reversado por #${esc(a.reversado_por)}</span>` : ""}
+              <div class="fin-mt-xs"><b>${esc(a.descripcion || "Comprobante contable")}</b></div>
+            </div>
+            <div class="fin-hero-actions">
+              <span class="fin-card-sub">por ${esc(a.created_by || "sistema")}</span>
+              ${st.canEdit && !a.reversado_por ? `<button type="button" class="fin-btn-mini" data-rev-asiento="${esc(a.id)}">↩ Reversar</button>` : ""}
+              ${st.canEdit ? `<button type="button" class="fin-btn-mini" data-del-asiento="${esc(a.id)}">🗑</button>` : ""}
+            </div>
+          </div>
+          <div class="fin-table-wrap">
+            <table class="fin-table">
+              <thead><tr><th>Código</th><th>Cuenta</th><th>Centro</th><th class="r">Debe</th><th class="r">Haber</th></tr></thead>
+              <tbody>
+                ${(a.lineas || []).map((l) => `
+                  <tr>
+                    <td class="fin-mono">${esc(l.codigo)}</td>
+                    <td>${esc(l.cuenta_nombre || l.cuenta)}</td>
+                    <td>${esc(l.centro_codigo || "—")}</td>
+                    <td class="r fin-mono">${l.debe ? esc(fmtMoney(l.debe)) : "—"}</td>
+                    <td class="r fin-mono">${l.haber ? esc(fmtMoney(l.haber)) : "—"}</td>
+                  </tr>`).join("")}
+              </tbody>
+            </table>
+          </div>
+        </article>`).join("") || `<p class="fin-card-sub">No hay asientos en el período seleccionado. Use «⚡ Captura Inteligente» o «🔄 Sincronizar POS».</p>`}
+    </section>
+  `;
 }
 
-/** Fija la barra de pestañas debajo de la topbar fija mientras se hace scroll en .content.
- *  El sticky de CSS es la primera opción, pero cualquier ancestro con overflow (o una
- *  caché vieja del CSS) lo rompe; este ajuste a `position: fixed` garantiza que siempre
- *  quede pegada justo debajo de la barra superior dentro de la app. */
-function fijarTabsEnApp(root) {
-  const scroller = root.closest?.(".content");
-  if (!scroller) return; // página propia (financiero.html): allí el sticky CSS ya funciona
-  const tabs = root.querySelector(".fin-tabs");
-  const topbar = document.querySelector(".topbar");
-  if (!tabs || !topbar) return;
-  let alto = 0;
-  const barra = () => topbar.getBoundingClientRect().bottom;
-  const actualizar = () => {
-    const limite = barra();
-    const r = tabs.getBoundingClientRect();
-    if (!tabs.classList.contains("stuck") && r.top <= limite + 1) {
-      alto = tabs.offsetHeight;
-      tabs.classList.add("stuck");
-      tabs.style.top = limite + "px";
-      tabs.style.left = r.left + "px";
-      tabs.style.width = r.width + "px";
-      root.style.paddingTop = alto + "px";
-    } else if (tabs.classList.contains("stuck") && root.getBoundingClientRect().top >= limite - 1) {
-      tabs.classList.remove("stuck");
-      tabs.style.top = tabs.style.left = tabs.style.width = "";
-      root.style.paddingTop = "";
+function renderCatalogoYQr() {
+  const cfg = st.qr || {};
+  return `
+    <div class="fin-grid-2">
+      <section class="fin-glass-card">
+        <div class="fin-card-head">
+          <div>
+            <h3 class="fin-card-title">🗂️ Plan de Cuentas Dual (NCIF Cuba + NIIF Internacional)</h3>
+            <span class="fin-card-sub">${esc(st.cuentas.length)} cuentas registradas</span>
+          </div>
+          ${st.canEdit ? `<button type="button" class="fin-btn ghost" data-fin-act="apply-template">⚡ Fusionar Catálogo Estándar Dual</button>` : ""}
+        </div>
+        ${st.canEdit ? `
+          <form id="finCuentaForm" class="fin-form-grid fin-mb-sm">
+            <label>Código<input type="text" name="codigo" class="fin-input fin-mono" placeholder="Ej. 520109" required /></label>
+            <label>Nombre<input type="text" name="nombre" class="fin-input" placeholder="Nombre de la cuenta" required /></label>
+            <label>Naturaleza
+              <select name="naturaleza" class="fin-select">
+                <option value="ACTIVO">ACTIVO</option><option value="PASIVO">PASIVO</option><option value="PATRIMONIO">PATRIMONIO</option>
+                <option value="INGRESO">INGRESO</option><option value="COSTO">COSTO</option><option value="GASTO">GASTO</option>
+              </select>
+            </label>
+            <label>Tipo de costo
+              <select name="tipo_costo" class="fin-select">
+                <option value="">No aplica</option><option value="FIJO">FIJO</option><option value="VARIABLE">VARIABLE</option>
+              </select>
+            </label>
+            <div class="fin-hero-actions"><button type="submit" class="fin-btn">＋ Crear cuenta</button></div>
+          </form>` : ""}
+        <div class="fin-table-wrap">
+          <table class="fin-table">
+            <thead><tr><th>Código</th><th>Nombre</th><th>Naturaleza</th><th>${esc(COLUMNA_TIPO_COSTO.titulo)}</th><th>Elemento NCIF</th></tr></thead>
+            <tbody>
+              ${st.cuentas.filter((c) => c.activa !== 0).map((f) => `
+                <tr>
+                  <td class="fin-mono">${esc(f.codigo)}</td>
+                  <td>${esc(f.nombre)}</td>
+                  <td><span class="fin-badge">${esc(f.naturaleza)}</span></td>
+                  <td>${COLUMNA_TIPO_COSTO.render(f)}</td>
+                  <td>${esc(f.elemento_ncif || "—")}</td>
+                </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="fin-glass-card">
+        <div class="fin-card-head">
+          <div>
+            <h3 class="fin-card-title">🔐 Pasarela de Cobro QR con Firma ECDSA P-256 (Anti-Phishing)</h3>
+            <span class="fin-card-sub">Cada QR emitido viaja firmado con curva elíptica NIST P-256 para impedir alteración de cuentas</span>
+          </div>
+          <span class="fin-badge ok">ECDSA-P256</span>
+        </div>
+        ${st.canEdit ? `
+          <form id="finQrConfigForm" class="fin-form-grid fin-mb-sm">
+            <label>Titular oficial<input type="text" name="titular" class="fin-input" value="${esc(cfg.titular || "")}" required /></label>
+            <label>Banco / Pasarela (BPA, BANDEC, Metropolitano, Zelle)<input type="text" name="banco" class="fin-input" value="${esc(cfg.banco || "")}" required /></label>
+            <label>Número de Cuenta / Tarjeta / Alias<input type="text" name="cuenta" class="fin-input fin-mono" value="${esc(cfg.cuenta || "")}" required /></label>
+            <label>Moneda base<select name="moneda" class="fin-select">${["USD", "CUP", "MLC", "EUR"].map((m) => `<option value="${m}" ${(cfg.moneda || "USD") === m ? "selected" : ""}>${m}</option>`).join("")}</select></label>
+            <label>Referencia fija<input type="text" name="referencia" class="fin-input" value="${esc(cfg.referencia || "")}" /></label>
+            <div class="fin-hero-actions"><button type="submit" class="fin-btn">💾 Guardar datos de cobro</button></div>
+          </form>` : ""}
+
+        <form id="finQrEmitirForm" class="fin-form-grid">
+          <label>Monto a cobrar (opcional)<input type="number" step="0.01" min="0" name="monto" class="fin-input" placeholder="Monto libre" /></label>
+          <label>Concepto del cobro<input type="text" name="concepto" class="fin-input" placeholder="Ej. Pedido #402" /></label>
+          <div class="fin-hero-actions"><button type="submit" class="fin-btn emerald">🔐 Emitir QR Firmado ECC</button></div>
+        </form>
+
+        ${st.qrPago ? `
+          <div class="fin-ecc-footer fin-mt-sm">
+            <div class="fin-qr-box" id="finQrSvgBox"></div>
+            <div class="fin-qr-meta">
+              <div class="fin-badge ok">✓ Token Firmado ECDSA-P256-SHA256</div>
+              <p class="fin-card-sub fin-break-all"><a href="${esc(st.qrPago.url)}" target="_blank" rel="noopener" class="fin-back-link">${esc(st.qrPago.url)}</a></p>
+            </div>
+          </div>` : ""}
+      </section>
+    </div>
+  `;
+}
+
+/* ======================================================================
+   EXPORTACIÓN LIMPIA DE DOSSIER FINANCIERO FIRMADO (PDF / DOC / CSV-XLSX)
+   ====================================================================== */
+
+function exportarDocumentoLimpio() {
+  const d = st.dossier;
+  if (!d) return;
+  const bg = d.balance || {};
+  const er = d.resultados || {};
+  const fe = d.flujo_efectivo || {};
+  const sello = d.sello_ecc || {};
+  const docHtml = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Dossier Financiero Oficial NovaGest</title></head>
+  <body>
+    <h1>Dossier Económico y Financiero Oficial · NovaGest</h1>
+    <p><b>Período:</b> ${esc(d.desde)} al ${esc(d.hasta)} · <b>Marco:</b> ${esc(d.perfil?.marco)} (${esc(d.perfil?.entidad_info?.etiqueta || "")})</p>
+    <h2>1. Estado de Situación Financiera (Balance General)</h2>
+    <table border="1" cellspacing="0" cellpadding="6">
+      <tr><th>Concepto</th><th>Importe (USD)</th></tr>
+      <tr><td>Activo Corriente</td><td>${esc(fmtMoney(bg.total_activos_corrientes))}</td></tr>
+      <tr><td>Activo No Corriente</td><td>${esc(fmtMoney(bg.total_activos_no_corrientes))}</td></tr>
+      <tr><td><b>TOTAL ACTIVOS</b></td><td><b>${esc(fmtMoney(bg.total_activos))}</b></td></tr>
+      <tr><td>Total Pasivos</td><td>${esc(fmtMoney(bg.total_pasivos))}</td></tr>
+      <tr><td>Total Patrimonio Neto</td><td>${esc(fmtMoney(bg.total_patrimonio))}</td></tr>
+      <tr><td><b>TOTAL PASIVO + PATRIMONIO</b></td><td><b>${esc(fmtMoney(bg.total_pasivos_patrimonio))}</b></td></tr>
+    </table>
+    <h2>2. Estado de Rendimiento Financiero (NIIF / NCIF)</h2>
+    <table border="1" cellspacing="0" cellpadding="6">
+      <tr><td>Ingresos Operacionales</td><td>${esc(fmtMoney(er.ingresos))}</td></tr>
+      <tr><td>Costo de Ventas</td><td>${esc(fmtMoney(er.costos))}</td></tr>
+      <tr><td>Utilidad Bruta</td><td>${esc(fmtMoney(er.utilidad_bruta))}</td></tr>
+      <tr><td>EBITDA</td><td>${esc(fmtMoney(er.ebitda))}</td></tr>
+      <tr><td>Utilidad Antes de Impuestos</td><td>${esc(fmtMoney(er.utilidad))}</td></tr>
+      <tr><td>Utilidad Neta Disponible</td><td><b>${esc(fmtMoney(er.utilidad_despues_impuestos))}</b></td></tr>
+    </table>
+    <h2>3. Flujo de Efectivo y Bancarización</h2>
+    <p>Flujo Operativo: ${esc(fmtMoney(fe.operacion?.flujo_neto))} · Efectivo Final: ${esc(fmtMoney(fe.efectivo_final))} (${esc(fmtPct(fe.indice_bancarizacion_pct))} Bancarizado)</p>
+    <hr>
+    <p><small>Sello Criptográfico ${esc(sello.algoritmo)} (${esc(sello.curva)}) · SHA-256: ${esc(sello.sha256)} · Emitido: ${esc(sello.emitidoIso)}</small></p>
+  </body></html>`;
+  const blob = new Blob(["\ufeff" + docHtml], { type: "application/msword;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `Dossier_Financiero_NovaGest_${d.hasta}.doc`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+function exportarCsvEjecutivo() {
+  const d = st.dossier;
+  if (!d) return;
+  const bg = d.balance || {};
+  const er = d.resultados || {};
+  const fe = d.flujo_efectivo || {};
+  const filas = [
+    ["SECCION", "CONCEPTO", "MONTO_USD"],
+    ["BALANCE", "Activo Corriente", bg.total_activos_corrientes],
+    ["BALANCE", "Activo No Corriente", bg.total_activos_no_corrientes],
+    ["BALANCE", "Total Activos", bg.total_activos],
+    ["BALANCE", "Total Pasivos", bg.total_pasivos],
+    ["BALANCE", "Total Patrimonio", bg.total_patrimonio],
+    ["RESULTADOS", "Ingresos Operacionales", er.ingresos],
+    ["RESULTADOS", "Costo de Ventas", er.costos],
+    ["RESULTADOS", "EBITDA", er.ebitda],
+    ["RESULTADOS", "Utilidad Antes de Impuestos", er.utilidad],
+    ["RESULTADOS", "Utilidad Neta Disponible", er.utilidad_despues_impuestos],
+    ["FLUJO_EFECTIVO", "Flujo Operacion", fe.operacion?.flujo_neto],
+    ["FLUJO_EFECTIVO", "Efectivo Final", fe.efectivo_final],
+    ["BANCARIZACION", "Indice Bancarizacion %", fe.indice_bancarizacion_pct],
+    ["SELLO_ECC", "SHA256", d.sello_ecc?.sha256 || ""],
+  ];
+  const csv = "\ufeff" + filas.map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `Estados_Financieros_NovaGest_${d.hasta}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+/* ======================================================================
+   RENDERIZADO PRINCIPAL Y ENLACE DE EVENTOS
+   ====================================================================== */
+
+function pintarVista() {
+  if (!st.root) return;
+  const perfil = st.dossier?.perfil || {};
+  const marcoBadge = perfil.marco === "CUBA_NCIF"
+    ? "🇨🇺 NCIF Cuba · ONAT · BCC"
+    : perfil.marco === "NIIF_GLOBAL"
+      ? "🌐 NIIF / IFRS Internacional"
+      : "⚡ Dual: NCIF Cuba + NIIF/IFRS";
+
+  let contenidoTab = "";
+  if (st.tab === "cockpit") contenidoTab = renderCockpitEjecutivo();
+  else if (st.tab === "captura") contenidoTab = renderCapturaInteligente();
+  else if (st.tab === "estados") contenidoTab = renderEstadosFinancieros();
+  else if (st.tab === "impuestos") contenidoTab = renderImpuestosYBancarizacion();
+  else if (st.tab === "ratios") contenidoTab = renderRatiosYEquilibrio();
+  else if (st.tab === "planificacion") contenidoTab = renderPlanificacionYCaja();
+  else if (st.tab === "diario") contenidoTab = renderLibroDiario();
+  else contenidoTab = renderCatalogoYQr();
+
+  const html = `
+    <section class="fin-cockpit ${st.boardroom ? "boardroom-mode" : ""}" data-fin-palette="${esc(st.palette)}">
+      <header class="fin-hero-bar">
+        <div class="fin-hero-title-wrap">
+          <div class="fin-eyebrow"><span class="fin-pulse-dot"></span> NEBULA QUANTUM FINANCIAL COCKPIT · ${esc(marcoBadge)}</div>
+          <h2 class="fin-hero-title">Dirección Económica, Contable y Tributaria</h2>
+          <p class="fin-hero-sub">${esc(perfil.entidad_info?.etiqueta || "MIPYME / Sociedad Comercial")} · Moneda funcional ${esc(perfil.moneda_funcional || "USD")} · Seguridad ECC P-256</p>
+        </div>
+        <div class="fin-hero-actions">
+          <div class="fin-palette-bar" role="group" aria-label="Paleta visual del cockpit">
+            ${PALETAS.map(([k, l]) => `<button type="button" class="fin-pal-chip ${st.palette === k ? "on" : ""}" data-fin-pal="${esc(k)}">${esc(l)}</button>`).join("")}
+          </div>
+          ${st.canEdit ? `<button type="button" class="fin-btn emerald" data-fin-act="sync-pos" title="Contabiliza ventas y gastos operativos automáticamente">🔄 Sincronizar POS</button>` : ""}
+          <button type="button" class="fin-btn ghost" data-fin-act="export-doc">⬇ Dossier .DOC</button>
+          <button type="button" class="fin-btn ghost" data-fin-act="export-csv">⬇ Datos .CSV</button>
+          <button type="button" class="fin-btn ghost" data-fin-act="print-pdf">🖨 PDF Firmado</button>
+          <button type="button" class="fin-btn ghost" data-fin-act="boardroom">${st.boardroom ? "✕ Salir Sala" : "⛶ Sala de Juntas"}</button>
+        </div>
+      </header>
+
+      <div class="fin-command-strip">
+        <div class="fin-filter-group">
+          <label>Desde <input type="date" id="finDesde" class="fin-input" value="${esc(st.desde)}" /></label>
+          <label>Hasta <input type="date" id="finHasta" class="fin-input" value="${esc(st.hasta)}" /></label>
+          <label>Centro
+            <select id="finCentro" class="fin-select">
+              <option value="">Consolidado general</option>
+              ${st.centros.map((c) => `<option value="${esc(c.id)}" ${String(st.centro) === String(c.id) ? "selected" : ""}>${esc(c.codigo)} · ${esc(c.nombre)}</option>`).join("")}
+            </select>
+          </label>
+          <button type="button" class="fin-btn" data-fin-act="reload">${st.cargando ? "Actualizando…" : "↻ Actualizar"}</button>
+        </div>
+        <div class="fin-filter-group">
+          <button type="button" class="fin-btn-mini" data-preset="mes">Este mes</button>
+          <button type="button" class="fin-btn-mini" data-preset="anio">Año actual</button>
+          <button type="button" class="fin-btn-mini" data-preset="todo">Histórico</button>
+        </div>
+      </div>
+
+      ${st.toast ? `<div class="fin-toast ${esc(st.toast.kind)}">${esc(st.toast.msg)}</div>` : ""}
+
+      <nav class="fin-tabs-nav" aria-label="Secciones financieras">
+        ${TABS.map(([k, l]) => `<button type="button" class="fin-tab-btn ${st.tab === k ? "on" : ""}" data-fin-tab="${esc(k)}">${esc(l)}</button>`).join("")}
+      </nav>
+
+      <div class="fin-tab-panel">${contenidoTab}</div>
+    </section>
+  `;
+
+  setHtml(st.root, html);
+  hidratarGraficosYQr();
+}
+
+function hidratarGraficosYQr() {
+  if (!st.root || !st.dossier) return;
+  const d = st.dossier;
+  const er = d.resultados || {};
+  const bg = d.balance || {};
+  const fe = d.flujo_efectivo || {};
+  const ev = er.evolucion || [];
+
+  const spIng = st.root.querySelector('canvas[data-spark="ingresos"]');
+  if (spIng) pintarSparkline(spIng, ev.map((x) => x.ingresos), "cyan");
+  const spEb = st.root.querySelector('canvas[data-spark="ebitda"]');
+  if (spEb) pintarSparkline(spEb, ev.map((x) => x.ebitda ?? x.utilidad), "emerald");
+  const spNe = st.root.querySelector('canvas[data-spark="neta"]');
+  if (spNe) pintarSparkline(spNe, ev.map((x) => x.utilidad), er.utilidad >= 0 ? "emerald" : "rose");
+
+  const cvWf = st.root.querySelector("#finCanvasWaterfall");
+  if (cvWf) pintarWaterfall(cvWf, er, d.impuestos);
+
+  const cvSk = st.root.querySelector("#finCanvasSankey");
+  if (cvSk) pintarSankey(cvSk, d.sankey);
+
+  const gLiq = st.root.querySelector("#finGaugeLiq");
+  if (gLiq) {
+    const rLiq = st.ratios.find((r) => r.nombre === "Liquidez corriente")?.valor;
+    pintarGaugeNeon(gLiq, rLiq == null ? 100 : Math.min(100, (rLiq / 2.5) * 100), rLiq == null ? "∞" : `${Number(rLiq).toFixed(2)}x`, "cyan");
+  }
+  const gEb = st.root.querySelector("#finGaugeEbitda");
+  if (gEb) pintarGaugeNeon(gEb, Math.max(0, er.margen_ebitda_pct || 0), fmtPct(er.margen_ebitda_pct), "emerald");
+
+  const gBanc = st.root.querySelector("#finGaugeBanc");
+  if (gBanc) pintarGaugeNeon(gBanc, fe.indice_bancarizacion_pct || 0, fmtPct(fe.indice_bancarizacion_pct), "violet");
+
+  const gSolv = st.root.querySelector("#finGaugeSolv");
+  if (gSolv) {
+    const aut = bg.total_activos > 0 ? (bg.total_patrimonio / bg.total_activos) * 100 : 0;
+    pintarGaugeNeon(gSolv, Math.max(0, aut), fmtPct(aut), aut >= 40 ? "emerald" : "amber");
+  }
+
+  const cvPron = st.root.querySelector("#finCanvasPronostico");
+  if (cvPron) pintarCurvaPronostico(cvPron, st.pronostico?.periodos || []);
+
+  const qrBox = st.root.querySelector("#finQrSvgBox");
+  if (qrBox && st.qrPago?.url) {
+    try {
+      const qr = qrcode(0, "M");
+      qr.addData(st.qrPago.url);
+      qr.make();
+      setHtml(qrBox, qr.createSvgTag({ scalable: true, margin: 2 }));
+    } catch { /* ignore */ }
+  }
+}
+
+function enlazarDelegacion(root) {
+  if (root._finBound) return;
+  root._finBound = true;
+
+  root.addEventListener("click", async (ev) => {
+    const btn = ev.target.closest("button");
+    if (!btn) return;
+    st.toast = null;
+
+    if (btn.dataset.finTab) {
+      st.tab = btn.dataset.finTab;
+      pintarVista();
+      return;
     }
-  };
-  scroller.addEventListener("scroll", actualizar, { passive: true });
-  window.addEventListener("resize", actualizar);
-  actualizar();
+    if (btn.dataset.subEstado) {
+      st.subEstado = btn.dataset.subEstado;
+      pintarVista();
+      return;
+    }
+    if (btn.dataset.capMode) {
+      st.modoCaptura = btn.dataset.capMode;
+      pintarVista();
+      return;
+    }
+    if (btn.dataset.finPal) {
+      st.palette = btn.dataset.finPal;
+      try { localStorage.setItem("novagest.fin.palette", st.palette); } catch { /* ignore */ }
+      pintarVista();
+      return;
+    }
+    if (btn.dataset.preset) {
+      const pr = btn.dataset.preset;
+      st.hasta = todayISO();
+      st.desde = pr === "mes" ? inicioMesISO() : pr === "anio" ? inicioAnioISO() : "2020-01-01";
+      await recargarDatos();
+      return;
+    }
+    if (btn.dataset.smartPick) {
+      st.smartSelected = btn.dataset.smartPick;
+      st.smartPreview = null;
+      pintarVista();
+      return;
+    }
+    if (btn.dataset.cmdSample) {
+      st.cmdText = btn.dataset.cmdSample;
+      pintarVista();
+      return;
+    }
+    if (btn.dataset.delLn != null) {
+      st.lineasManuales.splice(Number(btn.dataset.delLn), 1);
+      pintarVista();
+      return;
+    }
+    if (btn.dataset.verMayor) {
+      st.mayorCuentaId = btn.dataset.verMayor;
+      const r = await api(`/fin/libro-mayor?cuenta=${encodeURIComponent(st.mayorCuentaId)}&${qsRango()}`);
+      if (!r.error) st.mayor = r;
+      pintarVista();
+      return;
+    }
+    if (btn.dataset.revAsiento) {
+      const id = btn.dataset.revAsiento;
+      const r = await api(`/fin/asientos/${id}/reversar`, { method: "POST", body: { fecha: todayISO() } });
+      if (r.error) return aviso(r.error, "err");
+      aviso(`Asiento #${id} reversado mediante comprobante #${r.id}.`, "ok");
+      await recargarDatos();
+      return;
+    }
+    if (btn.dataset.delAsiento) {
+      const id = btn.dataset.delAsiento;
+      const r = await api(`/fin/asientos/${id}`, { method: "DELETE" });
+      if (r.error) return aviso(r.error, "err");
+      aviso(`Asiento #${id} eliminado.`, "ok");
+      await recargarDatos();
+      return;
+    }
+    if (btn.dataset.delPres) {
+      await api(`/fin/presupuestos/${btn.dataset.delPres}`, { method: "DELETE" });
+      await recargarDatos();
+      return;
+    }
+    if (btn.dataset.delRec) {
+      await api(`/fin/recurrentes/${btn.dataset.delRec}`, { method: "DELETE" });
+      await recargarDatos();
+      return;
+    }
+
+    const act = btn.dataset.finAct;
+    if (!act) return;
+    if (act === "reload") {
+      st.desde = root.querySelector("#finDesde")?.value || st.desde;
+      st.hasta = root.querySelector("#finHasta")?.value || st.hasta;
+      st.centro = root.querySelector("#finCentro")?.value || "";
+      await recargarDatos();
+    } else if (act === "boardroom") {
+      st.boardroom = !st.boardroom;
+      pintarVista();
+    } else if (act === "sim-reset") {
+      st.sim = { volPct: 0, precioPct: 0, costoPct: 0, tasaCup: st.dossier?.perfil?.tasa_operativa || 320 };
+      pintarVista();
+    } else if (act === "add-ln") {
+      st.lineasManuales.push({ cuenta_id: "", centro_id: "", debe: "", haber: "" });
+      pintarVista();
+    } else if (act === "sync-pos") {
+      const r = await api("/fin/sincronizar-operaciones", { method: "POST", body: { desde: st.desde, hasta: st.hasta } });
+      if (r.error) return aviso(r.error, "err");
+      aviso(`Sincronización completada: ${r.asientos_creados} día(s) contabilizados, ${r.dias_ya_sincronizados} ya estaban al día.`, "ok");
+      await recargarDatos();
+    } else if (act === "apply-template") {
+      const r = await api("/fin/cuentas/plantilla", { method: "POST", body: {} });
+      if (r.error) return aviso(r.error, "err");
+      aviso(`Catálogo Dual aplicado (${r.insertadas} cuentas nuevas incorporadas).`, "ok");
+      await recargarDatos();
+    } else if (act === "smart-preview") {
+      const form = root.querySelector("#finSmartForm");
+      if (!form) return;
+      const fd = Object.fromEntries(new FormData(form).entries());
+      const r = await api("/fin/operacion-guiada", {
+        method: "POST",
+        body: { ...fd, plantilla_id: st.smartSelected, preview: true },
+      });
+      if (r.error) return aviso(r.error, "err");
+      st.smartPreview = r;
+      pintarVista();
+    } else if (act === "export-doc") {
+      exportarDocumentoLimpio();
+    } else if (act === "export-csv") {
+      exportarCsvEjecutivo();
+    } else if (act === "print-pdf") {
+      window.print();
+    }
+  });
+
+  root.addEventListener("input", (ev) => {
+    const t = ev.target;
+    if (t.dataset.simField) {
+      st.sim[t.dataset.simField] = Number(t.value) || 0;
+      pintarVista();
+    } else if (t.dataset.lnIdx != null) {
+      const row = st.lineasManuales[Number(t.dataset.lnIdx)];
+      if (row) row[t.dataset.lnKey] = t.value;
+    } else if (t.id === "finCmdInput") {
+      st.cmdText = t.value;
+    }
+  });
+
+  root.addEventListener("change", (ev) => {
+    const t = ev.target;
+    if (t.id === "finDesde") st.desde = t.value;
+    else if (t.id === "finHasta") st.hasta = t.value;
+    else if (t.id === "finCentro") st.centro = t.value;
+    else if (t.dataset.lnIdx != null) {
+      const row = st.lineasManuales[Number(t.dataset.lnIdx)];
+      if (row) {
+        row[t.dataset.lnKey] = t.value;
+        pintarVista();
+      }
+    }
+  });
+
+  root.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const form = ev.target;
+    const fd = Object.fromEntries(new FormData(form).entries());
+
+    if (form.id === "finSmartForm") {
+      const r = await api("/fin/operacion-guiada", {
+        method: "POST",
+        body: { ...fd, plantilla_id: st.smartSelected },
+      });
+      if (r.error) return aviso(r.error, "err");
+      st.smartPreview = null;
+      aviso(`✔ Operación contabilizada en asiento #${r.id} (${fmtMoney(r.monto_contable)}).`, "ok");
+      await recargarDatos();
+    } else if (form.id === "finCmdForm") {
+      const r = await api("/fin/comando-rapido", { method: "POST", body: fd });
+      if (r.error) return aviso(r.error, "err");
+      st.cmdText = "";
+      aviso(`⚡ Comando contabilizado en asiento #${r.id}: ${r.descripcion}`, "ok");
+      await recargarDatos();
+    } else if (form.id === "finManualForm") {
+      const lineas = st.lineasManuales
+        .filter((l) => l.cuenta_id && (Number(l.debe) > 0 || Number(l.haber) > 0))
+        .map((l) => ({
+          cuenta_id: Number(l.cuenta_id),
+          centro_id: l.centro_id ? Number(l.centro_id) : null,
+          debe: Number(l.debe) || 0,
+          haber: Number(l.haber) || 0,
+        }));
+      const r = await api("/fin/asientos", { method: "POST", body: { ...fd, lineas } });
+      if (r.error) return aviso(r.error, "err");
+      st.lineasManuales = [
+        { cuenta_id: "", centro_id: "", debe: "", haber: "" },
+        { cuenta_id: "", centro_id: "", debe: "", haber: "" },
+      ];
+      aviso(`✔ Comprobante #${r.id} registrado en Libro Diario.`, "ok");
+      await recargarDatos();
+    } else if (form.id === "finPerfilForm") {
+      const r = await api("/fin/perfil", { method: "PUT", body: fd });
+      if (r.error) return aviso(r.error, "err");
+      aviso("✔ Perfil normativo y tributario actualizado.", "ok");
+      await recargarDatos();
+    } else if (form.id === "finMetricasForm") {
+      const r = await api("/fin/metricas", { method: "POST", body: fd });
+      if (r.error) return aviso(r.error, "err");
+      aviso("✔ Métricas operativas guardadas.", "ok");
+      await recargarDatos();
+    } else if (form.id === "finPresForm") {
+      const r = await api("/fin/presupuestos", { method: "POST", body: { ...fd, tipo_periodo: "MES" } });
+      if (r.error) return aviso(r.error, "err");
+      aviso("✔ Presupuesto mensual guardado.", "ok");
+      await recargarDatos();
+    } else if (form.id === "finRecForm") {
+      const r = await api("/fin/recurrentes", { method: "POST", body: { ...fd, inicio: fd.proximo } });
+      if (r.error) return aviso(r.error, "err");
+      aviso("✔ Compromiso recurrente registrado.", "ok");
+      await recargarDatos();
+    } else if (form.id === "finCuentaForm") {
+      const r = await api("/fin/cuentas", { method: "POST", body: { ...fd, corriente: true } });
+      if (r.error) return aviso(r.error, "err");
+      aviso("✔ Cuenta incorporada al catálogo.", "ok");
+      await recargarDatos();
+    } else if (form.id === "finQrConfigForm") {
+      const r = await api("/fin/qr", { method: "PUT", body: fd });
+      if (r.error) return aviso(r.error, "err");
+      aviso("✔ Datos oficiales de cobro actualizados.", "ok");
+      await recargarDatos();
+    } else if (form.id === "finQrEmitirForm") {
+      const qs = new URLSearchParams();
+      if (fd.monto) qs.set("monto", fd.monto);
+      if (fd.concepto) qs.set("concepto", fd.concepto);
+      const r = await api(`/fin/qr/pago?${qs.toString()}`);
+      if (r.error) return aviso(r.error, "err");
+      st.qrPago = r;
+      pintarVista();
+    }
+  });
 }
 
-/** Monta el módulo completo dentro de `root`: vista #finanzas de la app o página propia. */
-export function montarFinanzas(root) {
-  R = root;
-  root.innerHTML = ESQUELETO;
-  if (!TABS.includes(tabActiva)) tabActiva = "panel";
-  $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabActiva));
-  $$(".fin-tab").forEach((t) => t.classList.toggle("active", t.id === "tab-" + tabActiva));
-  fijarTabsEnApp(root);
-  $$("#tabs button").forEach((b) => (b.onclick = () => {
-    tabActiva = b.dataset.tab;
-    $$("#tabs button").forEach((x) => x.classList.toggle("active", x === b));
-    $$(".fin-tab").forEach((t) => t.classList.toggle("active", t.id === "tab-" + b.dataset.tab));
-    loadTab(b.dataset.tab);
-  }));
-  $("#btnAplicar").onclick = () => loadTab($("#tabs button.active").dataset.tab);
-  $$(".fin-export button").forEach((b) => (b.onclick = () => exportar(b.dataset.exp)));
-  cargarFiltros().then(() => loadTab(tabActiva));
+export async function montarFinanzas(rootEl) {
+  if (!rootEl) return;
+  st.root = rootEl;
+  st.palette = leerPaletaInicial();
+  enlazarDelegacion(rootEl);
+
+  if (typeof ResizeObserver !== "undefined" && !_resizeObs) {
+    _resizeObs = new ResizeObserver(() => repintarTodosLosGraficos());
+  }
+  if (_resizeObs) {
+    _resizeObs.disconnect();
+    _resizeObs.observe(rootEl);
+  }
+  await recargarDatos();
 }
 
-// Página independiente (financiero.html): solo se monta ahí si existe su contenedor.
-// Página independiente (financiero.html, body.fin-body): solo ahí se auto-monta.
-// Dentro de la app (#finanzas) lo monta app.js con montarFinanzas(#fin-root).
-const esPaginaPropia = typeof document !== "undefined" && !!document.body && String(document.body.className || "").includes("fin-body");
-if (esPaginaPropia) {
-  montarFinanzas(document.getElementById("fin-root"));
-  const btnTop = document.getElementById("finScrollTop");
-  if (btnTop && typeof window !== "undefined") {
-    const syncTop = () => { btnTop.hidden = (window.scrollY || 0) < 260; };
-    window.addEventListener("scroll", syncTop, { passive: true });
-    btnTop.addEventListener("click", () => window.scrollTo({ top: 0, behavior: "smooth" }));
-    syncTop();
+if (typeof window !== "undefined") {
+  window.addEventListener("novagest:theme", () => {
+    repintarTodosLosGraficos();
+  });
+  // Auto-montaje cuando se abre directamente web/financiero.html
+  if ((typeof location !== "undefined" && String(location.pathname || "").endsWith("/financiero.html")) || document.body?.classList?.contains?.("fin-standalone-body")) {
+    const standaloneRoot = document.getElementById?.("fin-root");
+    if (standaloneRoot) montarFinanzas(standaloneRoot);
   }
 }

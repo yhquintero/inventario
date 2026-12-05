@@ -71,7 +71,6 @@ jobs:
           bash tools/ci_paso.sh node tools/test_generador_ui.mjs
           bash tools/ci_paso.sh node tools/test_almacenes.mjs
           bash tools/ci_paso.sh node tools/test_customers_credits.mjs
-          bash tools/ci_paso.sh node tools/test_excel_sources.mjs
           bash tools/ci_paso.sh node tools/test_demo_municipios.mjs
           bash tools/ci_paso.sh node tools/test_divisa.mjs
           bash tools/ci_paso.sh node tools/test_eliminar_municipios.mjs
@@ -90,8 +89,10 @@ jobs:
       - name: Pruebas Python y sintaxis del servidor
         run: |
           set -e
-          bash tools/ci_paso.sh python3 -m py_compile server/novagest_server.py server/financiero.py tools/license_studio.py tools/generate_license.py
+          bash tools/ci_paso.sh python3 -m py_compile server/novagest_server.py server/financiero.py server/finanzas_estandares.py server/tls_ecc.py tools/license_studio.py tools/generate_license.py
           bash tools/ci_paso.sh python3 -m pip install -r requirements.txt
+          bash tools/ci_paso.sh python3 tools/test_tls_ecc.py
+          bash tools/ci_paso.sh python3 tools/test_finanzas_ncif_niif.py
           bash tools/ci_paso.sh python3 tools/test_sitio.py
           bash tools/ci_paso.sh python3 tools/test_guia_mostrador.py
           bash tools/ci_paso.sh python3 tools/test_que_hacer_si.py

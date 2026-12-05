@@ -3,36 +3,29 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#0e1330" />
     <meta name="color-scheme" content="light dark" />
-    <title>NovaGest · Gestión económica y financiera</title>
+    <meta name="theme-color" content="#050816" />
+    <title>Nebula Quantum Cockpit · Gestión Económica y Financiera · NovaGest</title>
     <link rel="icon" href="./public/icon-app.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="preload" href="./public/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="./css/fonts.css" />
     <link rel="stylesheet" href="./css/app.css" />
     <link rel="stylesheet" href="./css/financiero.css" />
   </head>
-  <body class="fin-body">
-    <!-- Cabecera solo de la página independiente: dentro de la app (#finanzas) no se usa. -->
-    <header class="fin-top">
-      <div class="fin-brand">
-        <img src="./public/icon-app.png" alt="" width="28" height="28" />
-        <div>
-          <h1>Gestión económica y financiera</h1>
-          <p>Contabilidad de partida doble · informes en tiempo real</p>
-        </div>
+  <body class="fin-standalone-body">
+    <header class="fin-standalone-top no-print">
+      <div class="fin-standalone-brand">
+        <a href="./index.html" class="fin-back-link">← Volver a NovaGest</a>
+        <span class="fin-standalone-badge">NEBULA QUANTUM COCKPIT · NCIF CUBA &amp; NIIF/IFRS</span>
       </div>
-      <div class="fin-top-actions">
-        <button id="btnTema" class="fin-btn ghost" title="Cambiar tema">☾ Oscuro</button>
-        <a class="fin-btn ghost" href="./index.html">← Volver a NovaGest</a>
+      <div class="fin-standalone-right">
+        <span class="fin-ecc-pill">🔐 TLS &amp; Sello ECC P-256</span>
       </div>
     </header>
-    <div id="fin-pagina">
-      <div id="fin-root"></div>
-    </div>
-    <button type="button" id="finScrollTop" class="scroll-top-btn" title="Volver arriba" aria-label="Volver arriba" hidden>
-      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
-    </button>
+    <main class="fin-standalone-main">
+      <div class="fin-view" id="fin-root"></div>
+    </main>
     <script type="module" src="./js/financiero.js"></script>
   </body>
 </html>

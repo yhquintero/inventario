@@ -1,8 +1,6 @@
-# Dependencias Python de NovaGest (servidor y herramientas)
-# - cryptography: copias cifradas y licencias del servidor
-# - openpyxl: regenerar semillas desde los libros Excel (tools/import_excel.py)
+# Dependencias Python de NovaGest (servidor, TLS de curva elíptica y firmas ECDSA)
+# - cryptography: TLS ECDSA P-256/P-384, firmas de licencias/QR/estados y copias cifradas
 cryptography>=50.0.2
-openpyxl>=3.1.5
 
 # Datos de zonas horarias, necesarios en sistemas como Windows sin tzdb.
 tzdata>=2026.6

@@ -1,8 +1,17 @@
 package com.novagest.keygen
 
-import org.json.JSONObject
+import java.math.BigInteger
+import java.security.KeyFactory
+import java.security.KeyPair
+import java.security.KeyPairGenerator
 import java.security.MessageDigest
+import java.security.PrivateKey
+import java.security.PublicKey
 import java.security.SecureRandom
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.PKCS8EncodedKeySpec
+import java.security.spec.X509EncodedKeySpec
 import java.text.SimpleDateFormat
 import java.util.Base64
 import java.util.Date
@@ -39,15 +48,10 @@ data class LicensePayload(
 }
 
 /**
- * Emisión y verificación de claves de licencia.
- *
- * El formato es exactamente el del servidor (novagest_server.py · create_license_token):
- *   payload_json  = json.dumps(payload, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
- *   b64           = base64url(payload_json)  sin relleno
- *   sig           = base64url(HMAC_SHA256(secreto, b64))  sin relleno
- *   clave         = "NG-" + b64 + "." + sig
- *
- * Si esto se separa un byte del original, el servidor rechaza la licencia.
+ * Emisión y verificación de claves de licencia de NovaGest:
+ *   1. Formato clásico `NG-<b64>.<sig>` (HMAC-SHA256 simétrico).
+ *   2. Formato asimétrico `NG2-<b64>.<sig>` (Curva Elíptica ECDSA P-256 / secp256r1
+ *      con firma IEEE P1363 `r||s` de 64 bytes, idéntico a `server/tls_ecc.py`).
  */
 object LicenseKeyEngine {
 
@@ -66,11 +70,9 @@ object LicenseKeyEngine {
 
     private val random = SecureRandom()
 
-    /** Igual que secrets.token_hex(8).upper(): 16 caracteres hexadecimales. */
     fun newLicenseId(): String {
         val bytes = ByteArray(8)
         random.nextBytes(bytes)
-        // and 0xFF: en Java un byte negativo formateado con %X daría 8 caracteres (FFFFFFFF).
         return bytes.joinToString("") { "%02X".format(it.toInt() and 0xFF) }
     }
 
@@ -95,10 +97,6 @@ object LicenseKeyEngine {
         features = features.ifEmpty { listOf("*") }
     )
 
-    /**
-     * Interpreta el secreto como lo hace el servidor: si el texto es base64url que decodifica
-     * a 32 bytes se usan esos bytes; en caso contrario, el texto en UTF-8 tal cual.
-     */
     fun secretBytes(input: String): ByteArray {
         val raw = input.trim()
         require(raw.isNotEmpty()) { "El secreto de firma está vacío." }
@@ -107,15 +105,64 @@ object LicenseKeyEngine {
         return if (decoded != null && decoded.size == 32) decoded else raw.toByteArray(Charsets.UTF_8)
     }
 
-    /** Clave lista para entregar al cliente (con el prefijo NG-). */
+    /** Clave simétrica `NG-` (HMAC-SHA256). */
     fun createKey(payload: LicensePayload, secret: ByteArray): String = "NG-" + createToken(payload, secret)
 
     fun createToken(payload: LicensePayload, secret: ByteArray): String {
-        val b64 = b64url(payload.toJson().toByteArray(Charsets.UTF_8))
+        val b64 = b64url(payload.toJson(version = 1).toByteArray(Charsets.UTF_8))
         return "$b64.${sign(b64, secret)}"
     }
 
-    /** Comprueba la firma y devuelve el contenido. No valida la fecha: eso lo decide quien llama. */
+    /** Genera un nuevo par de claves ECDSA P-256 (secp256r1) para firmar licencias `NG2-`. */
+    fun newEccKeyPair(): KeyPair {
+        val kpg = KeyPairGenerator.getInstance("EC")
+        kpg.initialize(ECGenParameterSpec("secp256r1"), random)
+        return kpg.generateKeyPair()
+    }
+
+    fun parsePrivateKeyPem(pem: String): PrivateKey {
+        val body = pem.lines().filterNot { it.startsWith("-----") }.joinToString("").trim()
+        val der = Base64.getDecoder().decode(body)
+        return KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(der))
+    }
+
+    fun parsePublicKeyPem(pem: String): PublicKey {
+        val body = pem.lines().filterNot { it.startsWith("-----") }.joinToString("").trim()
+        val der = Base64.getDecoder().decode(body)
+        return KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(der))
+    }
+
+    /** Emite una licencia asimétrica `NG2-` firmada con ECDSA P-256 (IEEE P1363 `r||s` 64 bytes). */
+    fun createEccKey(payload: LicensePayload, privateKey: PrivateKey): String {
+        val b64 = b64url(payload.toJson(version = 2, sigAlg = "ECDSA-P256").toByteArray(Charsets.UTF_8))
+        val signer = Signature.getInstance("SHA256withECDSA")
+        signer.initSign(privateKey, random)
+        signer.update(b64.toByteArray(Charsets.US_ASCII))
+        val rawRs = derToP1363(signer.sign(), 32)
+        return "NG2-$b64.${b64url(rawRs)}"
+    }
+
+    /** Verifica una clave `NG2-` usando únicamente la clave pública ECDSA P-256. */
+    fun verifyEcc(rawKey: String, publicKey: PublicKey): Result<LicensePayload> = runCatching {
+        var t = rawKey.filterNot { it.isWhitespace() }
+        require(t.startsWith("NG2-", ignoreCase = true)) { "Se esperaba prefijo NG2- para verificación ECC." }
+        t = t.substring(4)
+        val dot = t.lastIndexOf('.')
+        require(dot > 0) { "La clave ECC no contiene separador de firma." }
+        val b64 = t.substring(0, dot).filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+        val sig = t.substring(dot + 1).filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+        val rawSig = b64urlDecode(sig)
+        require(rawSig.size == 64) { "Firma ECDSA P-256 inválida (${rawSig.size} bytes; se esperaban 64)." }
+        val verifier = Signature.getInstance("SHA256withECDSA")
+        verifier.initVerify(publicKey)
+        verifier.update(b64.toByteArray(Charsets.US_ASCII))
+        require(verifier.verify(p1363ToDer(rawSig))) {
+            "Firma ECDSA P-256 inválida: la clave no fue emitida por la autoridad autorizada."
+        }
+        parsePayloadJson(String(b64urlDecode(b64), Charsets.UTF_8))
+    }
+
+    /** Comprueba la firma HMAC-SHA256 y devuelve el contenido. */
     fun verify(rawKey: String, secret: ByteArray): Result<LicensePayload> = runCatching {
         var t = rawKey.filterNot { it.isWhitespace() }
         if (t.startsWith("NG-", ignoreCase = true)) t = t.substring(3)
@@ -133,22 +180,61 @@ object LicenseKeyEngine {
             "La firma no coincide: esta clave no se emitió con el secreto cargado."
         }
 
-        val json = String(b64urlDecode(b64), Charsets.UTF_8)
-        val o = JSONObject(json)
-        LicensePayload(
-            licenseId = o.optString("license_id"),
-            clientName = o.optString("client_name"),
-            product = o.optString("product"),
-            type = o.optString("type"),
-            issuedAt = o.optLong("issued_at"),
-            expiresAt = o.optLong("expires_at"),
-            maxUsers = o.optInt("max_users"),
-            maxDevices = o.optInt("max_devices"),
-            features = o.optJSONArray("features")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: listOf("*")
+        parsePayloadJson(String(b64urlDecode(b64), Charsets.UTF_8))
+    }
+
+    private fun parsePayloadJson(json: String): LicensePayload {
+        fun str(key: String): String {
+            val m = Regex("\"$key\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"").find(json) ?: return ""
+            return unescapeJsonString(m.groupValues[1])
+        }
+        fun num(key: String, def: Long = 0L): Long {
+            val m = Regex("\"$key\"\\s*:\\s*(-?\\d+)").find(json) ?: return def
+            return m.groupValues[1].toLongOrNull() ?: def
+        }
+        val featBlock = Regex("\"features\"\\s*:\\s*\\[(.*?)]").find(json)?.groupValues?.get(1) ?: ""
+        val feats = Regex("\"((?:\\\\.|[^\"\\\\])*)\"").findAll(featBlock)
+            .map { unescapeJsonString(it.groupValues[1]) }
+            .toList()
+            .ifEmpty { listOf("*") }
+        return LicensePayload(
+            licenseId = str("license_id"),
+            clientName = str("client_name"),
+            product = str("product"),
+            type = str("type"),
+            issuedAt = num("issued_at"),
+            expiresAt = num("expires_at"),
+            maxUsers = num("max_users").toInt(),
+            maxDevices = num("max_devices").toInt(),
+            features = feats
         )
     }
 
-    /** Mensaje para enviar la clave al cliente por WhatsApp. */
+    private fun unescapeJsonString(raw: String): String = buildString(raw.length) {
+        var i = 0
+        while (i < raw.length) {
+            val c = raw[i]
+            if (c == '\\' && i + 1 < raw.length) {
+                when (val next = raw[i + 1]) {
+                    '"', '\\', '/' -> { append(next); i += 2 }
+                    'n' -> { append('\n'); i += 2 }
+                    'r' -> { append('\r'); i += 2 }
+                    't' -> { append('\t'); i += 2 }
+                    'b' -> { append('\b'); i += 2 }
+                    'f' -> { append('\u000C'); i += 2 }
+                    'u' -> if (i + 5 < raw.length) {
+                        append(raw.substring(i + 2, i + 6).toInt(16).toChar())
+                        i += 6
+                    } else { append(c); i++ }
+                    else -> { append(next); i += 2 }
+                }
+            } else {
+                append(c)
+                i++
+            }
+        }
+    }
+
     fun whatsappMessage(key: String, payload: LicensePayload, term: LicenseTerm): String = buildString {
         appendLine("🔐 Tu Licencia de NovaGest ya está lista.")
         appendLine()
@@ -163,11 +249,7 @@ object LicenseKeyEngine {
 
     // ---------------------------------------------------------------- interno
 
-    /**
-     * JSON idéntico a json.dumps(sort_keys=True, separators=(",", ":"), ensure_ascii=False):
-     * claves en orden alfabético, sin espacios y con los caracteres no ASCII intactos.
-     */
-    private fun LicensePayload.toJson(): String = buildString {
+    private fun LicensePayload.toJson(version: Int = 1, sigAlg: String? = null): String = buildString {
         append("{\"client_name\":").append(quote(clientName))
         append(",\"expires_at\":").append(expiresAt)
         append(",\"features\":[").append(features.joinToString(",") { quote(it) }).append(']')
@@ -176,8 +258,50 @@ object LicenseKeyEngine {
         append(",\"max_devices\":").append(maxDevices)
         append(",\"max_users\":").append(maxUsers)
         append(",\"product\":").append(quote(product))
+        if (sigAlg != null) append(",\"sig_alg\":").append(quote(sigAlg))
         append(",\"type\":").append(quote(type))
-        append(",\"version\":1}")
+        append(",\"version\":").append(version).append('}')
+    }
+
+    private fun derToP1363(der: ByteArray, partLen: Int): ByteArray {
+        require(der.size >= 8 && der[0] == 0x30.toByte()) { "Firma DER inválida." }
+        var idx = 2
+        if (der[1].toInt() and 0x80 != 0) idx += (der[1].toInt() and 0x7F)
+        require(der[idx] == 0x02.toByte()) { "Falta entero R en firma DER." }
+        val rLen = der[idx + 1].toInt() and 0xFF
+        val rBytes = der.copyOfRange(idx + 2, idx + 2 + rLen)
+        idx += 2 + rLen
+        require(der[idx] == 0x02.toByte()) { "Falta entero S en firma DER." }
+        val sLen = der[idx + 1].toInt() and 0xFF
+        val sBytes = der.copyOfRange(idx + 2, idx + 2 + sLen)
+        val out = ByteArray(partLen * 2)
+        copyUnsignedBigInt(rBytes, out, 0, partLen)
+        copyUnsignedBigInt(sBytes, out, partLen, partLen)
+        return out
+    }
+
+    private fun copyUnsignedBigInt(src: ByteArray, dst: ByteArray, dstOffset: Int, len: Int) {
+        val clean = if (src.size > len && src[0] == 0.toByte()) src.copyOfRange(1, src.size) else src
+        require(clean.size <= len) { "Componente ECDSA excede $len bytes." }
+        System.arraycopy(clean, 0, dst, dstOffset + (len - clean.size), clean.size)
+    }
+
+    private fun p1363ToDer(raw: ByteArray): ByteArray {
+        val half = raw.size / 2
+        val rDer = BigInteger(1, raw.copyOfRange(0, half)).toByteArray()
+        val sDer = BigInteger(1, raw.copyOfRange(half, raw.size)).toByteArray()
+        val seqLen = 2 + rDer.size + 2 + sDer.size
+        val out = ByteArray(2 + seqLen)
+        out[0] = 0x30
+        out[1] = seqLen.toByte()
+        out[2] = 0x02
+        out[3] = rDer.size.toByte()
+        System.arraycopy(rDer, 0, out, 4, rDer.size)
+        val sPos = 4 + rDer.size
+        out[sPos] = 0x02
+        out[sPos + 1] = sDer.size.toByte()
+        System.arraycopy(sDer, 0, out, sPos + 2, sDer.size)
+        return out
     }
 
     private fun quote(s: String): String = buildString {

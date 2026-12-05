@@ -4,22 +4,34 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#0e1330" />
-    <title>Pago · NovaGest</title>
+    <meta name="theme-color" content="#050816" />
+    <title>Pasarela de Cobro Verificada ECC · NovaGest</title>
     <link rel="icon" href="./public/icon-app.png" />
     <link rel="preload" href="./public/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="./css/fonts.css" />
     <link rel="stylesheet" href="./css/financiero.css" />
   </head>
-  <body class="fin-pago-body">
-    <div class="pago" id="pago">
-      <h1>Datos para el pago</h1>
-      <div class="monto" id="pMonto"></div>
-      <div class="fila"><span>Titular</span><b id="pTit"></b></div>
-      <div class="fila"><span>Banco</span><b id="pBan"></b></div>
-      <div class="fila"><span>Cuenta</span><b id="pCta"></b></div>
-      <div class="fila"><span>Referencia</span><b id="pRef"></b></div>
-    </div>
+  <body class="fin-pago-body" data-fin-palette="quantum">
+    <main class="pago fin-glass-card" id="pago">
+      <div class="pago-seal pending" id="pSello" role="status" aria-live="polite">
+        <span class="pago-seal-dot"></span>
+        <span id="pSelloTxt">Verificando sello de Curva Elíptica ECDSA P-256…</span>
+      </div>
+      <h1>Orden de Pago Oficial</h1>
+      <div class="monto" id="pMonto">—</div>
+      <div class="pago-concepto" id="pConcepto"></div>
+      <div class="fila"><span>Titular verificado</span><b id="pTit">—</b></div>
+      <div class="fila"><span>Banco / Pasarela</span><b id="pBan">—</b></div>
+      <div class="fila">
+        <span>Cuenta / Destino</span>
+        <span class="pago-cta-wrap">
+          <b id="pCta" class="mono">—</b>
+          <button type="button" class="fin-btn-mini" id="pCopyCta" title="Copiar cuenta">Copiar</button>
+        </span>
+      </div>
+      <div class="fila"><span>Referencia</span><b id="pRef" class="mono">—</b></div>
+      <p class="pago-foot" id="pFoot">Protegido criptográficamente por NovaGest Security ECC (NIST P-256 / SHA-256).</p>
+    </main>
     <script type="module" src="./js/fin-pago.js"></script>
   </body>
 </html>

@@ -289,7 +289,6 @@ function emptyState() {
     rates: [],
     priceHistory: [],
     weekly: {},
-    excelDailyReports: [],
     backups: [],
     warehouses: [],
     warehouseEntries: [],
@@ -317,7 +316,7 @@ function emptyState() {
     users: [],
   };
 }
-const SHARED = ["products", "movements", "cuadres", "audit", "rates", "priceHistory", "weekly", "excelDailyReports", "settings", "warehouses", "warehouseEntries", "customers", "credits", "fichas", "ipvControls", "surveys"];
+const SHARED = ["products", "movements", "cuadres", "audit", "rates", "priceHistory", "weekly", "settings", "warehouses", "warehouseEntries", "customers", "credits", "fichas", "ipvControls", "surveys"];
 
 /* ------------------------------------------------------------------
  * Tamaño del estado que viaja al servidor.
@@ -544,7 +543,15 @@ class Store {
 
   applyServer(r) {
     const s = r.state || {};
-    this.readableSections = new Set(Array.isArray(r.readableSections) ? r.readableSections : (r.state === null ? SHARED : Object.keys(s).filter((k) => SHARED.includes(k))));
+    const rol = this.state.session?.role;
+    const migratedExtras = ["fichas", "ipvControls", "surveys"].filter((k) =>
+      k === "surveys" || !rol || can(rol, "IPV_VIEW"),
+    );
+    this.readableSections = new Set(
+      Array.isArray(r.readableSections)
+        ? r.readableSections
+        : (r.state === null ? SHARED : [...Object.keys(s).filter((k) => SHARED.includes(k)), ...migratedExtras]),
+    );
     const keep = { session: this.state.session, users: this.state.users };
     this.state = { ...emptyState(), ...s, ...keep, settings: { ...emptyState().settings, ...(s.settings || {}) } };
     this.state.settings.theme = localStorage.getItem(THEME) || this.state.settings.theme;
@@ -862,14 +869,14 @@ class Store {
         importedCommissionCup: m.comisionCup == null ? null : Number(m.comisionCup) || 0,
         importeUsd: m.importeUsd == null ? undefined : Number(m.importeUsd) || 0,
         comisionCup: m.comisionCup == null ? undefined : Number(m.comisionCup) || 0,
-        domicilioCup: m.domicilioCup || 0, notes: m.notes || "", userName: admin.displayName, importedFrom: "excel",
+        domicilioCup: m.domicilioCup || 0, notes: m.notes || "", userName: admin.displayName, importedFrom: "seed",
         ...(m.importKey ? { importBatchKey: `${normName(m.importKey)}::${WAREHOUSE_DEFAULT_ID}` } : {}),
-        sourceSheet: m.sourceSheet || "", sourceFormat: m.sourceFormat || "pinar", sourceFile: SEED.source,
+        sourceSheet: m.sourceSheet || "", sourceFormat: m.sourceFormat || "seed", sourceFile: SEED.source,
         createdAt: now + seq, deletedAt: null,
       });
     }
     s.cuadres = SEED.cuadres.map((c) => ({ id: uid("c"), ...c, imported: true }));
-    s.rates = SEED.rates.map((r) => ({ id: uid("r"), ...r, userName: "Excel", createdAt: now }));
+    s.rates = SEED.rates.map((r) => ({ id: uid("r"), ...r, userName: "sistema", createdAt: now }));
     s.rates.push({ id: uid("r"), date: "2026-09-01", currency: "MXN", rate: 37, note: "Referencia inicial (editable)", userName: "sistema", createdAt: now });
     s.rates.push({ id: uid("r"), date: "2026-09-01", currency: "EUR", rate: 780, note: "Referencia inicial (editable)", userName: "sistema", createdAt: now });
     s.rates.push({ id: uid("r"), date: "2026-09-01", currency: "MLC", rate: 600, note: "Referencia inicial (editable)", userName: "sistema", createdAt: now });
@@ -877,23 +884,23 @@ class Store {
       const prod = byName[normName(h.product)];
       return {
         id: uid("h"), date: h.date, productId: prod?.id || null, productName: h.product, field: h.field, old: h.old, new: h.new,
-        userName: "Excel", ts: now, importedFrom: "excel", sourceFormat: h.sourceFormat || "pinar", sourceFile: SEED.source,
+        userName: "sistema", ts: now, importedFrom: "seed", sourceFormat: h.sourceFormat || "seed", sourceFile: SEED.source,
         sourceSheet: h.sourceSheet || "",
         ...(h.importKey ? { importBatchKey: `${normName(h.importKey)}::${WAREHOUSE_DEFAULT_ID}` } : {}),
       };
     });
     s.audit.push({
       id: uid("a"), userId: admin.id, userName: admin.username, action: "SEED", entity: "database",
-      details: `Carga desde ${SEED.source} · hoja ${SEED.sheet} (${s.products.length} productos, ${s.movements.length} movimientos, ${s.cuadres.length} cuadres)`,
+      details: `Carga inicial ${SEED.source} (${s.products.length} productos, ${s.movements.length} movimientos, ${s.cuadres.length} cuadres)`,
       timestamp: now,
     });
     s.settings.theme = this.state.settings.theme;
     s.warehouseEntries = s.warehouses.map((w) => ({
       id: uid("e"), ts: now, date: todayISO(), warehouseId: w.id, warehouseName: w.name,
-      kind: "CREACION", source: w.isDefault ? "excel" : "sistema", userName: admin.displayName,
+      kind: "CREACION", source: "sistema", userName: admin.displayName,
       summary: w.isDefault
-        ? `Almacén «${w.name}» creado con los datos históricos de ${SEED.source} (${s.products.length} productos)`
-        : `Almacén «${w.name}» creado sin existencias; pendiente de importar valores`,
+        ? `Almacén «${w.name}» creado con catálogo inicial (${s.products.length} productos)`
+        : `Almacén «${w.name}» creado sin existencias; pendiente de cargar valores`,
       items: [], counts: { productos: w.isDefault ? s.products.length : 0 }, undoneAt: null,
     }));
     this.state = s;
@@ -1867,22 +1874,6 @@ class Store {
     return { ok: true };
   }
 
-  saveWeeklyReferences(references) {
-    if (!can(this.state.session?.role, "WEEKLY_EDIT")) return { error: "Tu rol no puede importar resúmenes semanales." };
-    if (!Array.isArray(references) || !references.length) return { error: "El archivo no contiene semanas para guardar." };
-    if (!this.state.weekly || typeof this.state.weekly !== "object") this.state.weekly = {};
-    for (const reference of references) {
-      if (!reference?.from) continue;
-      const current = { ...(this.state.weekly[reference.from] || {}) };
-      if (current.salarioAlmaceneros == null && current.salarioLeo != null) current.salarioAlmaceneros = current.salarioLeo;
-      delete current.salarioLeo;
-      this.state.weekly[reference.from] = { ...current, excelSummary: reference };
-    }
-    this.audit("IMPORT", "weekly", `Resumen semanal Excel · ${references.length} semanas`);
-    this.emit();
-    return { ok: true, total: references.length };
-  }
-
   /* ================= PUNTO DE VENTA ================= */
   posCheckout(cart, { date, center, domicilioCup = 0, notes = "", warehouseId = null, paymentType = "CONTADO", customerId = null, dueDate = "" }) {
     if (!cart.length) return { error: "El carrito está vacío." };
@@ -1934,188 +1925,6 @@ class Store {
     this.audit("POS", "movement", `Venta rápida ${cart.length} líneas · $${total}${isFiado ? ` · FIADO a ${customer.name}` : ""}`);
     this.emit();
     return { ok: true, total, creditId, movementIds, saleId, paymentType: isFiado ? "FIADO" : "CONTADO" };
-  }
-
-  /* ================= IMPORTAR HOJA DEL EXCEL ================= */
-  /** Limpia movimientos Excel antiguos sin clave de lote antes de una carga histórica en bloque. */
-  removeLegacyExcelImports(dates, warehouseId) {
-    const selectedDates = new Set((dates || []).map(String));
-    const closedDate = [...selectedDates].find((date) => this.isClosed(date));
-    if (closedDate) return { error: `El día ${closedDate} está cerrado; no se modificó.` };
-    // Compatibilidad silenciosa: reconoce tanto el libro NovaGest actual como su nombre heredado.
-    const legacyBookFiles = new Set(["NovaGest SEPT.xlsx", "CUADRE PINAR SEPT.xlsx"]);
-    const isLegacyBook = (movement) => !movement.importBatchKey || movement.sourceFormat === "pinar" || legacyBookFiles.has(movement.sourceFile);
-    const removed = this.state.movements.filter((movement) => movement.importedFrom === "excel" && isLegacyBook(movement) &&
-      selectedDates.has(movement.date) && this.warehouseOf(movement) === warehouseId);
-    const removedIds = new Set(removed.map((movement) => movement.id));
-    this.state.movements = this.state.movements.filter((movement) => !removedIds.has(movement.id));
-    const legacyHistory = this.state.priceHistory.filter((item) => selectedDates.has(item.date) &&
-      (item.sourceFormat === "pinar" || legacyBookFiles.has(item.sourceFile) || (!item.importBatchKey && item.userName === "Excel")));
-    const removedHistoryIds = new Set(legacyHistory.map((item) => item.id));
-    this.state.priceHistory = this.state.priceHistory.filter((item) => !removedHistoryIds.has(item.id));
-    [...new Set(removed.map((movement) => movement.productId))].forEach((productId) => this.recalcProduct(productId));
-    return { ok: true, removed: removed.length, removedHistory: legacyHistory.length };
-  }
-
-  /** data = { date, rate, products:[{name,existencia,entrada,salida,v1,v2,comision,domicilio,costo,p1,p2,obs}], cuadre:{} } */
-  importSheet(data) {
-    const who = this.state.session?.displayName || "Excel";
-    const wid = data.warehouseId && this.warehouseById(data.warehouseId) ? data.warehouseId : this.activeWarehouseId();
-    const rep = { creados: 0, actualizados: 0, precios: 0, movimientos: 0, omitidos: [], errores: [], almacen: this.warehouseName(wid), warehouseId: wid };
-    const date = String(data.date || "");
-    const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00Z`) : null;
-    if (!parsedDate || Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date) {
-      rep.errores.push("La fecha de importación no es válida.");
-      return rep;
-    }
-    if (this.isClosed(date)) { rep.errores.push(`El día ${date} está cerrado; no se importó.`); return rep; }
-
-    // Cada archivo + hoja constituye un lote idempotente, incluso si se corrige la fecha.
-    const batchKey = data.importKey ? `${normName(data.importKey)}::${wid}` : "";
-    const previous = this.state.movements.filter((m) => m.importedFrom === "excel" && this.warehouseOf(m) === wid && (
-      batchKey ? m.importBatchKey === batchKey || (!m.importBatchKey && m.date === date) : m.date === date
-    ));
-    const closedPrevious = previous.find((m) => this.isClosed(m.date));
-    if (closedPrevious) { rep.errores.push(`La hoja tiene movimientos en el día cerrado ${closedPrevious.date}; no se modificó.`); return rep; }
-    const previousProductIds = [...new Set(previous.map((m) => m.productId).filter(Boolean))];
-    const previousIds = new Set(previous.map((m) => m.id));
-    this.state.movements = this.state.movements.filter((m) => !previousIds.has(m.id));
-    if (batchKey) {
-      this.state.priceHistory = (this.state.priceHistory || []).filter((item) => item.importBatchKey !== batchKey);
-      this.state.excelDailyReports = (this.state.excelDailyReports || []).filter((report) => report.importKey !== batchKey);
-    }
-
-    for (const r of (data.products || [])) {
-      const key = normName(r.name);
-      if (!key) continue;
-      let prod = this.state.products.find((p) => normName(p.name) === key);
-      if (prod && prod.deletedAt) { rep.omitidos.push(`${r.name} (en papelera)`); continue; }
-      const isNewProduct = !prod;
-      if (!prod) {
-        prod = {
-          id: uid("p"), name: r.name, category: categorize(r.name), stockInicial: 0, stockActual: 0,
-          precioVentaUsd: 0, precioVenta2Usd: 0,
-          stocks: { [wid]: 0 }, stocksInicial: { [wid]: 0 },
-          precioCostoUsd: 0, comisionCup: 0, minStock: r.existencia > 0 ? 1 : 0,
-          observaciones: "", image: null, deletedAt: null, createdAt: Date.now(), updatedAt: Date.now(),
-        };
-        this.state.products.push(prod);
-        rep.creados++;
-      } else rep.actualizados++;
-
-      const priorMovements = this.state.movements.filter((movement) => movement.productId === prod.id && !movement.deletedAt && movement.date < date && this.warehouseOf(movement) === wid);
-      const updates = { precioVentaUsd: r.p1, precioVenta2Usd: r.p2, precioCostoUsd: r.costo, comisionCup: r.comision };
-      for (const [field, value] of Object.entries(updates)) {
-        if (value == null && data.partialCatalog) continue;
-        if (value === undefined) continue;
-        const next = Number(value) || 0;
-        if (Number(prod[field] || 0) !== next) {
-          if (!isNewProduct && !r.skipPriceHistory) {
-            this.state.priceHistory.unshift({
-              id: uid("h"), date, ts: Date.now(), productId: prod.id, productName: prod.name, field,
-              old: prod[field] || 0, new: next, userName: who + " (Excel)", importedFrom: "excel",
-              sourceFormat: data.sourceFormat || "pinar", sourceFile: data.sourceFile || "", sourceSheet: data.sheet || "",
-              ...(batchKey ? { importBatchKey: batchKey } : {}),
-            });
-          }
-          prod[field] = next;
-          rep.precios++;
-        }
-      }
-      if (r.obs) prod.observaciones = r.obs;
-
-      // La existencia indicada por la hoja corresponde al comienzo de ese día.
-      prod.stocks = prod.stocks || {};
-      prod.stocksInicial = prod.stocksInicial || {};
-      const prevStockMovements = priorMovements.reduce((sum, m) => sum + (m.type === "ENTRADA" ? m.quantity : -m.quantity), 0);
-      let openingAdjustment = 0;
-      if (priorMovements.length) {
-        const ledgerOpening = (Number(prod.stocksInicial[wid]) || 0) + prevStockMovements;
-        openingAdjustment = round2((Number(r.existencia) || 0) - ledgerOpening);
-      } else {
-        // La primera hoja importada establece el saldo base; posteriores no reescriben
-        // el pasado, sino que registran explícitamente cualquier corrección de apertura.
-        prod.stocksInicial[wid] = Number(r.existencia) || 0;
-      }
-
-      const add = (type, quantity, unitPrice = 0, sale = null, noteOverride = null) => {
-        const qty = Number(quantity) || 0;
-        if (!qty) return;
-        const movement = {
-          id: uid("m"), date, productId: prod.id, productName: prod.name, type, quantity: qty, unitPriceUsd: Number(unitPrice) || 0,
-          warehouseId: wid, center: type === "VENTA" ? "TIENDA" : "MOV",
-          domicilioCup: type === "VENTA" && !add.dom ? (add.dom = 1, Number(r.domicilio) || 0) : 0,
-          notes: type !== "VENTA" ? (noteOverride || r.obs || "") : "", importedFrom: "excel", userName: who,
-          createdAt: Date.now() + rep.movimientos, deletedAt: null,
-          sourceSheet: data.sheet || "", sourceFormat: data.sourceFormat || "pinar", sourceFile: data.sourceFile || "",
-        };
-        if (batchKey) movement.importBatchKey = batchKey;
-        if (type === "VENTA") {
-          const importedCost = sale?.unitCostUsd ?? r.costo;
-          if (importedCost != null) movement.unitCostUsd = Number(importedCost) || 0;
-          if (sale?.importeUsd != null) movement.importedAmountUsd = Number(sale.importeUsd) || 0;
-          if (sale?.commissionCup != null) movement.importedCommissionCup = Number(sale.commissionCup) || 0;
-          if (sale?.sourceRow != null) movement.sourceRow = sale.sourceRow;
-        }
-        this.state.movements.unshift(movement);
-        rep.movimientos++;
-      };
-      if (openingAdjustment > 0.01) add("ENTRADA", openingAdjustment, 0, null, "Ajuste de apertura según el Excel");
-      else if (openingAdjustment < -0.01) add("SALIDA", -openingAdjustment, 0, null, "Ajuste de apertura según el Excel");
-      add("ENTRADA", r.entrada, 0);
-      add("SALIDA", r.salida, 0);
-      if (Array.isArray(r.sales)) {
-        for (const sale of r.sales) add("VENTA", sale.quantity, sale.unitPriceUsd ?? r.p1, sale);
-      } else {
-        add("VENTA", r.v1, r.p1);
-        add("VENTA", r.v2, r.p2 || r.p1);
-      }
-      if (r.existenciaFinalExcel != null) {
-        const sold = Array.isArray(r.sales)
-          ? r.sales.reduce((total, sale) => total + (Number(sale.quantity) || 0), 0)
-          : (Number(r.v1) || 0) + (Number(r.v2) || 0);
-        const expected = (Number(r.existencia) || 0) + (Number(r.entrada) || 0) - (Number(r.salida) || 0) - sold;
-        const adjustment = round2((Number(r.existenciaFinalExcel) || 0) - expected);
-        if (adjustment > 0.01) add("ENTRADA", adjustment, 0, null, "Ajuste de existencias según el Excel");
-        else if (adjustment < -0.01) add("SALIDA", -adjustment, 0, null, "Ajuste de existencias según el Excel");
-      }
-      const result = this.recalcProduct(prod.id);
-      if (result.error) rep.errores.push(result.error);
-    }
-
-    // Al reimportar un lote pueden quedar productos que ya no están en la hoja.
-    for (const productId of previousProductIds) {
-      if (!data.products?.some((r) => normName(r.name) === normName(this.state.products.find((p) => p.id === productId)?.name))) {
-        this.recalcProduct(productId);
-      }
-    }
-    if (data.rate > 0 && data.sourceFormat !== "nova" && Number(this.rateOn("USD", date)) !== Number(data.rate)) {
-      this.state.rates.push({ id: uid("r"), date, currency: "USD", rate: data.rate, note: "Importado de Excel", userName: who, createdAt: Date.now() });
-    }
-    if (data.cuadre) {
-      const index = this.state.cuadres.findIndex((c) => c.date === date);
-      const cuadre = { id: index >= 0 ? this.state.cuadres[index].id : uid("c"), date, cupUsd: data.rate || this.rateOn("USD", date), ...data.cuadre, imported: true };
-      if (index >= 0) this.state.cuadres[index] = cuadre; else this.state.cuadres.push(cuadre);
-    }
-    if (data.sourceFormat === "nova" && data.finance) {
-      const dailyReport = {
-        id: uid("xdr"), importKey: batchKey || `${normName(data.sourceFile || data.sheet || "nova")}::${wid}`,
-        date, sheet: data.sheet || "", sourceFile: data.sourceFile || "", sourceFormat: "nova",
-        warehouseId: wid, importedAt: Date.now(), finance: data.finance, summary: data.summary || {},
-        stockRows: (data.products || []).map((product) => ({
-          productName: product.name, opening: Number(product.existencia) || 0,
-          entries: Number(product.entrada) || 0, transfers: Number(product.salida) || 0,
-          sold: Number(product.v1) || 0, excelEnding: Number(product.existenciaFinalExcel) || 0,
-        })),
-      };
-      this.state.excelDailyReports = (this.state.excelDailyReports || []).filter((report) => report.importKey !== dailyReport.importKey);
-      this.state.excelDailyReports.push(dailyReport);
-      rep.informeGuardado = true;
-    }
-    this.state.products.sort((a, b) => a.name.localeCompare(b.name, "es"));
-    this.audit("IMPORT", "excel", `Hoja ${data.sheet}: ${rep.creados} nuevos, ${rep.actualizados} actualizados, ${rep.movimientos} movimientos`);
-    this.emit();
-    return rep;
   }
 
   /* ================= ALMACENES ================= */
@@ -2767,7 +2576,7 @@ class Store {
 
   resetDemo() {
     this.seed();
-    this.audit("RESET", "database", "Datos reiniciados desde el Excel");
+    this.audit("RESET", "database", "Datos iniciales de demostración restablecidos");
     this.emit();
   }
 }

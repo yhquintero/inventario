@@ -13,7 +13,7 @@ import json, os, sqlite3, sys, importlib.util
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DB = os.path.join(ROOT, "data", "cuadre.db")
 SHARED = ["products", "movements", "cuadres", "audit", "rates", "priceHistory", "weekly",
-          "excelDailyReports", "settings", "warehouses", "warehouseEntries", "customers",
+          "settings", "warehouses", "warehouseEntries", "customers",
           "credits", "fichas", "ipvControls", "surveys"]
 
 

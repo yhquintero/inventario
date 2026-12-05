@@ -434,7 +434,7 @@ test("los informes muestran encabezado y controles de impresión/PDF", () => {
   assert.match(cuadre, /Imprimir \/ PDF/);
   const weekly = go("weekly");
   assert.match(weekly, /Informe semanal/);
-  assert.match(weekly, /Importar resumen Excel/);
+  assert.match(weekly, /Cockpit Financiero/);
   assert.match(weekly, /Imprimir \/ PDF/);
   const reports = go("reports");
   assert.match(reports, /Comprobación de inventario/);
@@ -1002,10 +1002,10 @@ test("Iluminación muestra el icono a tamaño contenido en Venta rápida", () =>
   assert.match(html, /posWh/);
 });
 
-test("La hoja del Excel de Copias pide almacén destino", () => {
-  // simula haber leído un libro en Copias
+test("Copias ofrece captura operativa directa sin depender de hojas Excel personales", () => {
   const html = go("backup");
-  assert.match(html, /Importar una hoja del Excel/);
+  assert.match(html, /Captura operativa directa/);
+  assert.match(html, /Cockpit Financiero/);
 });
 
 test("El servidor recibe las secciones nuevas al guardar", () => {
@@ -1279,7 +1279,7 @@ test("Licencia: solicitud por WhatsApp con plazos y paso de activación", () => 
   assert.match(html, /Renovar por WhatsApp|Solicitar.*WhatsApp/);
   assert.match(html, /data-act="license-whatsapp"/);
   assert.match(html, /data-lic-term=/);
-  assert.match(html, /Web v1\.0\.0/);
+  assert.match(html, /Web v1\.1\.0/);
 });
 
 console.log("\nWeb · PWA sin conexión y metadatos\n");

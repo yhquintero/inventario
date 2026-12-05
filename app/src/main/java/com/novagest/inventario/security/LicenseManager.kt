@@ -144,6 +144,9 @@ class LicenseManager @Inject constructor(
             conn.readTimeout = 10000
             conn.setRequestProperty("X-CP", "1")
             conn.setRequestProperty("Accept", "application/json")
+            if (conn is javax.net.ssl.HttpsURLConnection) {
+                CertificatePinning.aplicar(context, conn)
+            }
             val code = conn.responseCode
             val text = (if (code >= 400) conn.errorStream else conn.inputStream)?.bufferedReader()?.readText().orEmpty()
             conn.disconnect()
@@ -209,6 +212,9 @@ class LicenseManager @Inject constructor(
             conn.setRequestProperty("X-CP", "1")
             conn.setRequestProperty("Content-Type", "application/json")
             conn.setRequestProperty("Accept", "application/json")
+            if (conn is javax.net.ssl.HttpsURLConnection) {
+                CertificatePinning.aplicar(context, conn)
+            }
             val body = JSONObject()
                 .put("license_key", licenseKey.trim())
                 .put("device_id", deviceId())
@@ -275,7 +281,7 @@ class LicenseManager @Inject constructor(
             "",
             "👤 Usuario: $name",
             "🆔 ID Dispositivo: ${deviceId()}",
-            "📦 Producto: NovaGest v1.0.0",
+            "📦 Producto: NovaGest v1.1.0",
             "📅 Plan: $plazo",
             "🕒 Fecha Actual: $fecha"
         ).joinToString("\n")
@@ -298,6 +304,9 @@ class LicenseManager @Inject constructor(
             conn.setRequestProperty("X-CP", "1")
             conn.setRequestProperty("Content-Type", "application/json")
             conn.setRequestProperty("Accept", "application/json")
+            if (conn is javax.net.ssl.HttpsURLConnection) {
+                CertificatePinning.aplicar(context, conn)
+            }
             val body = JSONObject()
                 .put("client_name", name.trim())
                 .put("device_id", deviceId())
@@ -306,7 +315,7 @@ class LicenseManager @Inject constructor(
                 .put("term", term.id)
                 .put("channel", "android")
                 .put("product", "NovaGest")
-                .put("version", "1.0.0")
+                .put("version", "1.1.0")
                 .toString()
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode

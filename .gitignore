@@ -31,5 +31,9 @@ web/dist/
 # Datos del servidor (base de datos, copias y clave de cifrado)
 /data/
 
-# Certificados locales de mkcert (server/iniciar-https.ps1) - no versionar llaves
+# Certificados locales de mkcert / ECC (server/iniciar-https.ps1) - no versionar llaves
 /certs/
+
+# No versionar libros Excel privados o datos operativos externos
+/xlsx/
+

@@ -1,12 +1,8 @@
 package com.novagest.inventario.domain.model
 
 /**
- * Modelos de dominio de NovaGest v1.0.0 (libro diario NovaGest).
- *
- * Hojas origen:
- *  - Configuracion  → Product
- *  - lunes..sabado  → Movement + DailyCuadre
- *  - COMPROBACION   → ComprobacionRow (reporte semanal)
+ * Modelos de dominio de NovaGest v1.1.0.
+ * Inventario multialmacén, punto de venta, cuadre diario y Cockpit Financiero Dual NCIF/NIIF.
  */
 enum class Role(val label: String, val rank: Int, val description: String) {
     ADMINISTRADOR("Administrador", 8, "Administración completa, usuarios/licencias y acciones críticas."),
@@ -71,7 +67,7 @@ enum class Permission {
     INVENTORY_VIEW, INVENTORY_EDIT, INVENTORY_DELETE, INVENTORY_PURGE,
     MOVEMENT_VIEW, MOVEMENT_CREATE, MOVEMENT_NON_SALE_CREATE, MOVEMENT_EDIT, MOVEMENT_DELETE, MOVEMENT_PURGE,
     CUADRE_VIEW, CUADRE_EDIT, DAY_CLOSE, DAY_REOPEN,
-    REPORTS_VIEW, REPORTS_EXPORT, REPORTS_FINANCIAL,
+    REPORTS_VIEW, REPORTS_EXPORT, REPORTS_FINANCIAL, FINANCE_EDIT,
     USERS_VIEW, USERS_EDIT,
     CUSTOMER_VIEW, CUSTOMER_EDIT,
     AUDIT_VIEW, AUDIT_ANCHOR_CREATE, AUDIT_ANCHOR_DELETE, SECURITY_LOG_VIEW, PRINTS_VIEW, HEALTH_VIEW,
@@ -116,7 +112,7 @@ object RolePermissions {
         Role.ECONOMICO -> setOf(
             Permission.INVENTORY_VIEW, Permission.MOVEMENT_VIEW,
             Permission.CUADRE_VIEW, Permission.CUADRE_EDIT, Permission.DAY_CLOSE,
-            Permission.REPORTS_VIEW, Permission.REPORTS_EXPORT, Permission.REPORTS_FINANCIAL,
+            Permission.REPORTS_VIEW, Permission.REPORTS_EXPORT, Permission.REPORTS_FINANCIAL, Permission.FINANCE_EDIT,
             Permission.EXCHANGE_EDIT,
             Permission.AUDIT_VIEW, Permission.SECURITY_LOG_VIEW, Permission.AUDIT_ANCHOR_CREATE, Permission.PRINTS_VIEW,
             Permission.HEALTH_VIEW,
@@ -127,7 +123,7 @@ object RolePermissions {
         )
         Role.CONTADOR -> setOf(
             Permission.INVENTORY_VIEW, Permission.MOVEMENT_VIEW, Permission.CUADRE_VIEW, Permission.CUADRE_EDIT,
-            Permission.REPORTS_VIEW, Permission.REPORTS_EXPORT, Permission.REPORTS_FINANCIAL, Permission.EXCHANGE_EDIT,
+            Permission.REPORTS_VIEW, Permission.REPORTS_EXPORT, Permission.REPORTS_FINANCIAL, Permission.FINANCE_EDIT, Permission.EXCHANGE_EDIT,
             Permission.AUDIT_VIEW, Permission.SECURITY_LOG_VIEW, Permission.AUDIT_ANCHOR_CREATE, Permission.PRINTS_VIEW, Permission.HEALTH_VIEW,
             Permission.HISTORY_VIEW, Permission.WEEKLY_VIEW, Permission.WAREHOUSE_VIEW, Permission.IPV_VIEW, Permission.IPV_EDIT
         )
