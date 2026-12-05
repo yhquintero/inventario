@@ -518,11 +518,10 @@ $script:CodigoComun = {
                 $taskkill = Join-Path $env:SystemRoot 'System32\taskkill.exe'
                 if (Test-Path -LiteralPath $taskkill) {
                     & $taskkill /PID $IdProceso /T /F *> $null
-                    return
                 }
             } catch { }
         }
-        try { Stop-Process -Id $IdProceso -Force -ErrorAction Stop } catch { }
+        try { Stop-Process -Id $IdProceso -Force -ErrorAction SilentlyContinue } catch { }
     }
 
     # ------------------------- proceso de control (trabajador) -------------------------
@@ -738,7 +737,12 @@ $script:CodigoComun = {
                 if (-not $sigue -and -not (Test-ProcesoVivo $Srv.Proceso)) { break }
                 Start-Sleep -Milliseconds 250
             }
+            $procAnterior = $Srv.Proceso
             $Srv.Proceso = $null
+            if ($null -ne $procAnterior) {
+                try { [void]$procAnterior.WaitForExit(2000) } catch { }
+                try { $procAnterior.Dispose() } catch { }
+            }
             $Srv.PidLanzado = 0
             $Srv.CachePid = 0
             if ($sigue) {
