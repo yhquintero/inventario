@@ -278,6 +278,7 @@ valida los mismos permisos** que la interfaz.
 | Reabrir un día cerrado | ✅ | — | — | — | — | — | — | — |
 | Historial de precios | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — |
 | Informes, comprobación y finanzas | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — | — |
+| Contabilidad NCIF/NIIF y asientos financieros | ✅ | ✅ | solo ver | ✅ | ✅ | solo ver | — | — |
 | Tasas de cambio (Monedas) | ✅ | ✅ | ✅ | ✅ | ✅ | — | — | — |
 | Clientes y fiados | ✅ | ✅ | ✅ | ✅ | — | — | ✅ | ✅ |
 | Fichas de costo e IPV | ✅ | ✅ | ✅ | ✅ | ✅ | solo ver | solo ver | — |
@@ -286,7 +287,7 @@ valida los mismos permisos** que la interfaz.
 | Salud del sistema (métricas) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — | — |
 | Auditoría, seguridad e impresiones | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — | — |
 | Copias de seguridad (crear) | ✅ | ✅ | — | — | — | — | — | — |
-| Restaurar copias, descargar y recargar Excel | ✅ | — | — | — | — | — | — | — |
+| Restaurar copias, descargar y restablecer datos | ✅ | — | — | — | — | — | — | — |
 | Licencia de uso (ver y generar) | ✅ | ✅ | — | — | — | — | — | — |
 | Licencia: eliminar | ✅ | — | — | — | — | — | — | — |
 > **Límite del Vendedor:** solo puede registrar ventas nuevas. El servidor rechaza entradas/salidas manuales y no permite editar ni borrar movimientos existentes.

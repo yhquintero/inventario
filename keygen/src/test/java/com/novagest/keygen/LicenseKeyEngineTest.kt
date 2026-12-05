@@ -80,6 +80,18 @@ class LicenseKeyEngineTest {
         assertEquals(1_792_684_800L + 30 * 86_400L, p.expiresAt)
     }
 
+    @Test
+    fun `emite y verifica licencia asimetrica NG2 con ECDSA P256`() {
+        val kp = LicenseKeyEngine.newEccKeyPair()
+        val key = LicenseKeyEngine.createEccKey(payload, kp.private)
+        assertTrue(key.startsWith("NG2-"))
+        val verified = LicenseKeyEngine.verifyEcc(key, kp.public).getOrThrow()
+        assertEquals(payload.licenseId, verified.licenseId)
+        assertEquals(payload.clientName, verified.clientName)
+        val wrongKp = LicenseKeyEngine.newEccKeyPair()
+        assertTrue(LicenseKeyEngine.verifyEcc(key, wrongKp.public).isFailure)
+    }
+
     private companion object {
         /** Calculado con Python: json.dumps(sort_keys) → base64url → HMAC-SHA256. */
         const val EXPECTED_KEY =

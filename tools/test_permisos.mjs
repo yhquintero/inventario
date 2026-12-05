@@ -117,6 +117,7 @@ const FILAS = {
   "Reabrir un día cerrado": { ver: ["CUADRE_VIEW"], editar: ["DAY_REOPEN"] },
   "Historial de precios": { ver: ["HISTORY_VIEW"] },
   "Informes, comprobación y finanzas": { ver: ["REPORTS_VIEW"], editar: ["REPORTS_VIEW", "REPORTS_EXPORT", "REPORTS_FINANCIAL"] },
+  "Contabilidad NCIF/NIIF y asientos financieros": { ver: ["REPORTS_FINANCIAL"], editar: ["REPORTS_FINANCIAL", "FINANCE_EDIT"], soloVer: true },
   "Tasas de cambio (Monedas)": { ver: ["EXCHANGE_EDIT"] },
   "Clientes y fiados": { ver: ["CUSTOMER_VIEW"], editar: ["CUSTOMER_EDIT"] },
   "Fichas de costo e IPV": { ver: ["IPV_VIEW"], editar: ["IPV_VIEW", "IPV_EDIT"], soloVer: true },
@@ -125,7 +126,7 @@ const FILAS = {
   "Salud del sistema (métricas)": { ver: ["HEALTH_VIEW"] },
   "Auditoría, seguridad e impresiones": { ver: ["AUDIT_VIEW"], editar: ["AUDIT_VIEW", "SECURITY_LOG_VIEW", "PRINTS_VIEW"] },
   "Copias de seguridad (crear)": { ver: ["BACKUP_MANAGE"] },
-  "Restaurar copias, descargar y recargar Excel": { ver: ["BACKUP_MANAGE"], editar: ["BACKUP_RESTORE"] },
+  "Restaurar copias, descargar y restablecer datos": { ver: ["BACKUP_MANAGE"], editar: ["BACKUP_RESTORE"] },
   "Licencia de uso (ver y generar)": { ver: ["LICENSE_MANAGE"] },
   "Licencia: eliminar": { ver: ["LICENSE_MANAGE"], editar: ["LICENSE_DELETE"] },
 };
@@ -216,7 +217,6 @@ const SECCIONES = {
   cuadres: ["CUADRE_EDIT"],
   rates: ["EXCHANGE_EDIT"],
   weekly: ["WEEKLY_EDIT"],
-  excelDailyReports: ["VALUES_IMPORT"],
   settings: ["SETTINGS_EDIT"],
   warehouses: ["WAREHOUSE_EDIT"],
   warehouseEntries: ["WAREHOUSE_EDIT"],
@@ -246,7 +246,7 @@ for (const m of readTxt.matchAll(/"(\w+)":\s*(\{[^}]*\}|set\(ROLES\))/g)) {
 }
 const READ_PERM = {
   products: "INVENTORY_VIEW", movements: "MOVEMENT_VIEW", cuadres: "CUADRE_VIEW", audit: "AUDIT_VIEW",
-  rates: "EXCHANGE_EDIT", priceHistory: "HISTORY_VIEW", weekly: "WEEKLY_VIEW", excelDailyReports: "REPORTS_VIEW",
+  rates: "EXCHANGE_EDIT", priceHistory: "HISTORY_VIEW", weekly: "WEEKLY_VIEW",
   settings: "SETTINGS_EDIT", warehouses: "WAREHOUSE_VIEW", warehouseEntries: "WAREHOUSE_VIEW",
   customers: "CUSTOMER_VIEW", credits: "CUSTOMER_VIEW", fichas: "IPV_VIEW", ipvControls: "IPV_VIEW", surveys: null,
 };
@@ -275,6 +275,9 @@ const esperadoAdmins = set(...ROLES.filter((r) => can(r, "USERS_EDIT")));
 ok([...admins].every((r) => esperadoAdmins.has(r)) && [...esperadoAdmins].every((r) => admins.has(r)),
   `ADMINS = ${[...admins].sort()} ≠ USERS_EDIT de calc.js = ${[...esperadoAdmins].sort()}`);
 
+const rolesFinWrite = set(...(py.match(/^ROLES_FIN_WRITE = ADMINS \| \{([^}]*)\}/m)?.[1].match(/"[A-Z]+"/g) ?? []).map((x) => x.slice(1, -1)), ...admins);
+const rolesFinRead = set(...(py.match(/^ROLES_FIN_READ = ROLES_FIN_WRITE \| \{([^}]*)\}/m)?.[1].match(/"[A-Z]+"/g) ?? []).map((x) => x.slice(1, -1)), ...rolesFinWrite);
+
 // Evalúa la expresión `roles=` de una ruta.
 function evalRoles(expr) {
   if (!expr) return null;                       // sin roles = cualquier sesión
@@ -284,6 +287,8 @@ function evalRoles(expr) {
   for (const parte of partes) {
     if (parte === "ADMINS") for (const r of admins) out.add(r);
     else if (parte === "CLOSE_DAY") for (const r of closeDay) out.add(r);
+    else if (parte === "ROLES_FIN_WRITE") for (const r of rolesFinWrite) out.add(r);
+    else if (parte === "ROLES_FIN_READ") for (const r of rolesFinRead) out.add(r);
     else for (const r of parte.match(/"[A-Z]+"/g) ?? []) out.add(r.slice(1, -1));
   }
   return out;
@@ -318,6 +323,13 @@ const RUTAS = [
   ["POST", "/api/days/close", ["DAY_CLOSE"]],
   ["POST", "/api/days/reopen", ["DAY_REOPEN"]],
   ["PUT", "/api/legal", ["SETTINGS_EDIT"]],
+  ["GET", "/api/fin/estados-completos", ["REPORTS_FINANCIAL"]],
+  ["GET", "/api/fin/asientos", ["REPORTS_FINANCIAL"]],
+  ["POST", "/api/fin/asientos", ["FINANCE_EDIT"]],
+  ["POST", "/api/fin/operacion-guiada", ["FINANCE_EDIT"]],
+  ["POST", "/api/fin/comando-rapido", ["FINANCE_EDIT"]],
+  ["POST", "/api/fin/sincronizar-operaciones", ["FINANCE_EDIT"]],
+  ["PUT", "/api/fin/perfil", ["FINANCE_EDIT"]],
 ];
 
 // Crear una impresión está abierto a cualquier rol (el servidor lo permite y la
@@ -328,6 +340,13 @@ const rutas = new Map();
 for (const m of py.matchAll(/@route\("(\w+)",\s*"([^"]+)"([^)]*)\)/g)) {
   const i = m[3].indexOf("roles=");
   const roles = evalRoles(i >= 0 ? m[3].slice(i + 6).trim() : null);
+  rutas.set(`${m[1]} ${m[2]}`, roles);
+}
+const pyFin = leer("server/financiero.py");
+for (const m of pyFin.matchAll(/@route\("(\w+)",\s*"([^"]+)"([^)]*)\)/g)) {
+  const i = m[3].indexOf("roles=");
+  const expr = i >= 0 ? m[3].slice(i + 6).trim() : null;
+  const roles = expr === "roles_read" ? rolesFinRead : expr === "roles_mut" ? rolesFinWrite : evalRoles(expr);
   rutas.set(`${m[1]} ${m[2]}`, roles);
 }
 ok(rutas.size > 40, `solo se parsearon ${rutas.size} rutas`);

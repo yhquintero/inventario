@@ -76,8 +76,8 @@ REGLAS = [
      "Deriva la clave del Keystore (ver DatabaseKey.kt); nunca literales."),
 ]
 
-EXCLUIR_DIRS = {".git", "venv", ".venv", "node_modules", "build", ".gradle", "__pycache__", "docs", "tools"}
-EXCLUIR_FILES = {"escanear_seguridad.py", "test_escanear_seguridad.py", "xlsx.full.min.js", "qrcode.mjs"}
+EXCLUIR_DIRS = {".git", "venv", ".venv", "node_modules", "build", ".gradle", "__pycache__", "docs", "xlsx"}
+EXCLUIR_FILES = {"escanear_seguridad.py", "test_escanear_seguridad.py", "auditoria_seguridad.py", "xlsx.full.min.js", "qrcode.mjs"}
 
 
 def lineas_coinciden(texto: str, regex: str):
@@ -98,7 +98,11 @@ def escanear() -> list[dict]:
             if path.name in EXCLUIR_FILES or path.suffix not in exts:
                 continue
             rels = str(rel)
-            es_test = "/test/" in rels or "/androidTest/" in rels
+            es_test = (
+                "/test/" in rels
+                or "/androidTest/" in rels
+                or path.name.startswith(("test_", "smoke_", "cobertura"))
+            )
             if es_test and rid != "SEC-001":
                 continue  # el código de pruebas no es producción
             try:

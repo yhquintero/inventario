@@ -28,12 +28,17 @@ import copias_externas
 import divisa  # noqa: E402
 import eltoque  # noqa: E402
 import financiero  # noqa: E402  · módulo económico-financiero (contabilidad)
+import tls_ecc  # noqa: E402     · TLS de curva elíptica (ECDHE/ECDSA P-256) y firmas digitales
 import warehouse_clear  # noqa: E402
 WEB = os.path.join(ROOT, "web")
 DATA = os.environ.get("DATA_DIR", os.path.join(ROOT, "data"))
 BACKUPS = os.path.join(DATA, "backups")
 CERT, KEY = os.environ.get("SSL_CERT"), os.environ.get("SSL_KEY")
+if not (CERT and KEY) and os.environ.get("SSL_AUTO_ECC", "0") == "1":
+    _ecc_tls = tls_ecc.ensure_ecc_tls_cert(os.path.join(ROOT, "certs"))
+    CERT, KEY = _ecc_tls["cert"], _ecc_tls["key"]
 HTTPS = bool(CERT and KEY)
+ALLOW_EMBED = os.environ.get("NOVAGEST_ALLOW_EMBED", "0") == "1"
 TRUST_PROXY = os.environ.get("TRUST_PROXY", "0") == "1"
 IDLE = int(os.environ.get("SESSION_IDLE_MIN", "20")) * 60
 MAXAGE = int(os.environ.get("SESSION_MAX_HOURS", "12")) * 3600
@@ -50,7 +55,7 @@ ROLES = ("ADMINISTRADOR", "JEFE", "SUPERVISOR", "ECONOMICO", "CONTADOR", "AUDITO
 ADMINS = {"ADMINISTRADOR", "JEFE"}
 
 # ------------------------------------------------------------------ licencia de uso
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 # Identificador efímero: correlaciona salud HTTP y registros de un mismo proceso, sin identificar al cliente.
 SERVER_INSTANCE_ID = secrets.token_hex(8)
 LICENSE_PRODUCT = os.environ.get("LICENSE_PRODUCT", "NovaGest")
@@ -120,7 +125,6 @@ WRITE = {
     "cuadres": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ECONOMICO", "CONTADOR"},
     "rates": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ECONOMICO", "CONTADOR"},
     "weekly": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ECONOMICO"},
-    "excelDailyReports": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ALMACENERO"},
     "settings": {"ADMINISTRADOR", "JEFE"},
     "warehouses": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ALMACENERO"},
     "warehouseEntries": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ALMACENERO"},
@@ -143,7 +147,6 @@ READ = {
     "rates": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ECONOMICO", "CONTADOR"},
     "priceHistory": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ECONOMICO", "CONTADOR", "AUDITOR", "ALMACENERO"},
     "weekly": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ECONOMICO", "CONTADOR", "AUDITOR"},
-    "excelDailyReports": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ECONOMICO", "CONTADOR", "AUDITOR"},
     "settings": {"ADMINISTRADOR", "JEFE"},
     "warehouses": set(ROLES),
     "warehouseEntries": set(ROLES),
@@ -281,13 +284,28 @@ def get_license_secret() -> bytes:
     return secret
 
 
+def get_license_ecc_keys():
+    """Obtiene el par de claves ECDSA P-256 (o solo la clave pública en servidores cliente) para licencias `NG2-`."""
+    return tls_ecc.ensure_ecc_signing_keypair(DATA, prefix="license-ecc")
+
+
+def create_license_token_ecc(payload: dict) -> str:
+    """Emite una clave de licencia asimétrica de curva elíptica `NG2-<payload>.<firma_ecdsa_p256>`."""
+    priv, _pub = get_license_ecc_keys()
+    if priv is None:
+        raise RuntimeError("Este nodo solo posee la clave pública de verificación y no puede emitir licencias ECDSA.")
+    return "NG2-" + tls_ecc.ecdsa_sign_token(payload, priv, domain="NOVAGEST-LIC-V2")
+
+
 def sign_license_payload(payload_b64: str) -> str:
     secret = get_license_secret()
     sig = hmac.new(secret, payload_b64.encode(), hashlib.sha256).digest()
     return _b64url_encode(sig)
 
 
-def create_license_token(payload: dict) -> str:
+def create_license_token(payload: dict, use_ecc: bool = False) -> str:
+    if use_ecc or os.environ.get("LICENSE_USE_ECC", "0") == "1":
+        return create_license_token_ecc(payload)
     # payload debe ser serializable
     json_bytes = json.dumps(payload, separators=(",", ":"), ensure_ascii=False, sort_keys=True).encode()
     b64 = _b64url_encode(json_bytes)
@@ -299,13 +317,18 @@ def verify_license_token(token: str):
     try:
         if not token:
             return None
-        # Limpia solo espacios y prefijo (NG- actual, CP- heredado), conserva '-' y '_' válidos en base64url
         t = token.strip().replace(" ", "").replace("\n", "").replace("\r", "").replace("\t", "")
+        # Licencias asimétricas de Curva Elíptica ECDSA P-256 (NG2-)
+        if t.upper().startswith("NG2-"):
+            raw_ng2 = t[4:]
+            _priv, pub = get_license_ecc_keys()
+            return tls_ecc.ecdsa_verify_token(raw_ng2, pub, domain="NOVAGEST-LIC-V2")
+
+        # Licencias clásicas compatibles (NG- / CP-)
         for pref in ("NG-", "CP-"):
             if t.upper().startswith(pref):
                 t = t[len(pref):]
                 break
-        # Si no tiene punto, intenta recuperar (últimos 43 chars son firma)
         if "." not in t:
             if len(t) > 50:
                 b64_part = t[:-43]
@@ -316,7 +339,6 @@ def verify_license_token(token: str):
         if "." not in t:
             return None
         b64, sig = t.rsplit(".", 1)
-        # Solo permitimos caracteres base64url
         def clean_b64url(s):
             return "".join(c for c in s if c.isalnum() or c in "-_")
         b64 = clean_b64url(b64)
@@ -334,33 +356,31 @@ def verify_license_token(token: str):
 
 
 def format_license_key(token: str) -> str:
-    # Formato legible: NG-<token> con el token original intacto (no inserta guiones que rompan base64url)
-    # Para mostrar bonito, agrupa con espacios cada 4 chars solo visualmente, pero devuelve original con prefijo
+    # Formato legible: conserva prefijos NG2-, NG- o CP- intactos
     try:
         raw = token.strip()
-        if raw.upper().startswith("NG-") or raw.upper().startswith("CP-"):
+        if raw.upper().startswith(("NG2-", "NG-", "CP-")):
             return raw
-        # Devuelve con prefijo NG- y el token original (preserva punto)
         return f"NG-{raw}"
     except Exception:
         return token
 
 
 def format_license_pretty(token: str) -> str:
-    # Versión bonita con saltos para UI, pero no usar para verificación
     try:
         raw = token.strip()
-        for pref in ("NG-", "CP-"):
+        pref_out = "NG-"
+        for pref in ("NG2-", "NG-", "CP-"):
             if raw.upper().startswith(pref):
+                pref_out = "NG2-" if pref == "NG2-" else "NG-"
                 raw = raw[len(pref):]
                 break
-        # Agrupa visualmente sin alterar el token real: usa espacios
         def group(s):
             return " ".join(s[i:i+4] for i in range(0, len(s), 4))
         if "." in raw:
             b64, sig = raw.split(".", 1)
-            return f"NG-{group(b64)} . {group(sig)}"
-        return "NG-" + group(raw)
+            return f"{pref_out}{group(b64)} . {group(sig)}"
+        return pref_out + group(raw)
     except Exception:
         return token
 
@@ -877,6 +897,7 @@ def make_backup(kind="auto", user="sistema"):
         "finQr": [dict(r) for r in q("SELECT * FROM fin_qr")],
         "finRecurring": [dict(r) for r in q("SELECT * FROM fin_recurrentes")],
         "finBudgets": [dict(r) for r in q("SELECT * FROM fin_presupuestos")],
+        "finProfile": [dict(r) for r in q("SELECT * FROM fin_perfil")],
     }
     blob = cifrar_copia(gzip.compress(json.dumps(payload, ensure_ascii=False).encode()))
     name = dt.datetime.now().strftime(f"novagest_%Y-%m-%d_%H%M%S_{kind}.bak")
@@ -1236,10 +1257,13 @@ def ensure_warehouses(st):
     if not isinstance(st, dict):
         return st, False
     changed = False
-    for key in ("warehouses", "warehouseEntries", "excelDailyReports"):
+    for key in ("warehouses", "warehouseEntries"):
         if not isinstance(st.get(key), list):
             st[key] = []
             changed = True
+    if "excelDailyReports" in st:
+        st.pop("excelDailyReports", None)
+        changed = True
     ws = st["warehouses"]
     active = [w for w in ws if isinstance(w, dict) and not w.get("deletedAt")]
     if not active:
@@ -1578,13 +1602,15 @@ class Api(BaseHTTPRequestHandler):
 
     def headers_common(self):
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "SAMEORIGIN")
-        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
-        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        if not ALLOW_EMBED:
+            self.send_header("X-Frame-Options", "SAMEORIGIN")
+            self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
         self.send_header("Permissions-Policy", "geolocation=(), microphone=(), camera=(self)")
         self.send_header("X-Permitted-Cross-Domain-Policies", "none")
-        self.send_header("Content-Security-Policy", CSP)
+        csp_val = CSP.replace("frame-ancestors 'self'", "frame-ancestors 'self' https:") if ALLOW_EMBED else CSP
+        self.send_header("Content-Security-Policy", csp_val)
         self.send_header("Vary", "Accept-Encoding")
         if self.secure(): self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 
@@ -2288,6 +2314,7 @@ def health(h, u, _):
             "bdBytes": bd_bytes, "walBytes": wal_bytes, "copias": copias,
             "diasCerrados": cerrados, "sesionesActivas": conectados, "disco": disco,
             "licencia": licencia,
+            "tlsEcc": tls_ecc.inspect_tls_cert(CERT) if CERT else {"presente": False, "modo": "proxy/http"},
             "copiaExterna": {"configurados": externa["configurados"],
                 "destinos": [{"tipo": d["tipo"], "destino": d["destino"]} for d in externa["destinos"]],
                 "ultimo": None if not externa["ultimo"] else {
@@ -2515,7 +2542,7 @@ def closed_set():
 
 
 # Secciones del estado que se indexan por registro para poder enviar solo lo que cambió (S-03).
-DELTA_SECTIONS = ("products", "movements", "priceHistory", "cuadres", "rates", "excelDailyReports",
+DELTA_SECTIONS = ("products", "movements", "priceHistory", "cuadres", "rates",
                   "warehouses", "warehouseEntries", "customers", "credits", "fichas", "ipvControls",
                   "surveys", "audit")
 # Versiones que se conservan en el índice; un cliente más atrasado recibe el estado completo.
@@ -2684,8 +2711,8 @@ def state_put(h, u, _):
             # el cambio porque el rol no figura en WRITE[sección].
             old = json.loads(r["data"]) or {}
             for k in WRITE:
-                if k not in new:
-                    new[k] = old.get(k)
+                if k not in new and k in old:
+                    new[k] = old[k]
         # El estado se guarda limpio: sin existencias de almacenes ya borrados y
         # con el historial de entradas dentro de su presupuesto. Sin esto el estado
         # crece sin límite y el guardado acaba rechazándose por tamaño (413), con
@@ -2812,8 +2839,8 @@ def day_close(h, u, _):
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", d): return h.err(400, "Fecha inválida.")
     if q("SELECT 1 FROM closed_days WHERE date=?", (d,), one=True): return h.err(409, "Ese día ya está cerrado.")
     st = json.loads(q("SELECT data FROM app_state WHERE id=1", one=True)["data"] or "{}")
-    snap = {"cuadre": next((c for c in st.get("cuadres", []) if c.get("date") == d), None),
-            "movements": [m for m in st.get("movements", []) if m.get("date") == d]}
+    snap = {"cuadre": next((c for c in (st.get("cuadres") or []) if c.get("date") == d), None),
+            "movements": [m for m in (st.get("movements") or []) if m.get("date") == d]}
     q("INSERT INTO closed_days(date,closed_by,closed_at,note,snapshot) VALUES(?,?,?,?,?)",
       (d, u["display_name"], now(), str(b.get("note", ""))[:300], json.dumps(snap, ensure_ascii=False)))
     audit(u["username"], "DAY_CLOSE", f"{d} · {b.get('note', '')}", h.ip())
@@ -2962,12 +2989,12 @@ def backups_restore(h, u, name):
                         "DELETE FROM fin_recurrentes", "DELETE FROM fin_centros", "DELETE FROM fin_cuentas",
                         "DELETE FROM fin_metricas", "DELETE FROM fin_qr"):
                 cur.execute(sql)
-            cur.executemany("INSERT INTO fin_cuentas(id,codigo,nombre,naturaleza,saldo_normal,padre,corriente,tipo_costo,activa) VALUES(?,?,?,?,?,?,?,?,?)",
-                [(r["id"], r["codigo"], r["nombre"], r["naturaleza"], r["saldo_normal"], r.get("padre"), r.get("corriente", 0), r.get("tipo_costo"), r.get("activa", 1)) for r in data["finAccounts"]])
+            cur.executemany("INSERT INTO fin_cuentas(id,codigo,nombre,naturaleza,saldo_normal,padre,corriente,tipo_costo,elemento_ncif,flujo_categoria,activa) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                [(r["id"], r["codigo"], r["nombre"], r["naturaleza"], r["saldo_normal"], r.get("padre"), r.get("corriente", 0), r.get("tipo_costo"), r.get("elemento_ncif"), r.get("flujo_categoria", r.get("grupo_niif")), r.get("activa", 1)) for r in data["finAccounts"]])
             cur.executemany("INSERT INTO fin_centros(id,codigo,nombre,responsable,activa) VALUES(?,?,?,?,?)",
                 [(r["id"], r["codigo"], r["nombre"], r.get("responsable", ""), r.get("activa", 1)) for r in data.get("finCenters", [])])
-            cur.executemany("INSERT INTO fin_asientos(id,fecha,descripcion,created_at,created_by) VALUES(?,?,?,?,?)",
-                [(r["id"], r["fecha"], r.get("descripcion", ""), r.get("created_at"), r.get("created_by")) for r in data.get("finEntries", [])])
+            cur.executemany("INSERT INTO fin_asientos(id,fecha,descripcion,referencia,origen,origen_ref,moneda,tasa_cambio,reversado_por,reversa_a,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                [(r["id"], r["fecha"], r.get("descripcion", ""), r.get("referencia", ""), r.get("origen", "MANUAL"), r.get("origen_ref"), r.get("moneda", r.get("moneda_orig", "USD")), r.get("tasa_cambio", 1.0), r.get("reversado_por"), r.get("reversa_a"), r.get("created_at"), r.get("created_by")) for r in data.get("finEntries", [])])
             cur.executemany("INSERT INTO fin_lineas(id,asiento_id,cuenta_id,centro_id,debe,haber) VALUES(?,?,?,?,?,?)",
                 [(r["id"], r["asiento_id"], r["cuenta_id"], r.get("centro_id"), r.get("debe", 0), r.get("haber", 0)) for r in data.get("finLines", [])])
             cur.executemany("INSERT INTO fin_metricas(periodo,visitantes,registros,compras,clientes_nuevos,usuarios_activos,gasto_marketing,costo_infra,mrr) VALUES(?,?,?,?,?,?,?,?,?)",
@@ -2978,6 +3005,13 @@ def backups_restore(h, u, name):
                 [(r["id"], r["nombre"], r.get("categoria", ""), r["monto"], r.get("moneda", "USD"), r["frecuencia"], r.get("cuenta_id"), r.get("centro_id"), r.get("almacen", ""), r.get("comprobante", ""), r["inicio"], r.get("fin", ""), r["proximo"], r.get("activo", 1), r.get("created_at")) for r in data.get("finRecurring", [])])
             cur.executemany("INSERT INTO fin_presupuestos(id,tipo_periodo,periodo,cuenta_id,centro_id,monto,moneda) VALUES(?,?,?,?,?,?,?)",
                 [(r["id"], r["tipo_periodo"], r["periodo"], r["cuenta_id"], r.get("centro_id"), r["monto"], r.get("moneda", "USD")) for r in data.get("finBudgets", [])])
+            if "finProfile" in data and data["finProfile"]:
+                cur.execute("DELETE FROM fin_perfil")
+                filas_perfil = data["finProfile"] if isinstance(data["finProfile"], list) else [{"id": 1, "data": json.dumps(data["finProfile"], ensure_ascii=False)}]
+                cur.executemany(
+                    "INSERT INTO fin_perfil(id,data) VALUES(?,?)",
+                    [(int(r.get("id", 1)), r["data"] if isinstance(r.get("data"), str) else json.dumps(r, ensure_ascii=False)) for r in filas_perfil],
+                )
         return v
 
     v = financial_transaction(restaurar)
@@ -3499,7 +3533,16 @@ def financial_transaction(work):
             raise
 
 
-financiero.registrar(route, q, audit, now, ADMINS | {"ECONOMICO"}, financial_transaction)
+ROLES_FIN_WRITE = ADMINS | {"ECONOMICO", "CONTADOR"}
+ROLES_FIN_READ = ROLES_FIN_WRITE | {"SUPERVISOR", "AUDITOR"}
+
+financiero.registrar(
+    route, q, audit, now,
+    ROLES_FIN_READ,
+    financial_transaction,
+    roles_write=ROLES_FIN_WRITE,
+    data_dir=DATA,
+)
 
 
 def main():
@@ -3509,22 +3552,20 @@ def main():
     port = int(os.environ.get("PORT", "8080"))
     httpd = ThreadingHTTPServer(("0.0.0.0", port), Api)
     if HTTPS:
-        import ssl
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-        ctx.load_cert_chain(CERT, KEY)
+        ctx = tls_ecc.create_ecc_ssl_context(CERT, KEY)
         httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
     if not HTTPS:
         print("=" * 78, flush=True)
         print("AVISO DE SEGURIDAD (H1, auditoría 2026): el servidor arranca en HTTP PLANO.", flush=True)
         print("Las sesiones y contraseñas viajan sin cifrar en la red. Configure SSL_CERT/SSL_KEY", flush=True)
-        print("(mkcert para LAN o Let's Encrypt tras Caddy/Nginx) o use REQUIRE_HTTPS=1 para", flush=True)
-        print("rechazar arrancar sin TLS.", flush=True)
+        print("o SSL_AUTO_ECC=1 (ECDSA P-256), o use REQUIRE_HTTPS=1 para exigir TLS.", flush=True)
         print("=" * 78, flush=True)
         if os.environ.get("REQUIRE_HTTPS", "0") == "1":
             print("REQUIRE_HTTPS=1: no se arranca sin certificado TLS.", flush=True)
             raise SystemExit(2)
-    print(f"NovaGest en {'https' if HTTPS else 'http'}://0.0.0.0:{port} · datos en {DATA} · arranque {SERVER_INSTANCE_ID}", flush=True)
+    cert_meta = tls_ecc.inspect_tls_cert(CERT) if HTTPS and CERT else {}
+    ecc_tag = f" · TLS {cert_meta.get('algoritmo', 'activo')}" if HTTPS else ""
+    print(f"NovaGest en {'https' if HTTPS else 'http'}://0.0.0.0:{port}{ecc_tag} · datos en {DATA} · arranque {SERVER_INSTANCE_ID}", flush=True)
     httpd.serve_forever()
 
 

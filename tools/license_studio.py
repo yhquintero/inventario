@@ -67,12 +67,15 @@ from urllib.parse import parse_qs, quote, urlparse
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
+if os.path.join(ROOT, "server") not in sys.path:
+    sys.path.insert(0, os.path.join(ROOT, "server"))
+import tls_ecc  # noqa: E402
 
 # Mismo plazo y firma que la Web, el servidor y tools/generate_license.py
 import generate_license as gen  # noqa: E402
 
 PRODUCT = os.environ.get("LICENSE_PRODUCT", "NovaGest")
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 COOKIE_NAME = "ngstudio"
 SESSION_TTL = 12 * 3600           # la sesión dura 12 h sin uso
 LOGIN_MAX_FALLOS = 8              # intentos fallidos por IP antes de bloquear
@@ -750,7 +753,7 @@ def save_license_row(payload, token, term_id=None):
         finally:
             con.close()
     except Exception as e:
-        print(f"[GENERADOR] No se pudo registrar la clave en la BD: {e}", flush=True)
+        print(f"[GENERADOR] No se pudo registrar la licencia en la BD: {e}", flush=True)
         return None
 
 
@@ -2168,6 +2171,8 @@ class StudioHandler(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        if getattr(self.server, "ssl_enabled", False):
+            self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 
     def _json(self, code, obj, cookie=None):
         raw = json.dumps(obj, ensure_ascii=False).encode()
@@ -2519,14 +2524,12 @@ class StudioHandler(BaseHTTPRequestHandler):
 
 
 def create_server(host="0.0.0.0", port=8777, ssl_cert=None, ssl_key=None):
-    """Servidor de la herramienta; si se dan certificado y llave, escucha en HTTPS."""
+    """Servidor de la herramienta; si se dan certificado y llave, escucha en HTTPS con Curva Elíptica (ECDHE/ECDSA)."""
     srv = ThreadingHTTPServer((host, int(port)), StudioHandler)
     srv.daemon_threads = True
     srv.ssl_enabled = bool(ssl_cert and ssl_key)
     if srv.ssl_enabled:
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-        ctx.load_cert_chain(ssl_cert, ssl_key)
+        ctx = tls_ecc.create_ecc_ssl_context(ssl_cert, ssl_key)
         srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
     return srv
 
@@ -2572,23 +2575,26 @@ def main():
     print("\n=== 🔐 Generador y control de Licencias NovaGest (herramienta independiente) ===")
     print(f"  Interfaz:      {url}   (escucha en {args.host}:{args.port})")
     if args.ssl_cert:
-        print(f"  HTTPS:         {args.ssl_cert}")
+        cert_info = tls_ecc.inspect_tls_cert(args.ssl_cert)
+        print(f"  HTTPS ECC:     {args.ssl_cert} ({cert_info.get('algoritmo', 'TLS')})")
     else:
-        print("  ⚠️  Sin HTTPS: la clave de acceso y las claves de licencia viajan sin cifrar en la red.")
+        print("  ⚠️  Sin HTTPS: el acceso administrativo viaja sin cifrar en la red.")
         print("      Para HTTPS:  tools\\iniciar-generador-https.ps1  (Windows)  ó  --ssl-cert / --ssl-key")
-    print(f"  Clave de acceso: {ACCESS_KEY}   ({ACCESS_KEY_SOURCE})")
-    print(f"  Secreto de firma: {secret_source()}")
+    masked_access = (ACCESS_KEY[:3] + "…" + ACCESS_KEY[-2:]) if len(ACCESS_KEY) >= 6 else "***"
+    origen_llave = secret_source()
+    print(f"  Acceso admin:  {masked_access}   (guardado en {ACCESS_KEY_SOURCE})")
+    print(f"  Origen firma:  {origen_llave}")
     if db_available():
         nota = ("creada ahora por el generador; el servidor la completa al arrancar" if DB_STATUS.get("created")
                 else "se añadieron las tablas de licencias" if DB_STATUS.get("tablesAdded")
                 else "solicitudes y licencias disponibles")
     else:
         nota = ("NO DISPONIBLE: " + (DB_STATUS.get("error") or "no se pudo crear")
-                + " — se generan claves y se pueden pegar solicitudes de WhatsApp (quedan en esta sesión)")
+                + " — se generan licencias y se pueden pegar solicitudes de WhatsApp (quedan en esta sesión)")
     print(f"  Base de datos: {gen.db_path()} ({nota})")
     print(f"  WhatsApp:      {'+' + WHATSAPP_DEFAULT if WHATSAPP_DEFAULT else 'selector de contacto (sin número fijo)'}")
     if args.host == "0.0.0.0":
-        print("  ⚠️  Escucha en toda la red: es una herramienta privada del administrador (quien tenga la clave entra).")
+        print("  ⚠️  Escucha en toda la red: herramienta administrativa privada.")
         print("      Para uso solo en esta máquina: --host 127.0.0.1")
     print("\n  Ctrl+C para detener.\n")
 

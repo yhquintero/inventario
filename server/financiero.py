@@ -1,93 +1,185 @@
+#!/usr/bin/env python3
 """
-Módulo de gestión económica y financiera de NovaGest (contabilidad de partida doble).
+Módulo de Gestión Económica, Contable y Financiera Dual (NCIF Cuba + NIIF/IFRS) de NovaGest.
 
-Se integra con novagest_server.py: comparte la misma base SQLite (tablas con
-prefijo fin_), las mismas sesiones/roles y el mismo decorador @route.
-
-Modelo de datos:
-  fin_cuentas   plan de cuentas (jerárquico por código, naturaleza y saldo normal)
-  fin_centros   centros de costo
-  fin_asientos  encabezados de asiento contable (fecha + descripción)
-  fin_lineas    líneas del asiento (cuenta, centro de costo, debe, haber)
-  fin_metricas  métricas de negocio web/servidor/app por período (CAC, conversión…)
-  fin_qr        configuración de cobro para el código QR exportable
-
-Todos los informes se calculan en el servidor a partir de los asientos registrados
-y aceptan filtros ?desde=AAAA-MM-DD&hasta=AAAA-MM-DD&cuenta=<id>&centro=<id>.
+Se integra nativamente con `novagest_server.py`: comparte `novagest.db`, sesiones,
+bitácora encadenada SHA-256 (`audit`), bloqueo de días cerrados (`closed_days`) y
+decorador `@route` con separación de privilegios RBAC:
+  - `roles` (lectura/informes: `REPORTS_FINANCIAL` -> Admin, Jefe, Supervisor, Económico, Contador, Auditor)
+  - `roles_write` (escritura/contabilización: `FINANCE_EDIT` -> Admin, Jefe, Supervisor, Económico, Contador)
 """
+from __future__ import annotations
 
-import json
-from urllib.parse import urlparse, parse_qs, urlencode
+import calendar
+import datetime as dt
 from datetime import date, datetime, timedelta
+import hashlib
+import json
 import math
+import os
+import re
 import sqlite3
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlencode, urlparse
+
+try:
+    from finanzas_estandares import (
+        CUENTAS_ESTANDAR_DUAL,
+        PERFIL_DEFECTO,
+        PLANTILLAS_OPERACION,
+        TIPOS_ENTIDAD_INFO,
+        calcular_liquidacion_tributaria,
+        clasificar_elemento_ncif,
+        interpretar_comando_contable,
+        money,
+    )
+    from tls_ecc import (
+        ecdsa_sign_token,
+        ecdsa_verify_token,
+        ensure_ecc_signing_keypair,
+        public_key_jwk_p256,
+    )
+except ImportError:  # pragma: no cover
+    from server.finanzas_estandares import (
+        CUENTAS_ESTANDAR_DUAL,
+        PERFIL_DEFECTO,
+        PLANTILLAS_OPERACION,
+        TIPOS_ENTIDAD_INFO,
+        calcular_liquidacion_tributaria,
+        clasificar_elemento_ncif,
+        interpretar_comando_contable,
+        money,
+    )
+    from server.tls_ecc import (
+        ecdsa_sign_token,
+        ecdsa_verify_token,
+        ensure_ecc_signing_keypair,
+        public_key_jwk_p256,
+    )
 
 
-def _qp(h):
-    """Parámetros de consulta de la petición como dict de un solo valor."""
+NATURALEZAS = {
+    "ACTIVO": "DEUDOR",
+    "GASTO": "DEUDOR",
+    "COSTO": "DEUDOR",
+    "PASIVO": "ACREEDOR",
+    "PATRIMONIO": "ACREEDOR",
+    "INGRESO": "ACREEDOR",
+}
+
+# Nodos jerárquicos superiores + cuentas de movimiento duales NCIF Cuba / NIIF Internacional
+GRUPOS_JERARQUICOS = [
+    ("1", "ACTIVO", "ACTIVO", None, 1, None, None, None),
+    ("11", "Activo corriente", "ACTIVO", "1", 1, None, None, None),
+    ("1101", "Efectivo y equivalentes", "ACTIVO", "11", 1, None, None, None),
+    ("1102", "Bancos y cuentas digitales", "ACTIVO", "11", 1, None, None, None),
+    ("110201", "Cuenta bancaria operativa", "ACTIVO", "1102", 1, None, None, "EFECTIVO_BANCO"),
+    ("1103", "Cuentas por cobrar", "ACTIVO", "11", 1, None, None, None),
+    ("1104", "Inventarios", "ACTIVO", "11", 1, None, None, None),
+    ("1105", "Pagos anticipados y créditos fiscales", "ACTIVO", "11", 1, None, None, None),
+    ("12", "Activo no corriente", "ACTIVO", "1", 0, None, None, None),
+    ("1201", "Propiedad, planta y equipo", "ACTIVO", "12", 0, None, None, None),
+    ("2", "PASIVO", "PASIVO", None, 1, None, None, None),
+    ("21", "Pasivo corriente", "PASIVO", "2", 1, None, None, None),
+    ("2101", "Cuentas por pagar comerciales", "PASIVO", "21", 1, None, None, None),
+    ("2102", "Obligaciones fiscales y laborales", "PASIVO", "21", 1, None, None, None),
+    ("2103", "Pasivos diferidos y anticipos", "PASIVO", "21", 1, None, None, None),
+    ("22", "Pasivo no corriente", "PASIVO", "2", 0, None, None, None),
+    ("2201", "Préstamos a largo plazo", "PASIVO", "22", 0, None, None, None),
+    ("3", "PATRIMONIO", "PATRIMONIO", None, 0, None, None, None),
+    ("31", "Patrimonio neto", "PATRIMONIO", "3", 0, None, None, None),
+    ("3101", "Capital social", "PATRIMONIO", "31", 0, None, None, None),
+    ("3102", "Reservas", "PATRIMONIO", "31", 0, None, None, None),
+    ("3103", "Resultados acumulados", "PATRIMONIO", "31", 0, None, None, None),
+    ("3104", "Distribuciones y extracciones", "PATRIMONIO", "31", 0, None, None, None),
+    ("4", "INGRESOS", "INGRESO", None, 1, None, None, None),
+    ("41", "Ingresos operacionales", "INGRESO", "4", 1, None, None, None),
+    ("4101", "Ventas e ingresos principales", "INGRESO", "41", 1, None, None, None),
+    ("4201", "Otros ingresos financieros", "INGRESO", "4", 1, None, None, None),
+    ("5", "COSTOS Y GASTOS", "GASTO", None, 1, "FIJO", None, None),
+    ("5101", "Costo de ventas y materiales", "COSTO", "5", 1, "VARIABLE", "MATERIAS_PRIMAS", "OPERACION"),
+    ("5201", "Gastos operativos y de administración", "GASTO", "5", 1, "FIJO", None, "OPERACION"),
+    ("5301", "Gastos financieros", "GASTO", "5", 1, "VARIABLE", "OTROS_MONETARIOS", "OPERACION"),
+    ("6", "COSTOS DE MERCANCÍA", "COSTO", None, 1, "VARIABLE", "MATERIAS_PRIMAS", "OPERACION"),
+    ("61", "Costo comercial", "COSTO", "6", 1, "VARIABLE", "MATERIAS_PRIMAS", "OPERACION"),
+    ("6101", "Costo de la mercancía vendida", "COSTO", "61", 1, "VARIABLE", "MATERIAS_PRIMAS", "OPERACION"),
+    ("610101", "Compras y costo de ventas comercial", "COSTO", "6101", 1, "VARIABLE", "MATERIAS_PRIMAS", "OPERACION"),
+]
+
+RE_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+RE_MONTH = re.compile(r"^\d{4}-\d{2}$")
+RE_SAFE_HOST = re.compile(r"^[a-zA-Z0-9._-]+(?::\d{1,5})?$")
+FRECUENCIAS = ("SEMANAL", "QUINCENAL", "MENSUAL", "TRIMESTRAL", "ANUAL")
+
+
+def _qp(h) -> dict[str, str]:
     return {k: v[0] for k, v in parse_qs(urlparse(h.path).query).items()}
 
-# Naturalezas válidas del plan de cuentas y su saldo normal.
-NATURALEZAS = {
-    "ACTIVO": "DEUDOR", "GASTO": "DEUDOR", "COSTO": "DEUDOR",
-    "PASIVO": "ACREEDOR", "PATRIMONIO": "ACREEDOR", "INGRESO": "ACREEDOR",
-}
 
-# Plan de cuentas semilla (jerárquico, códigos de 4 niveles tipo 1-1000).
-CUENTAS_SEED = [
-    ("1", "ACTIVO", None, 1, None), ("11", "ACTIVO", "1", 1, None),
-    ("1101", "ACTIVO", "11", 1, None), ("110101", "ACTIVO", "1101", 1, None),   # Caja
-    ("1102", "ACTIVO", "11", 1, None), ("110201", "ACTIVO", "1102", 1, None),   # Bancos
-    ("1103", "ACTIVO", "11", 1, None), ("110301", "ACTIVO", "1103", 1, None),   # Cuentas por cobrar
-    ("1104", "ACTIVO", "11", 1, None), ("110401", "ACTIVO", "1104", 1, None),   # Inventario
-    ("12", "ACTIVO", "1", 0, None), ("1201", "ACTIVO", "12", 0, None),
-    ("120101", "ACTIVO", "1201", 0, None),                                     # Activo fijo
-    ("2", "PASIVO", None, 1, None), ("21", "PASIVO", "2", 1, None),
-    ("2101", "PASIVO", "21", 1, None), ("210101", "PASIVO", "2101", 1, None),   # Ctas por pagar
-    ("2102", "PASIVO", "21", 1, None), ("210201", "PASIVO", "2102", 1, None),   # Préstamos
-    ("3", "PATRIMONIO", None, 1, None), ("31", "PATRIMONIO", "3", 1, None),
-    ("3101", "PATRIMONIO", "31", 1, None), ("310101", "PATRIMONIO", "3101", 1, None),  # Capital
-    ("3102", "PATRIMONIO", "31", 1, None), ("310201", "PATRIMONIO", "3102", 1, None),  # Utilidades acumuladas
-    ("4", "INGRESO", None, 1, None), ("41", "INGRESO", "4", 1, None),
-    ("4101", "INGRESO", "41", 1, None), ("410101", "INGRESO", "4101", 1, None),  # Ventas
-    ("4102", "INGRESO", "41", 1, None), ("410201", "INGRESO", "4102", 1, None),  # Otros ingresos
-    ("5", "GASTO", None, 1, None), ("51", "GASTO", "5", 1, "FIJO"),
-    ("5101", "GASTO", "51", 1, "FIJO"), ("510101", "GASTO", "5101", 1, "FIJO"),  # Gastos operativos
-    ("5102", "GASTO", "51", 1, "VARIABLE"), ("510201", "GASTO", "5102", 1, "VARIABLE"),
-    ("52", "GASTO", "5", 1, "FIJO"), ("5201", "GASTO", "52", 1, "FIJO"),        # Gastos admin/venta
-    ("6", "COSTO", None, 1, "VARIABLE"), ("61", "COSTO", "6", 1, "VARIABLE"),
-    ("6101", "COSTO", "61", 1, "VARIABLE"), ("610101", "COSTO", "6101", 1, "VARIABLE"),  # Costo de ventas
-]
-NOMBRES_SEED = {
-    "1": "ACTIVO", "11": "Activo corriente", "1101": "Efectivo", "110101": "Caja general",
-    "1102": "Bancos", "110201": "Cuenta bancaria", "1103": "Cuentas por cobrar",
-    "110301": "Clientes", "1104": "Inventarios", "110401": "Mercancía",
-    "12": "Activo no corriente", "1201": "Inmuebles y equipos", "120101": "Muebles y equipos",
-    "2": "PASIVO", "21": "Pasivo corriente", "2101": "Cuentas por pagar", "210101": "Proveedores",
-    "2102": "Deudas financieras", "210201": "Préstamos bancarios",
-    "3": "PATRIMONIO", "31": "Capital", "3101": "Capital social", "310101": "Aportes de socios",
-    "3102": "Resultados acumulados", "310201": "Utilidades retenidas",
-    "4": "INGRESOS", "41": "Ingresos operacionales", "4101": "Ventas", "410101": "Ventas de contado",
-    "4102": "Otros ingresos", "410201": "Intereses ganados",
-    "5": "GASTOS", "51": "Gastos operacionales", "5101": "Gastos de venta", "510101": "Publicidad",
-    "5102": "Gastos variables", "510201": "Comisiones", "52": "Gastos administrativos",
-    "5201": "Gastos fijos", "520101": "Alquiler y servicios",
-    "6": "COSTOS", "61": "Costo de ventas", "6101": "Costo de la mercancía", "610101": "Compras",
+_MIGRACIONES_COLUMNAS = {
+    ("fin_cuentas", "elemento_ncif"): (
+        "PRAGMA table_info(fin_cuentas)",
+        "ALTER TABLE fin_cuentas ADD COLUMN elemento_ncif TEXT",
+    ),
+    ("fin_cuentas", "flujo_categoria"): (
+        "PRAGMA table_info(fin_cuentas)",
+        "ALTER TABLE fin_cuentas ADD COLUMN flujo_categoria TEXT",
+    ),
+    ("fin_asientos", "referencia"): (
+        "PRAGMA table_info(fin_asientos)",
+        "ALTER TABLE fin_asientos ADD COLUMN referencia TEXT DEFAULT ''",
+    ),
+    ("fin_asientos", "origen"): (
+        "PRAGMA table_info(fin_asientos)",
+        "ALTER TABLE fin_asientos ADD COLUMN origen TEXT DEFAULT 'MANUAL'",
+    ),
+    ("fin_asientos", "origen_ref"): (
+        "PRAGMA table_info(fin_asientos)",
+        "ALTER TABLE fin_asientos ADD COLUMN origen_ref TEXT",
+    ),
+    ("fin_asientos", "moneda"): (
+        "PRAGMA table_info(fin_asientos)",
+        "ALTER TABLE fin_asientos ADD COLUMN moneda TEXT DEFAULT 'USD'",
+    ),
+    ("fin_asientos", "tasa_cambio"): (
+        "PRAGMA table_info(fin_asientos)",
+        "ALTER TABLE fin_asientos ADD COLUMN tasa_cambio REAL DEFAULT 1.0",
+    ),
+    ("fin_asientos", "reversado_por"): (
+        "PRAGMA table_info(fin_asientos)",
+        "ALTER TABLE fin_asientos ADD COLUMN reversado_por INTEGER",
+    ),
+    ("fin_asientos", "reversa_a"): (
+        "PRAGMA table_info(fin_asientos)",
+        "ALTER TABLE fin_asientos ADD COLUMN reversa_a INTEGER",
+    ),
 }
 
 
-def init_db(con):
-    """Crea las tablas del módulo y siembra el plan de cuentas por defecto."""
+def _ensure_column(con: sqlite3.Connection, table: str, col: str, _ddl: str = "") -> None:
+    sql_pragma, sql_alter = _MIGRACIONES_COLUMNAS[(table, col)]
+    cols = {r[1] for r in con.execute(sql_pragma).fetchall()}
+    if col not in cols:
+        con.execute(sql_alter)
+
+
+def init_db(con: sqlite3.Connection) -> None:
+    """Crea y actualiza las tablas `fin_*` y siembra el catálogo dual NCIF Cuba + NIIF/IFRS."""
     con.executescript("""
     CREATE TABLE IF NOT EXISTS fin_cuentas(
       id INTEGER PRIMARY KEY, codigo TEXT UNIQUE NOT NULL, nombre TEXT NOT NULL,
       naturaleza TEXT NOT NULL, saldo_normal TEXT NOT NULL, padre TEXT,
-      corriente INTEGER DEFAULT 0, tipo_costo TEXT, activa INTEGER DEFAULT 1);
+      corriente INTEGER DEFAULT 0, tipo_costo TEXT, elemento_ncif TEXT,
+      flujo_categoria TEXT, activa INTEGER DEFAULT 1);
     CREATE TABLE IF NOT EXISTS fin_centros(
       id INTEGER PRIMARY KEY, codigo TEXT UNIQUE NOT NULL, nombre TEXT NOT NULL,
       responsable TEXT DEFAULT '', activa INTEGER DEFAULT 1);
     CREATE TABLE IF NOT EXISTS fin_asientos(
       id INTEGER PRIMARY KEY, fecha TEXT NOT NULL, descripcion TEXT DEFAULT '',
+      referencia TEXT DEFAULT '', origen TEXT DEFAULT 'MANUAL', origen_ref TEXT,
+      moneda TEXT DEFAULT 'USD', tasa_cambio REAL DEFAULT 1.0,
+      reversado_por INTEGER, reversa_a INTEGER,
       created_at INTEGER, created_by TEXT);
     CREATE TABLE IF NOT EXISTS fin_lineas(
       id INTEGER PRIMARY KEY, asiento_id INTEGER NOT NULL REFERENCES fin_asientos(id) ON DELETE CASCADE,
@@ -95,6 +187,7 @@ def init_db(con):
       debe REAL DEFAULT 0, haber REAL DEFAULT 0);
     CREATE INDEX IF NOT EXISTS fin_lineas_asiento ON fin_lineas(asiento_id);
     CREATE INDEX IF NOT EXISTS fin_lineas_cuenta ON fin_lineas(cuenta_id);
+    CREATE INDEX IF NOT EXISTS fin_asientos_fecha ON fin_asientos(fecha);
     CREATE TABLE IF NOT EXISTS fin_metricas(
       periodo TEXT PRIMARY KEY, visitantes INTEGER DEFAULT 0, registros INTEGER DEFAULT 0,
       compras INTEGER DEFAULT 0, clientes_nuevos INTEGER DEFAULT 0, usuarios_activos INTEGER DEFAULT 0,
@@ -102,6 +195,8 @@ def init_db(con):
     CREATE TABLE IF NOT EXISTS fin_qr(
       id INTEGER PRIMARY KEY CHECK(id=1), titular TEXT DEFAULT '', banco TEXT DEFAULT '',
       cuenta TEXT DEFAULT '', moneda TEXT DEFAULT 'USD', referencia TEXT DEFAULT '');
+    CREATE TABLE IF NOT EXISTS fin_perfil(
+      id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS fin_recurrentes(
       id INTEGER PRIMARY KEY, nombre TEXT NOT NULL, categoria TEXT DEFAULT '', monto REAL NOT NULL,
       moneda TEXT DEFAULT 'USD', frecuencia TEXT NOT NULL, cuenta_id INTEGER REFERENCES fin_cuentas(id),
@@ -114,275 +209,1086 @@ def init_db(con):
       monto REAL NOT NULL, moneda TEXT DEFAULT 'USD',
       UNIQUE(tipo_periodo,periodo,cuenta_id,centro_id));
     """)
-    con.commit()
+    _ensure_column(con, "fin_cuentas", "elemento_ncif", "TEXT")
+    _ensure_column(con, "fin_cuentas", "flujo_categoria", "TEXT")
+    _ensure_column(con, "fin_asientos", "referencia", "TEXT DEFAULT ''")
+    _ensure_column(con, "fin_asientos", "origen", "TEXT DEFAULT 'MANUAL'")
+    _ensure_column(con, "fin_asientos", "origen_ref", "TEXT")
+    _ensure_column(con, "fin_asientos", "moneda", "TEXT DEFAULT 'USD'")
+    _ensure_column(con, "fin_asientos", "tasa_cambio", "REAL DEFAULT 1.0")
+    _ensure_column(con, "fin_asientos", "reversado_por", "INTEGER")
+    _ensure_column(con, "fin_asientos", "reversa_a", "INTEGER")
+    con.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_fin_asientos_origen_ref "
+        "ON fin_asientos(origen_ref) WHERE origen_ref IS NOT NULL AND origen_ref != ''"
+    )
+
     if not con.execute("SELECT 1 FROM fin_cuentas LIMIT 1").fetchone():
-        for codigo, nat, padre, corriente, tipo in CUENTAS_SEED:
+        for cod, nom, nat, padre, corr, tc, elem, flujo in GRUPOS_JERARQUICOS:
             con.execute(
-                "INSERT INTO fin_cuentas(codigo,nombre,naturaleza,saldo_normal,padre,corriente,tipo_costo) VALUES(?,?,?,?,?,?,?)",
-                (codigo, NOMBRES_SEED.get(codigo, codigo), nat, NATURALEZAS[nat], padre, corriente, tipo))
-        con.execute("INSERT OR IGNORE INTO fin_centros(codigo,nombre) VALUES('GEN','General')")
-        con.execute("INSERT OR IGNORE INTO fin_qr(id) VALUES(1)")
-        con.commit()
+                """INSERT OR IGNORE INTO fin_cuentas
+                   (codigo,nombre,naturaleza,saldo_normal,padre,corriente,tipo_costo,elemento_ncif,flujo_categoria)
+                   VALUES (?,?,?,?,?,?,?,?,?)""",
+                (cod, nom, nat, NATURALEZAS[nat], padre, corr, tc, elem, flujo),
+            )
+        for fila in CUENTAS_ESTANDAR_DUAL:
+            con.execute(
+                """INSERT OR IGNORE INTO fin_cuentas
+                   (codigo,nombre,naturaleza,saldo_normal,padre,corriente,tipo_costo,elemento_ncif,flujo_categoria)
+                   VALUES (?,?,?,?,?,?,?,?,?)""",
+                fila,
+            )
+        con.executemany(
+            "INSERT OR IGNORE INTO fin_centros(codigo,nombre,responsable) VALUES(?,?,?)",
+            [
+                ("GEN", "General", "Dirección"),
+                ("VEN", "Comercial y Punto de Venta", "Jefe Comercial"),
+                ("ALM", "Logística y Almacenes", "Jefe Almacén"),
+                ("ADM", "Administración y Finanzas", "Económico"),
+            ],
+        )
+
+    con.execute("INSERT OR IGNORE INTO fin_qr(id) VALUES(1)")
+    con.execute(
+        "INSERT OR IGNORE INTO fin_perfil(id, data) VALUES(1, ?)",
+        (json.dumps(PERFIL_DEFECTO, ensure_ascii=False),),
+    )
+    con.commit()
 
 
-# ----------------------------------------------------------------------
-# Lógica de cálculo (pura, sobre filas de la BD)
-# ----------------------------------------------------------------------
+# Compatibilidad por si algún script externo invoca init_schema
+init_schema = init_db
 
-def _filtro_fecha(desde, hasta):
+
+def _filtro_fecha(desde: str | None, hasta: str | None) -> tuple[str, list[Any]]:
     cond, args = "", []
     if desde:
-        cond += " AND a.fecha>=?"; args.append(desde)
+        cond += " AND a.fecha>=?"
+        args.append(desde)
     if hasta:
-        cond += " AND a.fecha<=?"; args.append(hasta)
+        cond += " AND a.fecha<=?"
+        args.append(hasta)
     return cond, args
 
 
-def movimientos(q, desde=None, hasta=None, cuenta_id=None, centro_id=None):
-    """Suma de debe/haber por cuenta dentro del período y filtros dados."""
+def saldo(cuenta: dict[str, Any], debe: float, haber: float) -> float:
+    d = money(debe)
+    hb = money(haber)
+    return money(d - hb) if cuenta["saldo_normal"] == "DEUDOR" else money(hb - d)
+
+
+def movimientos(q, desde=None, hasta=None, cuenta_id=None, centro_id=None) -> list[dict[str, Any]]:
     cond, args = _filtro_fecha(desde, hasta)
     if cuenta_id:
-        cond += " AND l.cuenta_id=?"; args.append(cuenta_id)
+        cond += " AND l.cuenta_id=?"
+        args.append(cuenta_id)
     if centro_id:
-        cond += " AND l.centro_id=?"; args.append(centro_id)
+        cond += " AND l.centro_id=?"
+        args.append(centro_id)
     rows = q(
-        "SELECT l.cuenta_id, c.codigo, c.nombre, c.naturaleza, c.saldo_normal,"
-        " SUM(l.debe) debe, SUM(l.haber) haber FROM fin_lineas l"
+        "SELECT l.cuenta_id, c.codigo, c.nombre, c.naturaleza, c.saldo_normal, c.corriente,"
+        " c.tipo_costo, c.elemento_ncif, c.flujo_categoria,"
+        " COALESCE(SUM(l.debe),0) debe, COALESCE(SUM(l.haber),0) haber FROM fin_lineas l"
         " JOIN fin_asientos a ON a.id=l.asiento_id JOIN fin_cuentas c ON c.id=l.cuenta_id"
-        f" WHERE 1=1{cond} GROUP BY l.cuenta_id ORDER BY c.codigo", args)
-    return [dict(r) for r in rows]
-
-
-def saldo(cuenta, debe, haber):
-    """Saldo según el saldo normal de la cuenta (positivo = saldo normal)."""
-    return (debe - haber) if cuenta["saldo_normal"] == "DEUDOR" else (haber - debe)
+        f" WHERE 1=1{cond} GROUP BY l.cuenta_id ORDER BY c.codigo",
+        args,
+    )
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["debe"] = money(d["debe"])
+        d["haber"] = money(d["haber"])
+        d["saldo"] = saldo(d, d["debe"], d["haber"])
+        out.append(d)
+    return out
 
 
 def total_por_naturaleza(q, desde=None, hasta=None, cuenta_id=None, centro_id=None):
-    """Saldos netos agrupados por naturaleza (para estados financieros)."""
     movs = movimientos(q, desde, hasta, cuenta_id, centro_id)
-    totales = {}
+    totales: dict[str, float] = {}
     for m in movs:
-        s = saldo(m, m["debe"], m["haber"])
-        totales[m["naturaleza"]] = totales.get(m["naturaleza"], 0) + s
+        s = m["saldo"]
+        # Contra-cuentas (p.ej. Depreciación Acumulada ACTIVO con saldo ACREEDOR o Extracciones PATRIMONIO DEUDOR) restan de su grupo
+        if (m["naturaleza"] == "ACTIVO" and m["saldo_normal"] == "ACREEDOR") or (
+            m["naturaleza"] == "PATRIMONIO" and m["saldo_normal"] == "DEUDOR"
+        ):
+            s = -s
+        totales[m["naturaleza"]] = money(totales.get(m["naturaleza"], 0.0) + s)
     return totales, movs
 
 
-def cuadre_ok(movs):
-    """Validación de cuadre: el total del debe debe igualar al del haber."""
-    debe = sum(m["debe"] for m in movs)
-    haber = sum(m["haber"] for m in movs)
-    return {"debe": debe, "haber": haber, "diferencia": debe - haber, "cuadra": abs(debe - haber) < 0.005}
+def cuadre_ok(movs: list[dict[str, Any]]) -> dict[str, Any]:
+    debe = money(sum(money(m.get("debe", 0)) for m in movs))
+    haber = money(sum(money(m.get("haber", 0)) for m in movs))
+    dif = money(debe - haber)
+    return {"debe": debe, "haber": haber, "diferencia": dif, "cuadra": abs(dif) < 0.01}
 
 
-def registrar(route, q, audit, now, roles, transaction=None):
-    """Registra los endpoints /api/fin/* en el enrutador de NovaGest."""
+def _cargar_perfil(q) -> dict[str, Any]:
+    row = q("SELECT data FROM fin_perfil WHERE id=1", one=True)
+    perfil = dict(PERFIL_DEFECTO)
+    if row and row["data"]:
+        try:
+            saved = json.loads(row["data"])
+            if isinstance(saved, dict):
+                perfil.update(saved)
+        except Exception:
+            pass
+    perfil["entidad_info"] = TIPOS_ENTIDAD_INFO.get(
+        perfil.get("tipo_entidad", "MIPYME_PRIVADA"),
+        TIPOS_ENTIDAD_INFO["MIPYME_PRIVADA"],
+    )
+    return perfil
 
-    # ---------------- plan de cuentas ----------------
-    @route("GET", "/api/fin/cuentas", roles=roles)
+
+def _calcular_balance_acumulado(q, desde: str | None, hasta: str | None, cuenta_id=None, centro_id=None, perfil=None) -> dict[str, Any]:
+    """Balance General ACUMULATIVO a la fecha de corte `hasta` (`a.fecha <= hasta`), conforme a NIC 1 y NCIF Cuba.
+    Soluciona el fallo clásico de filtrar activos/pasivos solo por `desde..hasta`."""
+    corte = hasta or date.today().isoformat()
+    tot_acum, movs_acum = total_por_naturaleza(q, None, corte, cuenta_id, centro_id)
+
+    # Resultado neto acumulado anterior a `desde` (utilidades retenidas implícitas) + resultado del período `[desde, hasta]`
+    if desde and RE_ISO_DATE.match(str(desde)):
+        prev_day = (date.fromisoformat(desde) - timedelta(days=1)).isoformat()
+        t_prev, _ = total_por_naturaleza(q, None, prev_day, cuenta_id, centro_id)
+        util_previa = money(t_prev.get("INGRESO", 0.0) - t_prev.get("COSTO", 0.0) - t_prev.get("GASTO", 0.0))
+        t_per, _ = total_por_naturaleza(q, desde, corte, cuenta_id, centro_id)
+        util_periodo = money(t_per.get("INGRESO", 0.0) - t_per.get("COSTO", 0.0) - t_per.get("GASTO", 0.0))
+    else:
+        util_previa = 0.0
+        util_periodo = money(tot_acum.get("INGRESO", 0.0) - tot_acum.get("COSTO", 0.0) - tot_acum.get("GASTO", 0.0))
+
+    def filtrar(nat: str, corr: int | None = None) -> list[dict[str, Any]]:
+        out = []
+        for m in movs_acum:
+            if m["naturaleza"] != nat or abs(m["saldo"]) < 0.005:
+                continue
+            if corr is not None and int(m["corriente"] or 0) != corr:
+                continue
+            pres = -m["saldo"] if (
+                (nat == "ACTIVO" and m["saldo_normal"] == "ACREEDOR")
+                or (nat == "PATRIMONIO" and m["saldo_normal"] == "DEUDOR")
+            ) else m["saldo"]
+            out.append({**m, "saldo_presentacion": money(pres)})
+        return out
+
+    ac_list = filtrar("ACTIVO", 1)
+    anc_list = filtrar("ACTIVO", 0)
+    pc_list = filtrar("PASIVO", 1)
+    pnc_list = filtrar("PASIVO", 0)
+    pat_list = filtrar("PATRIMONIO", None)
+
+    tot_ac = money(sum(x["saldo_presentacion"] for x in ac_list))
+    tot_anc = money(sum(x["saldo_presentacion"] for x in anc_list))
+    activos = money(tot_ac + tot_anc)
+
+    tot_pc = money(sum(x["saldo_presentacion"] for x in pc_list))
+    tot_pnc = money(sum(x["saldo_presentacion"] for x in pnc_list))
+    pasivos = money(tot_pc + tot_pnc)
+
+    pat_base = money(sum(x["saldo_presentacion"] for x in pat_list))
+    patrimonio_total = money(pat_base + util_previa + util_periodo)
+    pct_res = float((perfil or {}).get("reserva_legal_pct", 5.0))
+    reserva_sug = money(max(0.0, util_periodo) * (pct_res / 100.0))
+
+    return {
+        "desde": desde or "",
+        "hasta": corte,
+        "activos": activos,
+        "pasivos": pasivos,
+        "patrimonio": patrimonio_total,
+        "utilidad_ejercicio": util_periodo,
+        "utilidades_retenidas_previas": util_previa,
+        "reserva_legal_sugerida": reserva_sug,
+        "total_activos_corrientes": tot_ac,
+        "total_activos_no_corrientes": tot_anc,
+        "total_activos": activos,
+        "total_pasivos_corrientes": tot_pc,
+        "total_pasivos_no_corrientes": tot_pnc,
+        "total_pasivos": pasivos,
+        "total_patrimonio": patrimonio_total,
+        "total_pasivos_patrimonio": money(pasivos + patrimonio_total),
+        "diferencia": money(activos - (pasivos + patrimonio_total)),
+        "cuadra": abs(activos - (pasivos + patrimonio_total)) < 0.01,
+        "activos_corrientes": ac_list,
+        "activos_no_corrientes": anc_list,
+        "pasivos_corrientes": pc_list,
+        "pasivos_no_corrientes": pnc_list,
+        "patrimonio_cuentas": pat_list,
+        "detalle": [m for m in movs_acum if m["naturaleza"] in ("ACTIVO", "PASIVO", "PATRIMONIO")],
+    }
+
+
+def _calcular_resultados(q, desde: str | None, hasta: str | None, cuenta_id=None, centro_id=None, perfil=None) -> dict[str, Any]:
+    t, movs = total_por_naturaleza(q, desde, hasta, cuenta_id, centro_id)
+    ingresos = money(t.get("INGRESO", 0.0))
+    costos = money(t.get("COSTO", 0.0))
+    gastos = money(t.get("GASTO", 0.0))
+    utilidad_bruta = money(ingresos - costos)
+    utilidad = money(ingresos - costos - gastos)
+
+    gastos_list = [m for m in movs if m["naturaleza"] == "GASTO" and abs(m["saldo"]) >= 0.005]
+    costos_list = [m for m in movs if m["naturaleza"] == "COSTO" and abs(m["saldo"]) >= 0.005]
+    ingresos_list = [m for m in movs if m["naturaleza"] == "INGRESO" and abs(m["saldo"]) >= 0.005]
+
+    depreciacion = money(sum(
+        m["saldo"] for m in gastos_list
+        if clasificar_elemento_ncif(m["codigo"], m["nombre"], m["naturaleza"], m.get("elemento_ncif")) == "DEPRECIACION"
+    ))
+    gastos_fin = money(sum(
+        m["saldo"] for m in gastos_list
+        if str(m["codigo"]).startswith("53") or "FINANCIER" in m["nombre"].upper()
+    ))
+    gastos_op_caja = money(gastos - depreciacion - gastos_fin)
+    ebitda = money(utilidad_bruta - gastos_op_caja)
+    ebit = money(ebitda - depreciacion)
+
+    # 5 Elementos del Gasto NCIF Cuba
+    elem_tot = {
+        "MATERIAS_PRIMAS": 0.0,
+        "COMBUSTIBLE_ENERGIA": 0.0,
+        "SALARIOS": 0.0,
+        "DEPRECIACION": 0.0,
+        "OTROS_MONETARIOS": 0.0,
+    }
+    for m in costos_list + gastos_list:
+        ek = clasificar_elemento_ncif(m["codigo"], m["nombre"], m["naturaleza"], m.get("elemento_ncif"))
+        elem_tot[ek] = money(elem_tot.get(ek, 0.0) + m["saldo"])
+
+    liq = calcular_liquidacion_tributaria(
+        perfil=perfil or PERFIL_DEFECTO,
+        ingresos_operativos=ingresos,
+        gastos_salarios=elem_tot["SALARIOS"],
+        utilidad_antes_impuestos=utilidad,
+        compras_gravables=costos,
+    )
+    imp_est = liq["impuesto_utilidades_estimado"]
+    neta_post_imp = money(utilidad - imp_est)
+
+    cond_mes, args_mes = _filtro_fecha(desde, hasta)
+    if centro_id:
+        cond_mes += " AND l.centro_id=?"
+        args_mes.append(centro_id)
+    mensual = q(
+        "SELECT substr(a.fecha,1,7) mes, c.naturaleza, COALESCE(SUM(l.debe-l.haber),0) d, COALESCE(SUM(l.haber-l.debe),0) h"
+        " FROM fin_lineas l JOIN fin_asientos a ON a.id=l.asiento_id JOIN fin_cuentas c ON c.id=l.cuenta_id"
+        f" WHERE c.naturaleza IN('INGRESO','COSTO','GASTO'){cond_mes} GROUP BY mes, c.naturaleza ORDER BY mes",
+        args_mes,
+    )
+    ev: dict[str, dict[str, float]] = {}
+    for r in mensual:
+        e = ev.setdefault(r["mes"], {"ingresos": 0.0, "costos": 0.0, "gastos": 0.0})
+        v = money(r["h"] if r["naturaleza"] == "INGRESO" else r["d"])
+        e[{"INGRESO": "ingresos", "COSTO": "costos", "GASTO": "gastos"}[r["naturaleza"]]] = v
+    for e in ev.values():
+        e["utilidad"] = money(e["ingresos"] - e["costos"] - e["gastos"])
+        e["ebitda"] = e["utilidad"]
+
+    return {
+        "desde": desde or "",
+        "hasta": hasta or "",
+        "ingresos": ingresos,
+        "costos": costos,
+        "gastos": gastos,
+        "utilidad_bruta": utilidad_bruta,
+        "margen_bruto_pct": money((utilidad_bruta / ingresos) * 100.0) if ingresos else 0.0,
+        "gastos_operativos_caja": gastos_op_caja,
+        "ebitda": ebitda,
+        "margen_ebitda_pct": money((ebitda / ingresos) * 100.0) if ingresos else 0.0,
+        "depreciacion_amortizacion": depreciacion,
+        "ebit": ebit,
+        "gastos_financieros": gastos_fin,
+        "utilidad": utilidad,
+        "utilidad_neta": utilidad,
+        "impuesto_utilidades_estimado": imp_est,
+        "utilidad_despues_impuestos": neta_post_imp,
+        "margen_neto_pct": money((utilidad / ingresos) * 100.0) if ingresos else 0.0,
+        "ingresos_lista": ingresos_list,
+        "costos_lista": costos_list,
+        "gastos_lista": gastos_list,
+        "elementos_gasto_ncif": [
+            {"codigo": "E1", "clave": "MATERIAS_PRIMAS", "nombre": "Materias primas y materiales", "monto": elem_tot["MATERIAS_PRIMAS"]},
+            {"codigo": "E2", "clave": "COMBUSTIBLE_ENERGIA", "nombre": "Combustibles, energía y agua", "monto": elem_tot["COMBUSTIBLE_ENERGIA"]},
+            {"codigo": "E3", "clave": "SALARIOS", "nombre": "Fuerza de trabajo (Salarios)", "monto": elem_tot["SALARIOS"]},
+            {"codigo": "E4", "clave": "DEPRECIACION", "nombre": "Depreciación y amortización", "monto": elem_tot["DEPRECIACION"]},
+            {"codigo": "E5", "clave": "OTROS_MONETARIOS", "nombre": "Otros gastos monetarios y tributos", "monto": elem_tot["OTROS_MONETARIOS"]},
+        ],
+        "detalle": [m for m in movs if m["naturaleza"] in ("INGRESO", "COSTO", "GASTO")],
+        "evolucion": [{"periodo": k, **v} for k, v in sorted(ev.items())],
+    }
+
+
+def _es_cuenta_efectivo(codigo: str, flujo_cat: str | None) -> tuple[bool, bool]:
+    """Devuelve `(es_efectivo, es_banco)` para cuentas de Caja y Banco."""
+    cod = str(codigo or "")
+    if flujo_cat == "EFECTIVO_CAJA" or cod == "110101":
+        return True, False
+    if flujo_cat == "EFECTIVO_BANCO" or cod.startswith("1102") or cod in ("110102", "110103"):
+        return True, True
+    if cod.startswith("1101") and len(cod) >= 6:
+        return True, cod != "110101"
+    return False, False
+
+
+def _calcular_flujo_efectivo(q, desde: str | None, hasta: str | None) -> dict[str, Any]:
+    """Estado de Flujos de Efectivo (NIC 7 / NCIF Cuba) + Índice de Bancarización BCC."""
+    hoy_s = date.today().isoformat()
+    d_ini = desde if (desde and RE_ISO_DATE.match(str(desde))) else f"{date.today().year}-01-01"
+    d_fin = hasta if (hasta and RE_ISO_DATE.match(str(hasta))) else hoy_s
+    prev_day = (date.fromisoformat(d_ini) - timedelta(days=1)).isoformat()
+
+    def tesoreria_al(corte: str) -> tuple[float, float]:
+        rows = q(
+            """SELECT c.codigo, c.flujo_categoria, COALESCE(SUM(l.debe - l.haber), 0) neto
+               FROM fin_cuentas c
+               LEFT JOIN fin_lineas l ON l.cuenta_id = c.id
+               LEFT JOIN fin_asientos a ON a.id = l.asiento_id AND a.fecha <= ?
+               WHERE c.activa = 1
+               GROUP BY c.id""",
+            (corte,),
+        )
+        caja = banco = 0.0
+        for r in rows:
+            es_ef, es_bco = _es_cuenta_efectivo(r["codigo"], r["flujo_categoria"])
+            if not es_ef:
+                continue
+            if es_bco:
+                banco = money(banco + r["neto"])
+            else:
+                caja = money(caja + r["neto"])
+        return caja, banco
+
+    caja_ini, banco_ini = tesoreria_al(prev_day)
+    caja_fin, banco_fin = tesoreria_al(d_fin)
+    ef_ini = money(caja_ini + banco_ini)
+    ef_fin = money(caja_fin + banco_fin)
+
+    lineas = q(
+        """SELECT l.asiento_id, l.debe, l.haber, c.codigo, c.naturaleza, c.corriente, c.flujo_categoria
+           FROM fin_lineas l
+           JOIN fin_asientos a ON a.id = l.asiento_id
+           JOIN fin_cuentas c ON c.id = l.cuenta_id
+           WHERE a.fecha BETWEEN ? AND ?""",
+        (d_ini, d_fin),
+    )
+    por_asiento: dict[int, list[dict[str, Any]]] = {}
+    for ln in lineas:
+        por_asiento.setdefault(ln["asiento_id"], []).append(dict(ln))
+
+    f_op = f_inv = f_fin = cobros_op = pagos_op = 0.0
+    for lns in por_asiento.values():
+        ef_delta = money(sum(
+            (ln["debe"] - ln["haber"]) for ln in lns
+            if _es_cuenta_efectivo(ln["codigo"], ln["flujo_categoria"])[0]
+        ))
+        if abs(ef_delta) < 0.005:
+            continue
+        contra = [ln for ln in lns if not _es_cuenta_efectivo(ln["codigo"], ln["flujo_categoria"])[0]]
+        es_inv = any(
+            ln["flujo_categoria"] == "INVERSION" or (ln["naturaleza"] == "ACTIVO" and int(ln["corriente"] or 0) == 0)
+            for ln in contra
+        )
+        es_fin = any(
+            ln["flujo_categoria"] == "FINANCIACION"
+            or ln["naturaleza"] == "PATRIMONIO"
+            or (ln["naturaleza"] == "PASIVO" and int(ln["corriente"] or 0) == 0)
+            for ln in contra
+        )
+        if es_inv:
+            f_inv = money(f_inv + ef_delta)
+        elif es_fin:
+            f_fin = money(f_fin + ef_delta)
+        else:
+            f_op = money(f_op + ef_delta)
+            if ef_delta > 0:
+                cobros_op = money(cobros_op + ef_delta)
+            else:
+                pagos_op = money(pagos_op + abs(ef_delta))
+
+    var_neta = money(f_op + f_inv + f_fin)
+    liq_pos = max(0.0, caja_fin) + max(0.0, banco_fin)
+    bancarizacion_pct = money((max(0.0, banco_fin) / liq_pos) * 100.0) if liq_pos > 0 else 0.0
+
+    return {
+        "desde": d_ini,
+        "hasta": d_fin,
+        "operacion": {
+            "cobros_operativos": cobros_op,
+            "pagos_operativos": -pagos_op,
+            "flujo_neto": f_op,
+        },
+        "inversion": {"flujo_neto": f_inv},
+        "financiacion": {"flujo_neto": f_fin},
+        "variacion_neta": var_neta,
+        "efectivo_inicial": ef_ini,
+        "efectivo_final": ef_fin,
+        "caja_final": caja_fin,
+        "banco_final": banco_fin,
+        "indice_bancarizacion_pct": bancarizacion_pct,
+        "conciliado": abs((ef_ini + var_neta) - ef_fin) < 0.02,
+    }
+
+
+def _construir_origen_seguro(h) -> str:
+    """Protege enlaces/QR de cobro contra envenenamiento de cabecera HTTP `Host`."""
+    pub = (os.environ.get("PUBLIC_ORIGIN") or "").strip().rstrip("/")
+    if pub:
+        parsed = urlparse(pub)
+        if parsed.scheme in ("http", "https") and parsed.netloc:
+            return f"{parsed.scheme}://{parsed.netloc}"
+    proto = "https" if (hasattr(h, "secure") and h.secure()) else "http"
+    raw_host = (h.headers.get("Host") or "localhost").split(",")[0].strip()
+    allowed_env = [x.strip().lower() for x in (os.environ.get("ALLOWED_HOSTS") or "").split(",") if x.strip()]
+    if not RE_SAFE_HOST.match(raw_host):
+        raw_host = "localhost"
+    elif allowed_env:
+        host_only = raw_host.split(":")[0].lower()
+        if host_only not in allowed_env and raw_host.lower() not in allowed_env:
+            raw_host = allowed_env[0]
+    return f"{proto}://{raw_host}"
+
+
+def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, data_dir=None):
+    """Registra todos los endpoints `/api/fin/*` en el enrutador principal de NovaGest."""
+    roles_read = set(roles)
+    roles_mut = set(roles_write) if roles_write is not None else set(roles)
+
+    ecc_dir = Path(data_dir) if data_dir else Path(os.environ.get("DATA_DIR") or (Path(__file__).resolve().parent.parent / "data"))
+    ecc_priv, ecc_pub = ensure_ecc_signing_keypair(ecc_dir, prefix="novagest-fin-ecc")
+    ecc_jwk = public_key_jwk_p256(ecc_pub)
+
+    def _dia_cerrado(fecha_iso: str) -> bool:
+        return bool(q("SELECT 1 FROM closed_days WHERE date=?", (fecha_iso,), one=True))
+
+    def _ip_of(h) -> str:
+        return h.ip() if hasattr(h, "ip") else ""
+
+    # ---------------- Perfil Normativo y Tributario (NCIF Cuba / NIIF Global) ----------------
+    @route("GET", "/api/fin/perfil", roles=roles_read)
+    def perfil_get(h, u, ident):
+        return h.send_json(200, {
+            "perfil": _cargar_perfil(q),
+            "tipos_entidad": TIPOS_ENTIDAD_INFO,
+            "seguridad_ecc": {
+                "algoritmo": "ECDSA-P256-SHA256",
+                "curva": "secp256r1",
+                "publicKeyJwk": ecc_jwk,
+                "firmadorActivo": ecc_priv is not None,
+            },
+        })
+
+    @route("PUT", "/api/fin/perfil", roles=roles_mut)
+    def perfil_put(h, u, ident):
+        b = h.body()
+        actual = _cargar_perfil(q)
+        actual.pop("entidad_info", None)
+        marco = str(b.get("marco") or actual["marco"]).strip().upper()
+        if marco not in ("CUBA_NCIF", "NIIF_GLOBAL", "DUAL"):
+            return h.err(400, "Marco normativo inválido (use CUBA_NCIF, NIIF_GLOBAL o DUAL)")
+        tipo = str(b.get("tipo_entidad") or actual["tipo_entidad"]).strip().upper()
+        if tipo not in TIPOS_ENTIDAD_INFO:
+            return h.err(400, "Tipo de entidad inválido")
+        campos_num = (
+            "tasa_oficial", "tasa_operativa", "impuesto_ventas_pct", "fuerza_trabajo_pct",
+            "seguridad_social_pct", "aporte_territorial_pct", "utilidades_pct",
+            "iva_pct", "reserva_legal_pct", "bancarizacion_umbral_cup",
+        )
+        for k in campos_num:
+            if k in b:
+                try:
+                    val = float(b[k])
+                    if not math.isfinite(val) or val < 0 or (k.startswith("tasa_") and val <= 0):
+                        raise ValueError()
+                except (TypeError, ValueError):
+                    return h.err(400, f"Valor numérico inválido en {k}")
+                actual[k] = money(val)
+        actual["marco"] = marco
+        actual["tipo_entidad"] = tipo
+        actual["moneda_funcional"] = str(b.get("moneda_funcional") or actual["moneda_funcional"]).strip().upper()[:8]
+        actual["moneda_nacional"] = str(b.get("moneda_nacional") or actual["moneda_nacional"]).strip().upper()[:8]
+        q("INSERT OR REPLACE INTO fin_perfil(id, data) VALUES(1, ?)", (json.dumps(actual, ensure_ascii=False),))
+        audit(u["username"], "fin_perfil_actualizar", f"{marco} · {tipo}", _ip_of(h))
+        return h.send_json(200, {"ok": True, "perfil": _cargar_perfil(q)})
+
+    # ---------------- Plan de Cuentas y Plantillas Estándar ----------------
+    @route("GET", "/api/fin/cuentas", roles=roles_read)
     def fin_cuentas_get(h, u, ident):
         rows = q("SELECT * FROM fin_cuentas ORDER BY codigo")
         return h.send_json(200, {"cuentas": [dict(r) for r in rows]})
 
-    @route("POST", "/api/fin/cuentas", roles=roles)
+    @route("POST", "/api/fin/cuentas", roles=roles_mut)
     def fin_cuentas_post(h, u, ident):
         b = h.body()
-        codigo = str(b.get("codigo", "")).strip()
+        codigo = str(b.get("codigo", "")).strip()[:24]
         nat = str(b.get("naturaleza", "")).upper()
         tipo_costo = str(b.get("tipo_costo") or "").strip().upper()
+        elem = str(b.get("elemento_ncif") or "").strip().upper() or None
+        flujo = str(b.get("flujo_categoria") or "").strip().upper() or None
         if not codigo or nat not in NATURALEZAS:
             return h.err(400, "Código y naturaleza válidos son obligatorios")
         if tipo_costo not in ("", "FIJO", "VARIABLE"):
             return h.err(400, "Tipo de costo inválido")
+        sn = str(b.get("saldo_normal") or NATURALEZAS[nat]).upper()
+        if sn not in ("DEUDOR", "ACREEDOR"):
+            sn = NATURALEZAS[nat]
         try:
-            q("INSERT INTO fin_cuentas(codigo,nombre,naturaleza,saldo_normal,padre,corriente,tipo_costo) VALUES(?,?,?,?,?,?,?)",
-              (codigo, b.get("nombre", codigo), nat, NATURALEZAS[nat], b.get("padre") or None,
-               1 if b.get("corriente") else 0, tipo_costo or None))
+            cid = q(
+                """INSERT INTO fin_cuentas
+                   (codigo,nombre,naturaleza,saldo_normal,padre,corriente,tipo_costo,elemento_ncif,flujo_categoria)
+                   VALUES (?,?,?,?,?,?,?,?,?)""",
+                (codigo, str(b.get("nombre") or codigo).strip()[:140], nat, sn,
+                 b.get("padre") or None, 1 if b.get("corriente", True) else 0, tipo_costo or None, elem, flujo),
+            )
         except sqlite3.IntegrityError:
             return h.err(409, "Ya existe una cuenta con ese código")
-        audit(u["username"], "fin_cuenta_crear", codigo)
-        return h.send_json(201, {"ok": True})
+        audit(u["username"], "fin_cuenta_crear", f"{codigo} ({nat})", _ip_of(h))
+        return h.send_json(201, {"ok": True, "id": cid})
 
-    @route("PUT", "/api/fin/cuentas/:id", roles=roles)
+    @route("POST", "/api/fin/cuentas/plantilla", roles=roles_mut)
+    def fin_cuentas_plantilla(h, u, ident):
+        """Fusiona sin borrar datos existentes el catálogo dual NCIF Cuba + NIIF Internacional."""
+        if transaction is None:
+            return h.err(500, "Transacciones financieras no disponibles")
+
+        def aplicar(cur):
+            nuevas = 0
+            for cod, nom, nat, padre, corr, tc, elem, flujo in GRUPOS_JERARQUICOS:
+                cur.execute(
+                    """INSERT OR IGNORE INTO fin_cuentas
+                       (codigo,nombre,naturaleza,saldo_normal,padre,corriente,tipo_costo,elemento_ncif,flujo_categoria)
+                       VALUES (?,?,?,?,?,?,?,?,?)""",
+                    (cod, nom, nat, NATURALEZAS[nat], padre, corr, tc, elem, flujo),
+                )
+                nuevas += cur.rowcount
+            for fila in CUENTAS_ESTANDAR_DUAL:
+                cur.execute(
+                    """INSERT OR IGNORE INTO fin_cuentas
+                       (codigo,nombre,naturaleza,saldo_normal,padre,corriente,tipo_costo,elemento_ncif,flujo_categoria)
+                       VALUES (?,?,?,?,?,?,?,?,?)""",
+                    fila,
+                )
+                nuevas += cur.rowcount
+            return nuevas
+
+        insertadas = transaction(aplicar)
+        audit(u["username"], "fin_plantilla_cuentas", f"nuevas={insertadas}", _ip_of(h))
+        return h.send_json(200, {"ok": True, "insertadas": insertadas})
+
+    @route("PUT", "/api/fin/cuentas/:id", roles=roles_mut)
     def fin_cuentas_put(h, u, ident):
         b = h.body()
         tipo_costo = str(b.get("tipo_costo") or "").strip().upper()
         if tipo_costo not in ("", "FIJO", "VARIABLE"):
             return h.err(400, "Tipo de costo inválido")
+        nombre = str(b.get("nombre", "")).strip()[:140]
+        if not nombre:
+            return h.err(400, "El nombre de la cuenta es obligatorio")
         q("UPDATE fin_cuentas SET nombre=?, corriente=?, tipo_costo=?, activa=? WHERE id=?",
-          (b.get("nombre", ""), 1 if b.get("corriente") else 0, tipo_costo or None, 1 if b.get("activa", 1) else 0, ident))
+          (nombre, 1 if b.get("corriente") else 0, tipo_costo or None, 1 if b.get("activa", 1) else 0, ident))
+        audit(u["username"], "fin_cuenta_actualizar", f"#{ident} {nombre}", _ip_of(h))
         return h.send_json(200, {"ok": True})
 
-    @route("DELETE", "/api/fin/cuentas/:id", roles=roles)
+    @route("DELETE", "/api/fin/cuentas/:id", roles=roles_mut)
     def fin_cuentas_del(h, u, ident):
         q("UPDATE fin_cuentas SET activa=0 WHERE id=?", (ident,))
+        audit(u["username"], "fin_cuenta_desactivar", f"#{ident}", _ip_of(h))
         return h.send_json(200, {"ok": True})
 
-    # ---------------- centros de costo ----------------
-    @route("GET", "/api/fin/centros", roles=roles)
+    # ---------------- Centros de Costo ----------------
+    @route("GET", "/api/fin/centros", roles=roles_read)
     def centros_get(h, u, ident):
         return h.send_json(200, {"centros": [dict(r) for r in q("SELECT * FROM fin_centros ORDER BY codigo")]})
 
-    @route("POST", "/api/fin/centros", roles=roles)
+    @route("POST", "/api/fin/centros", roles=roles_mut)
     def centros_post(h, u, ident):
         b = h.body()
-        if not b.get("codigo") or not b.get("nombre"):
+        cod = str(b.get("codigo") or "").strip()[:20]
+        nom = str(b.get("nombre") or "").strip()[:100]
+        if not cod or not nom:
             return h.err(400, "Código y nombre son obligatorios")
         try:
-            q("INSERT INTO fin_centros(codigo,nombre,responsable) VALUES(?,?,?)",
-              (str(b["codigo"]).strip(), str(b["nombre"]).strip(), b.get("responsable", "")))
+            cid = q("INSERT INTO fin_centros(codigo,nombre,responsable) VALUES(?,?,?)",
+                    (cod, nom, str(b.get("responsable") or "")[:100]))
         except sqlite3.IntegrityError:
             return h.err(409, "Ya existe un centro con ese código")
-        return h.send_json(201, {"ok": True})
+        audit(u["username"], "fin_centro_crear", f"{cod} · {nom}", _ip_of(h))
+        return h.send_json(201, {"ok": True, "id": cid})
 
-    # ---------------- asientos (partida doble) ----------------
-    @route("GET", "/api/fin/asientos", roles=roles)
+    # ---------------- Libro Diario (Asientos por Partida Doble sin N+1 + Reversión + Días Cerrados) ----------------
+    @route("GET", "/api/fin/asientos", roles=roles_read)
     def asientos_get(h, u, ident):
         p = _qp(h)
         cond, args = _filtro_fecha(p.get("desde"), p.get("hasta"))
-        asientos = [dict(r) for r in q(f"SELECT * FROM fin_asientos WHERE 1=1{cond} ORDER BY fecha DESC, id DESC", args)]
-        for a in asientos:
-            a["lineas"] = [dict(r) for r in q(
-                "SELECT l.*, c.codigo, c.nombre cuenta_nombre FROM fin_lineas l"
-                " JOIN fin_cuentas c ON c.id=l.cuenta_id WHERE l.asiento_id=?", (a["id"],))]
-            a["cuadre"] = cuadre_ok(a["lineas"])
+        try:
+            limit = max(1, min(int(p.get("limit") or 1000), 5000))
+            offset = max(0, int(p.get("offset") or 0))
+        except ValueError:
+            limit, offset = 1000, 0
+        asientos = [dict(r) for r in q(
+            f"SELECT * FROM fin_asientos WHERE 1=1{cond} ORDER BY fecha DESC, id DESC LIMIT ? OFFSET ?",
+            [*args, limit, offset],
+        )]
+        if asientos:
+            ids = [a["id"] for a in asientos]
+            ph = ",".join("?" * len(ids))
+            todas_lineas = q(
+                f"SELECT l.*, c.codigo, c.nombre cuenta_nombre, ce.codigo centro_codigo "
+                f"FROM fin_lineas l JOIN fin_cuentas c ON c.id=l.cuenta_id "
+                f"LEFT JOIN fin_centros ce ON ce.id=l.centro_id "
+                f"WHERE l.asiento_id IN ({ph}) ORDER BY l.id",
+                ids,
+            )
+            por_asiento: dict[int, list[dict[str, Any]]] = {}
+            for r in todas_lineas:
+                por_asiento.setdefault(r["asiento_id"], []).append(dict(r))
+            for a in asientos:
+                a["lineas"] = por_asiento.get(a["id"], [])
+                a["cuadre"] = cuadre_ok(a["lineas"])
         return h.send_json(200, {"asientos": asientos})
 
-    @route("POST", "/api/fin/asientos", roles=roles)
-    def asientos_post(h, u, ident):
-        b = h.body()
-        lineas = b.get("lineas")
+    def _crear_asiento_interno(
+        h, u, fecha: str, descripcion: str, lineas: list[dict[str, Any]],
+        referencia: str = "", origen: str = "MANUAL", origen_ref: str | None = None,
+        moneda: str = "USD", tasa_cambio: float = 1.0, reversa_a: int | None = None,
+    ):
         if not isinstance(lineas, list) or len(lineas) < 2:
-            return h.err(400, "Un asiento necesita al menos 2 líneas")
+            return None, (400, "Un asiento necesita al menos 2 líneas")
         try:
-            fecha = str(b.get("fecha") or "")
-            if date.fromisoformat(fecha).isoformat() != fecha:
+            fecha_s = str(fecha or "").strip()
+            if date.fromisoformat(fecha_s).isoformat() != fecha_s:
                 raise ValueError("fecha debe ser AAAA-MM-DD")
             normalizadas = []
             for linea in lineas:
-                if not isinstance(linea, dict): raise ValueError("línea inválida")
+                if not isinstance(linea, dict):
+                    raise ValueError("línea inválida")
                 cuenta = int(linea.get("cuenta_id"))
                 centro = linea.get("centro_id")
                 centro = int(centro) if centro not in (None, "") else None
                 debe_l = float(linea.get("debe") or 0)
                 haber_l = float(linea.get("haber") or 0)
-                if not all(math.isfinite(x) and x >= 0 for x in (debe_l, haber_l)) or (debe_l > 0 and haber_l > 0) or (debe_l == 0 and haber_l == 0):
+                if (
+                    isinstance(linea.get("debe"), bool)
+                    or isinstance(linea.get("haber"), bool)
+                    or not all(math.isfinite(x) and x >= 0 for x in (debe_l, haber_l))
+                    or (debe_l > 0 and haber_l > 0)
+                    or (debe_l == 0 and haber_l == 0)
+                ):
                     raise ValueError("importe de línea inválido")
-                normalizadas.append((cuenta, centro, debe_l, haber_l))
+                normalizadas.append((cuenta, centro, money(debe_l), money(haber_l)))
         except (TypeError, ValueError, OverflowError):
-            return h.err(400, "Fecha, cuentas o importes del asiento no son válidos")
+            return None, (400, "Fecha, cuentas o importes del asiento no son válidos")
+
+        if _dia_cerrado(fecha_s):
+            return None, (423, f"El día {fecha_s} está cerrado; no se pueden registrar ni alterar asientos en esa fecha")
+
         if any(not q("SELECT 1 FROM fin_cuentas WHERE id=? AND activa=1", (cuenta,), one=True) for cuenta, *_ in normalizadas):
-            return h.err(400, "Una cuenta no existe o está inactiva")
+            return None, (400, "Una cuenta no existe o está inactiva")
         if any(centro is not None and not q("SELECT 1 FROM fin_centros WHERE id=?", (centro,), one=True) for _, centro, *_ in normalizadas):
-            return h.err(400, "Un centro de costo no existe")
-        debe = sum(x[2] for x in normalizadas)
-        haber = sum(x[3] for x in normalizadas)
-        if abs(debe - haber) >= 0.005:
-            return h.err(422, f"El asiento no cuadra: debe={debe:.2f} haber={haber:.2f}")
+            return None, (400, "Un centro de costo no existe")
+
+        debe = money(sum(x[2] for x in normalizadas))
+        haber = money(sum(x[3] for x in normalizadas))
+        if abs(debe - haber) >= 0.01:
+            return None, (422, f"El asiento no cuadra: debe={debe:.2f} haber={haber:.2f}")
         if transaction is None:
-            return h.err(500, "Transacciones financieras no disponibles")
+            return None, (500, "Transacciones financieras no disponibles")
+
         def insertar(cur):
-            cur.execute("INSERT INTO fin_asientos(fecha,descripcion,created_at,created_by) VALUES(?,?,?,?)",
-                        (fecha, str(b.get("descripcion", ""))[:500], now(), u["username"]))
+            cur.execute(
+                """INSERT INTO fin_asientos
+                   (fecha,descripcion,referencia,origen,origen_ref,moneda,tasa_cambio,reversa_a,created_at,created_by)
+                   VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                (fecha_s, str(descripcion or "")[:500], str(referencia or "")[:80],
+                 str(origen or "MANUAL")[:32], origen_ref, str(moneda or "USD")[:8],
+                 float(tasa_cambio or 1.0), reversa_a, now(), u["username"]),
+            )
             aid = cur.lastrowid
             for cuenta, centro, debe_l, haber_l in normalizadas:
-                cur.execute("INSERT INTO fin_lineas(asiento_id,cuenta_id,centro_id,debe,haber) VALUES(?,?,?,?,?)",
-                            (aid, cuenta, centro, debe_l, haber_l))
+                cur.execute(
+                    "INSERT INTO fin_lineas(asiento_id,cuenta_id,centro_id,debe,haber) VALUES(?,?,?,?,?)",
+                    (aid, cuenta, centro, debe_l, haber_l),
+                )
+            if reversa_a:
+                cur.execute("UPDATE fin_asientos SET reversado_por=? WHERE id=?", (aid, reversa_a))
             return aid
-        aid = transaction(insertar)
-        audit(u["username"], "fin_asiento_crear", f"#{aid} {fecha} debe={debe:.2f}")
-        return h.send_json(201, {"ok": True, "id": aid, "cuadre": {"debe": debe, "haber": haber, "cuadra": True}})
 
-    @route("DELETE", "/api/fin/asientos/:id", roles=roles)
+        try:
+            aid = transaction(insertar)
+        except sqlite3.IntegrityError:
+            return None, (409, "Este comprobante u operación ya fue contabilizado")
+        audit(u["username"], "fin_asiento_crear", f"#{aid} {fecha_s} ({origen}) debe={debe:.2f}", _ip_of(h))
+        return {"ok": True, "id": aid, "cuadre": {"debe": debe, "haber": haber, "cuadra": True}}, None
+
+    @route("POST", "/api/fin/asientos", roles=roles_mut)
+    def asientos_post(h, u, ident):
+        b = h.body()
+        res, err = _crear_asiento_interno(
+            h, u,
+            fecha=b.get("fecha"),
+            descripcion=b.get("descripcion", ""),
+            lineas=b.get("lineas"),
+            referencia=b.get("referencia", ""),
+            origen="MANUAL",
+            moneda=b.get("moneda", "USD"),
+            tasa_cambio=b.get("tasa_cambio", 1.0),
+        )
+        if err:
+            return h.err(err[0], err[1])
+        return h.send_json(201, res)
+
+    @route("POST", "/api/fin/asientos/:id/reversar", roles=roles_mut)
+    def asientos_reversar(h, u, ident):
+        if not str(ident).isdigit():
+            return h.err(400, "Identificador de asiento inválido")
+        orig = q("SELECT * FROM fin_asientos WHERE id=?", (int(ident),), one=True)
+        if not orig:
+            return h.err(404, "Asiento no encontrado")
+        if orig["reversado_por"]:
+            return h.err(409, f"El asiento #{ident} ya fue reversado por el asiento #{orig['reversado_por']}")
+        b = h.body()
+        fecha_rev = str(b.get("fecha") or orig["fecha"]).strip()
+        motivo = str(b.get("motivo") or f"Reversión contable de asiento #{ident}: {orig['descripcion']}")[:500]
+        lineas_orig = q("SELECT cuenta_id, centro_id, debe, haber FROM fin_lineas WHERE asiento_id=? ORDER BY id", (int(ident),))
+        lineas_inv = [
+            {"cuenta_id": r["cuenta_id"], "centro_id": r["centro_id"], "debe": r["haber"], "haber": r["debe"]}
+            for r in lineas_orig
+        ]
+        res, err = _crear_asiento_interno(
+            h, u, fecha=fecha_rev, descripcion=motivo, lineas=lineas_inv,
+            referencia=f"REV-{ident}", origen="REVERSION", reversa_a=int(ident),
+        )
+        if err:
+            return h.err(err[0], err[1])
+        return h.send_json(201, {**res, "reversa_a": int(ident)})
+
+    @route("DELETE", "/api/fin/asientos/:id", roles=roles_mut)
     def asientos_del(h, u, ident):
-        if not str(ident).isdigit(): return h.err(400, "Identificador de asiento inválido")
-        if transaction is None: return h.err(500, "Transacciones financieras no disponibles")
+        if not str(ident).isdigit():
+            return h.err(400, "Identificador de asiento inválido")
+        orig = q("SELECT fecha, descripcion FROM fin_asientos WHERE id=?", (int(ident),), one=True)
+        if not orig:
+            return h.err(404, "Asiento no encontrado")
+        if _dia_cerrado(orig["fecha"]):
+            return h.err(423, f"El día {orig['fecha']} está cerrado; use asiento de reversión en una fecha abierta")
+        if transaction is None:
+            return h.err(500, "Transacciones financieras no disponibles")
+
         def borrar(cur):
             cur.execute("DELETE FROM fin_lineas WHERE asiento_id=?", (int(ident),))
             cur.execute("DELETE FROM fin_asientos WHERE id=?", (int(ident),))
+
         transaction(borrar)
-        audit(u["username"], "fin_asiento_borrar", f"#{ident}")
+        audit(u["username"], "fin_asiento_borrar", f"#{ident} ({orig['fecha']})", _ip_of(h))
         return h.send_json(200, {"ok": True})
 
-    # ---------------- gastos recurrentes, presupuestos y análisis ----------------
-    @route("GET", "/api/fin/recurrentes", roles=roles)
+    # ---------------- Modos Modernos de Captura sin Excel (Smart Cards + Comando Rápido + Auto-Sync POS) ----------------
+    @route("GET", "/api/fin/plantillas-operacion", roles=roles_read)
+    def plantillas_operacion_get(h, u, ident):
+        return h.send_json(200, {"plantillas": PLANTILLAS_OPERACION, "perfil": _cargar_perfil(q)})
+
+    def _resolver_cuenta_por_codigo(by_cod: dict[str, dict[str, Any]], codigo: str) -> dict[str, Any] | None:
+        if codigo in by_cod:
+            return by_cod[codigo]
+        # Fallback compatible con instalaciones que usan 110201 para Banco o 610101 para Costo de Ventas
+        alternativas = {
+            "110102": ("110201", "110101"),
+            "510101": ("610101", "510101"),
+            "520104": ("510201", "520101"),
+            "520102": ("520101",),
+            "520103": ("520101",),
+            "520107": ("520101",),
+        }
+        for alt in alternativas.get(codigo, ()):
+            if alt in by_cod:
+                return by_cod[alt]
+        return None
+
+    def _ejecutar_operacion_guiada(h, u, b: dict[str, Any]):
+        pid = str(b.get("plantilla_id") or b.get("plantilla") or "").strip().lower()
+        plantilla = next((p for p in PLANTILLAS_OPERACION if p["id"] == pid), None)
+        if not plantilla:
+            return h.err(400, "Seleccione un tipo de operación válido")
+        try:
+            monto = float(b.get("monto") or 0)
+            if not math.isfinite(monto) or monto <= 0:
+                raise ValueError()
+        except (TypeError, ValueError):
+            return h.err(400, "Indique un importe positivo válido")
+
+        canal = str(b.get("canal") or plantilla.get("canal_defecto") or "banco").strip().lower()
+        if canal not in ("caja", "banco", "credito"):
+            canal = "banco"
+        fecha_s = str(b.get("fecha") or date.today().isoformat()).strip()[:10]
+        centro_id = int(b["centro_id"]) if b.get("centro_id") not in (None, "", 0, "0") else None
+        moneda = str(b.get("moneda") or "USD").strip().upper()[:8]
+        perfil = _cargar_perfil(q)
+        tasa = float(b.get("tasa_cambio") or perfil.get("tasa_operativa") or 320.0) or 320.0
+
+        if moneda == perfil.get("moneda_nacional") and moneda != perfil.get("moneda_funcional") and b.get("convertir_a_funcional", True):
+            monto_contable = money(monto / tasa)
+        else:
+            monto_contable = money(monto)
+
+        by_cod = {r["codigo"]: dict(r) for r in q("SELECT id, codigo, nombre FROM fin_cuentas WHERE activa=1")}
+        cod_d = plantilla.get(f"debe_{canal}") or plantilla.get("debe")
+        cod_h = plantilla.get(f"haber_{canal}") or plantilla.get("haber")
+        cta_d = _resolver_cuenta_por_codigo(by_cod, cod_d)
+        cta_h = _resolver_cuenta_por_codigo(by_cod, cod_h)
+        if not cta_d or not cta_h:
+            return h.err(409, "Active primero el Catálogo Estándar Dual desde «Plan de Cuentas → Aplicar Estándar»")
+
+        nota = str(b.get("descripcion") or "").strip()
+        desc = f"{plantilla['titulo']} · {nota}" if nota else f"{plantilla['titulo']} ({canal.upper()})"
+        lineas = [
+            {"cuenta_id": cta_d["id"], "codigo": cta_d["codigo"], "cuenta_nombre": cta_d["nombre"], "centro_id": centro_id, "debe": monto_contable, "haber": 0.0},
+            {"cuenta_id": cta_h["id"], "codigo": cta_h["codigo"], "cuenta_nombre": cta_h["nombre"], "centro_id": centro_id, "debe": 0.0, "haber": monto_contable},
+        ]
+        if b.get("preview"):
+            return h.send_json(200, {
+                "preview": True,
+                "fecha": fecha_s,
+                "descripcion": desc[:240],
+                "canal": canal,
+                "monto_original": money(monto),
+                "moneda": moneda,
+                "monto_contable": monto_contable,
+                "lineas": lineas,
+            })
+
+        res, err = _crear_asiento_interno(
+            h, u, fecha=fecha_s, descripcion=desc, lineas=lineas,
+            referencia=str(b.get("referencia") or ""), origen="SMART_CARD",
+            moneda=moneda, tasa_cambio=tasa,
+        )
+        if err:
+            return h.err(err[0], err[1])
+        return h.send_json(201, {**res, "descripcion": desc[:240], "monto_contable": monto_contable, "lineas": lineas})
+
+    @route("POST", "/api/fin/operacion-guiada", roles=roles_mut)
+    def operacion_guiada_post(h, u, ident):
+        return _ejecutar_operacion_guiada(h, u, h.body())
+
+    @route("POST", "/api/fin/comando-rapido", roles=roles_mut)
+    def comando_rapido_post(h, u, ident):
+        b = h.body()
+        parsed = interpretar_comando_contable(str(b.get("comando") or ""))
+        if not parsed:
+            return h.err(400, "Escriba una operación con monto, ej.: «venta banco 1250 Kit solar» o «nomina banco 850»")
+        return _ejecutar_operacion_guiada(h, u, {
+            **parsed,
+            "fecha": b.get("fecha") or date.today().isoformat(),
+            "centro_id": b.get("centro_id"),
+            "moneda": b.get("moneda") or "USD",
+            "tasa_cambio": b.get("tasa_cambio"),
+            "convertir_a_funcional": b.get("convertir_a_funcional", False),
+            "preview": bool(b.get("preview")),
+        })
+
+    @route("POST", "/api/fin/sincronizar-operaciones", roles=roles_mut)
+    def sincronizar_operaciones_post(h, u, ident):
+        """Contabiliza automáticamente las ventas, costo de mercancía y gastos diarios desde Operaciones/POS."""
+        b = h.body()
+        desde = str(b.get("desde") or f"{date.today().year}-01-01").strip()[:10]
+        hasta = str(b.get("hasta") or date.today().isoformat()).strip()[:10]
+        if not RE_ISO_DATE.match(desde) or not RE_ISO_DATE.match(hasta) or desde > hasta:
+            return h.err(400, "Rango de fechas inválido (AAAA-MM-DD)")
+
+        st_row = q("SELECT data FROM app_state WHERE id=1", one=True)
+        try:
+            st = json.loads(st_row["data"] or "{}") if st_row else {}
+        except Exception:
+            st = {}
+
+        products = {p.get("id"): p for p in (st.get("products") or []) if isinstance(p, dict)}
+        movs = [
+            m for m in (st.get("movements") or [])
+            if isinstance(m, dict) and not m.get("deletedAt") and m.get("type") == "VENTA"
+            and desde <= str(m.get("date") or "") <= hasta
+        ]
+        cuadres = {
+            str(c.get("date")): c for c in (st.get("cuadres") or [])
+            if isinstance(c, dict) and desde <= str(c.get("date") or "") <= hasta
+        }
+
+        by_cod = {r["codigo"]: dict(r) for r in q("SELECT id, codigo, nombre FROM fin_cuentas WHERE activa=1")}
+        c_caja = _resolver_cuenta_por_codigo(by_cod, "110101")
+        c_banco = _resolver_cuenta_por_codigo(by_cod, "110102")
+        c_inv = _resolver_cuenta_por_codigo(by_cod, "110401")
+        c_venta = _resolver_cuenta_por_codigo(by_cod, "410101")
+        c_costo = _resolver_cuenta_por_codigo(by_cod, "510101")
+        c_gasto = _resolver_cuenta_por_codigo(by_cod, "520104")
+        if not all((c_caja, c_banco, c_inv, c_venta, c_costo, c_gasto)):
+            return h.err(409, "Faltan cuentas contables base para la sincronización automática")
+
+        por_dia: dict[str, list[dict[str, Any]]] = {}
+        for m in movs:
+            por_dia.setdefault(str(m["date"]), []).append(m)
+
+        creados = omitidos = cerrados = 0
+        for f_dia in sorted(set(por_dia.keys()) | set(cuadres.keys())):
+            ref_key = f"SYNC_POS:{f_dia}"
+            if q("SELECT 1 FROM fin_asientos WHERE origen_ref=?", (ref_key,), one=True):
+                omitidos += 1
+                continue
+            if _dia_cerrado(f_dia):
+                cerrados += 1
+                continue
+
+            ms = por_dia.get(f_dia, [])
+            cd = cuadres.get(f_dia, {})
+            tasa_d = float(cd.get("cupUsd") or 320.0) or 320.0
+            venta_d = money(sum(
+                float(m.get("importeUsd") or (float(m.get("quantity") or 0) * float(m.get("unitPriceUsd") or 0)))
+                for m in ms
+            )) or money(cd.get("venta") or 0)
+            costo_d = money(sum(
+                float(m.get("costoUsd") or (float(m.get("quantity") or 0) * float((products.get(m.get("productId")) or {}).get("precioCostoUsd") or 0)))
+                for m in ms
+            ))
+            gastos_d = money(
+                (float(cd.get("comisionesCup") or 0) + float(cd.get("domiciliosCup") or 0) + float(cd.get("gastosCup") or 0)) / tasa_d
+                + float(cd.get("gastosCombosUsd") or 0)
+            )
+            if venta_d <= 0 and gastos_d <= 0:
+                continue
+
+            banco_d = money(
+                float(cd.get("zelle") or 0) + float(cd.get("mlc") or 0)
+                + (float(cd.get("mnTarjetaCup") or 0) + float(cd.get("transfermovilCup") or 0) + float(cd.get("enzonaCup") or 0)) / tasa_d
+            )
+            banco_d = min(venta_d, max(0.0, banco_d))
+            caja_d = money(max(0.0, venta_d - banco_d))
+
+            lineas_s: list[dict[str, Any]] = []
+            if venta_d > 0:
+                if banco_d > 0:
+                    lineas_s.append({"cuenta_id": c_banco["id"], "debe": banco_d, "haber": 0.0})
+                if caja_d > 0:
+                    lineas_s.append({"cuenta_id": c_caja["id"], "debe": caja_d, "haber": 0.0})
+                lineas_s.append({"cuenta_id": c_venta["id"], "debe": 0.0, "haber": venta_d})
+            if costo_d > 0:
+                lineas_s.append({"cuenta_id": c_costo["id"], "debe": costo_d, "haber": 0.0})
+                lineas_s.append({"cuenta_id": c_inv["id"], "debe": 0.0, "haber": costo_d})
+            if gastos_d > 0:
+                lineas_s.append({"cuenta_id": c_gasto["id"], "debe": gastos_d, "haber": 0.0})
+                lineas_s.append({"cuenta_id": c_caja["id"], "debe": 0.0, "haber": gastos_d})
+
+            if len(lineas_s) >= 2:
+                res, err = _crear_asiento_interno(
+                    h, u, fecha=f_dia,
+                    descripcion=f"Sincronización automática POS y Cuadre ({f_dia})",
+                    lineas=lineas_s, referencia=f"POS-{f_dia}",
+                    origen="SYNC_POS", origen_ref=ref_key,
+                )
+                if res and not err:
+                    creados += 1
+
+        return h.send_json(200, {
+            "ok": True,
+            "asientos_creados": creados,
+            "dias_ya_sincronizados": omitidos,
+            "dias_cerrados_omitidos": cerrados,
+        })
+
+    # ---------------- Gastos Recurrentes, Presupuestos y Análisis ----------------
+    @route("GET", "/api/fin/recurrentes", roles=roles_read)
     def recurrentes_get(h, u, ident):
         rows = q("SELECT r.*, c.codigo cuenta_codigo, ce.nombre centro_nombre FROM fin_recurrentes r "
                  "LEFT JOIN fin_cuentas c ON c.id=r.cuenta_id LEFT JOIN fin_centros ce ON ce.id=r.centro_id "
                  "ORDER BY r.activo DESC,r.proximo,r.nombre")
         return h.send_json(200, {"gastos": [dict(r) for r in rows]})
 
-    @route("POST", "/api/fin/recurrentes", roles=roles)
+    @route("POST", "/api/fin/recurrentes", roles=roles_mut)
     def recurrentes_post(h, u, ident):
         b = h.body()
         nombre = str(b.get("nombre", "")).strip()[:120]
         frecuencia = str(b.get("frecuencia", "")).upper()
         monto = b.get("monto")
         inicio, proximo = str(b.get("inicio", "")), str(b.get("proximo", ""))
-        if not nombre or frecuencia not in ("SEMANAL", "MENSUAL", "TRIMESTRAL", "ANUAL"):
+        if not nombre or frecuencia not in FRECUENCIAS:
             return h.err(400, "Nombre y frecuencia válidos son obligatorios")
         try:
+            if isinstance(monto, bool):
+                raise ValueError()
             monto = float(monto)
-            date.fromisoformat(inicio); date.fromisoformat(proximo)
+            date.fromisoformat(inicio)
+            date.fromisoformat(proximo)
             fin = str(b.get("fin", "") or "")
-            if fin: date.fromisoformat(fin)
+            if fin:
+                date.fromisoformat(fin)
             cuenta = int(b.get("cuenta_id") or 0) or None
             centro = int(b.get("centro_id") or 0) or None
         except (TypeError, ValueError):
             return h.err(400, "Monto, fechas o cuenta/centro inválidos")
         if not math.isfinite(monto) or monto <= 0 or (fin and fin < inicio):
             return h.err(400, "El monto debe ser positivo y el fin no puede preceder al inicio")
-        if cuenta and not q("SELECT 1 FROM fin_cuentas WHERE id=? AND activa=1 AND naturaleza='GASTO'", (cuenta,), one=True):
+        if cuenta and not q("SELECT 1 FROM fin_cuentas WHERE id=? AND activa=1 AND naturaleza IN ('GASTO','COSTO')", (cuenta,), one=True):
             return h.err(400, "La cuenta debe ser una cuenta de gasto activa")
         if centro and not q("SELECT 1 FROM fin_centros WHERE id=? AND activa=1", (centro,), one=True):
             return h.err(400, "Centro de costo inválido")
-        q("INSERT INTO fin_recurrentes(nombre,categoria,monto,moneda,frecuencia,cuenta_id,centro_id,almacen,comprobante,inicio,fin,proximo,created_at) "
-          "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", (nombre, str(b.get("categoria", ""))[:80], monto,
-          str(b.get("moneda", "USD"))[:8], frecuencia, cuenta, centro, str(b.get("almacen", ""))[:100],
-          str(b.get("comprobante", ""))[:500], inicio, fin, proximo, now()))
-        audit(u["username"], "fin_recurrente_crear", f"{nombre} {monto:.2f} {frecuencia}")
-        return h.send_json(201, {"ok": True})
+        rid = q(
+            "INSERT INTO fin_recurrentes(nombre,categoria,monto,moneda,frecuencia,cuenta_id,centro_id,almacen,comprobante,inicio,fin,proximo,created_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (nombre, str(b.get("categoria", ""))[:80], money(monto),
+             str(b.get("moneda", "USD")).upper()[:8], frecuencia, cuenta, centro, str(b.get("almacen", ""))[:100],
+             str(b.get("comprobante", ""))[:500], inicio, fin, proximo, now()),
+        )
+        audit(u["username"], "fin_recurrente_crear", f"{nombre} {monto:.2f} {frecuencia}", _ip_of(h))
+        return h.send_json(201, {"ok": True, "id": rid})
 
-    @route("PUT", "/api/fin/recurrentes/:id", roles=roles)
+    @route("PUT", "/api/fin/recurrentes/:id", roles=roles_mut)
     def recurrentes_put(h, u, ident):
-        if not str(ident).isdigit(): return h.err(400, "Identificador inválido")
+        if not str(ident).isdigit():
+            return h.err(400, "Identificador inválido")
         b = h.body()
-        if "activo" in b:
+        if "activo" in b and len(b) == 1:
             q("UPDATE fin_recurrentes SET activo=? WHERE id=?", (int(bool(b["activo"])), int(ident)))
         else:
-            campos = {"nombre": str(b.get("nombre", "")).strip()[:120], "categoria": str(b.get("categoria", ""))[:80],
-                      "monto": b.get("monto"), "moneda": str(b.get("moneda", "USD"))[:8],
-                      "frecuencia": str(b.get("frecuencia", "")).upper(), "almacen": str(b.get("almacen", ""))[:100],
-                      "comprobante": str(b.get("comprobante", ""))[:500], "inicio": str(b.get("inicio", "")),
-                      "fin": str(b.get("fin", "") or ""), "proximo": str(b.get("proximo", "")),
-                      "cuenta_id": int(b.get("cuenta_id") or 0) or None, "centro_id": int(b.get("centro_id") or 0) or None}
+            campos = {
+                "nombre": str(b.get("nombre", "")).strip()[:120],
+                "categoria": str(b.get("categoria", ""))[:80],
+                "monto": b.get("monto"),
+                "moneda": str(b.get("moneda", "USD")).upper()[:8],
+                "frecuencia": str(b.get("frecuencia", "")).upper(),
+                "almacen": str(b.get("almacen", ""))[:100],
+                "comprobante": str(b.get("comprobante", ""))[:500],
+                "inicio": str(b.get("inicio", "")),
+                "fin": str(b.get("fin", "") or ""),
+                "proximo": str(b.get("proximo", "")),
+                "cuenta_id": int(b.get("cuenta_id") or 0) or None,
+                "centro_id": int(b.get("centro_id") or 0) or None,
+            }
             try:
-                campos["monto"] = float(campos["monto"])
-                date.fromisoformat(campos["inicio"]); date.fromisoformat(campos["proximo"])
-                if campos["fin"]: date.fromisoformat(campos["fin"])
-            except (TypeError, ValueError): return h.err(400, "Datos o fechas inválidos")
+                campos["monto"] = money(float(campos["monto"]))
+                date.fromisoformat(campos["inicio"])
+                date.fromisoformat(campos["proximo"])
+                if campos["fin"]:
+                    date.fromisoformat(campos["fin"])
+            except (TypeError, ValueError):
+                return h.err(400, "Datos o fechas inválidos")
             if (not campos["nombre"] or not math.isfinite(campos["monto"]) or campos["monto"] <= 0
-                    or campos["frecuencia"] not in ("SEMANAL", "MENSUAL", "TRIMESTRAL", "ANUAL")
+                    or campos["frecuencia"] not in FRECUENCIAS
                     or (campos["fin"] and campos["fin"] < campos["inicio"])):
                 return h.err(400, "Datos del gasto recurrente inválidos")
-            if campos["cuenta_id"] and not q("SELECT 1 FROM fin_cuentas WHERE id=? AND activa=1 AND naturaleza='GASTO'", (campos["cuenta_id"],), one=True):
+            if campos["cuenta_id"] and not q("SELECT 1 FROM fin_cuentas WHERE id=? AND activa=1 AND naturaleza IN ('GASTO','COSTO')", (campos["cuenta_id"],), one=True):
                 return h.err(400, "La cuenta debe ser una cuenta de gasto activa")
             if campos["centro_id"] and not q("SELECT 1 FROM fin_centros WHERE id=? AND activa=1", (campos["centro_id"],), one=True):
                 return h.err(400, "Centro de costo inválido")
             q("UPDATE fin_recurrentes SET nombre=:nombre,categoria=:categoria,monto=:monto,moneda=:moneda,frecuencia=:frecuencia,"
               "almacen=:almacen,comprobante=:comprobante,inicio=:inicio,fin=:fin,proximo=:proximo,cuenta_id=:cuenta_id,centro_id=:centro_id WHERE id=:id",
               {**campos, "id": int(ident)})
-        audit(u["username"], "fin_recurrente_actualizar", f"#{ident}")
+        audit(u["username"], "fin_recurrente_actualizar", f"#{ident}", _ip_of(h))
         return h.send_json(200, {"ok": True})
 
-    @route("DELETE", "/api/fin/recurrentes/:id", roles=roles)
+    @route("DELETE", "/api/fin/recurrentes/:id", roles=roles_mut)
     def recurrentes_del(h, u, ident):
-        if not str(ident).isdigit(): return h.err(400, "Identificador inválido")
+        if not str(ident).isdigit():
+            return h.err(400, "Identificador inválido")
         q("DELETE FROM fin_recurrentes WHERE id=?", (int(ident),))
-        audit(u["username"], "fin_recurrente_borrar", f"#{ident}")
+        audit(u["username"], "fin_recurrente_borrar", f"#{ident}", _ip_of(h))
         return h.send_json(200, {"ok": True})
 
-    @route("GET", "/api/fin/presupuestos", roles=roles)
+    @route("GET", "/api/fin/presupuestos", roles=roles_read)
     def presupuestos_get(h, u, ident):
         rows = q("SELECT p.*, c.codigo cuenta_codigo,c.nombre cuenta_nombre,ce.nombre centro_nombre FROM fin_presupuestos p "
                  "JOIN fin_cuentas c ON c.id=p.cuenta_id LEFT JOIN fin_centros ce ON ce.id=p.centro_id "
@@ -391,287 +1297,453 @@ def registrar(route, q, audit, now, roles, transaction=None):
         for row in rows:
             r = dict(row)
             try:
-                if r["tipo_periodo"] == "MES": start = date.fromisoformat(r["periodo"] + "-01"); end = (start.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+                if r["tipo_periodo"] == "MES":
+                    start = date.fromisoformat(r["periodo"] + "-01")
+                    end = (start.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
                 else:
-                    y, w = map(int, r["periodo"].split("-W")); start = date.fromisocalendar(y, w, 1); end = start + timedelta(days=6)
+                    y, w = map(int, r["periodo"].split("-W"))
+                    start = date.fromisocalendar(y, w, 1)
+                    end = start + timedelta(days=6)
                 cond, args = _filtro_fecha(start.isoformat(), end.isoformat())
-                extra = " AND l.cuenta_id=?"; args.append(r["cuenta_id"])
-                if r["centro_id"]: extra += " AND l.centro_id=?"; args.append(r["centro_id"])
-                actual = q("SELECT COALESCE(SUM(l.debe-l.haber),0) v FROM fin_lineas l JOIN fin_asientos a ON a.id=l.asiento_id "
-                           "JOIN fin_cuentas c ON c.id=l.cuenta_id WHERE c.naturaleza='GASTO'" + cond + extra, args, one=True)["v"]
-                r.update({"actual": actual, "desviacion": actual-r["monto"], "porcentaje": (actual-r["monto"])*100/r["monto"] if r["monto"] else None})
+                extra = " AND l.cuenta_id=?"
+                args.append(r["cuenta_id"])
+                if r["centro_id"]:
+                    extra += " AND l.centro_id=?"
+                    args.append(r["centro_id"])
+                actual = money(q(
+                    "SELECT COALESCE(SUM(l.debe-l.haber),0) v FROM fin_lineas l JOIN fin_asientos a ON a.id=l.asiento_id "
+                    "JOIN fin_cuentas c ON c.id=l.cuenta_id WHERE c.naturaleza IN ('GASTO','COSTO')" + cond + extra,
+                    args, one=True,
+                )["v"])
+                r.update({
+                    "actual": actual,
+                    "desviacion": money(actual - r["monto"]),
+                    "porcentaje": round((actual - r["monto"]) * 100 / r["monto"], 2) if r["monto"] else None,
+                })
             except (ValueError, TypeError):
-                r.update({"actual": 0, "desviacion": -r["monto"], "porcentaje": -100})
+                r.update({"actual": 0.0, "desviacion": -r["monto"], "porcentaje": None})
             out.append(r)
         return h.send_json(200, {"presupuestos": out})
 
-    @route("POST", "/api/fin/presupuestos", roles=roles)
+    @route("POST", "/api/fin/presupuestos", roles=roles_mut)
     def presupuestos_post(h, u, ident):
-        b = h.body(); tipo = str(b.get("tipo_periodo", "")).upper(); periodo = str(b.get("periodo", ""))
+        b = h.body()
+        tipo = str(b.get("tipo_periodo", "")).upper()
+        periodo = str(b.get("periodo", ""))
+        moneda = str(b.get("moneda") or "USD").strip().upper()[:8] or "USD"
         try:
-            cuenta, centro, monto = int(b.get("cuenta_id")), int(b.get("centro_id") or 0) or None, float(b.get("monto"))
-            if tipo == "MES": datetime.strptime(periodo, "%Y-%m")
+            if isinstance(b.get("monto"), bool):
+                raise ValueError()
+            cuenta = int(b.get("cuenta_id"))
+            centro = int(b.get("centro_id") or 0) or None
+            monto = float(b.get("monto"))
+            if tipo == "MES":
+                datetime.strptime(periodo, "%Y-%m")
             elif tipo == "SEMANA":
-                year, week = map(int, periodo.split("-W")); date.fromisocalendar(year, week, 1)
-            else: raise ValueError()
-        except (TypeError, ValueError): return h.err(400, "Período, cuenta o monto inválidos")
-        if not math.isfinite(monto) or monto <= 0: return h.err(400, "El presupuesto debe ser positivo")
-        if not q("SELECT 1 FROM fin_cuentas WHERE id=? AND naturaleza='GASTO' AND activa=1", (cuenta,), one=True): return h.err(400, "Elige una cuenta de gasto activa")
-        if centro and not q("SELECT 1 FROM fin_centros WHERE id=? AND activa=1", (centro,), one=True): return h.err(400, "Centro de costo inválido")
-        existing = q("SELECT id FROM fin_presupuestos WHERE tipo_periodo=? AND periodo=? AND cuenta_id=? AND COALESCE(centro_id,0)=COALESCE(?,0)",
-                     (tipo, periodo, cuenta, centro), one=True)
+                year, week = map(int, periodo.split("-W"))
+                date.fromisocalendar(year, week, 1)
+            else:
+                raise ValueError()
+        except (TypeError, ValueError):
+            return h.err(400, "Período, cuenta o monto inválidos")
+        if not math.isfinite(monto) or monto <= 0:
+            return h.err(400, "El presupuesto debe ser positivo")
+        if not q("SELECT 1 FROM fin_cuentas WHERE id=? AND naturaleza IN ('GASTO','COSTO') AND activa=1", (cuenta,), one=True):
+            return h.err(400, "Elige una cuenta de gasto activa")
+        if centro and not q("SELECT 1 FROM fin_centros WHERE id=? AND activa=1", (centro,), one=True):
+            return h.err(400, "Centro de costo inválido")
+        monto = money(monto)
+        existing = q(
+            "SELECT id FROM fin_presupuestos WHERE tipo_periodo=? AND periodo=? AND cuenta_id=? AND COALESCE(centro_id,0)=COALESCE(?,0)",
+            (tipo, periodo, cuenta, centro), one=True,
+        )
         if existing:
-            q("UPDATE fin_presupuestos SET monto=?,moneda=? WHERE id=?", (monto, str(b.get("moneda", "USD"))[:8], existing["id"]))
+            q("UPDATE fin_presupuestos SET monto=?,moneda=? WHERE id=?", (monto, moneda, existing["id"]))
         else:
+            # Corregido: persiste `moneda` enviada por el usuario en vez de forzar "USD"
             q("INSERT INTO fin_presupuestos(tipo_periodo,periodo,cuenta_id,centro_id,monto,moneda) VALUES(?,?,?,?,?,?)",
-              (tipo, periodo, cuenta, centro, monto, "USD"))
-        audit(u["username"], "fin_presupuesto_guardar", f"{tipo} {periodo} cuenta={cuenta} monto={monto:.2f}")
+              (tipo, periodo, cuenta, centro, monto, moneda))
+        audit(u["username"], "fin_presupuesto_guardar", f"{tipo} {periodo} cuenta={cuenta} monto={monto:.2f} {moneda}", _ip_of(h))
         return h.send_json(200, {"ok": True})
 
-    @route("DELETE", "/api/fin/presupuestos/:id", roles=roles)
+    @route("DELETE", "/api/fin/presupuestos/:id", roles=roles_mut)
     def presupuestos_del(h, u, ident):
-        if not str(ident).isdigit(): return h.err(400, "Identificador inválido")
+        if not str(ident).isdigit():
+            return h.err(400, "Identificador inválido")
         q("DELETE FROM fin_presupuestos WHERE id=?", (int(ident),))
-        audit(u["username"], "fin_presupuesto_borrar", f"#{ident}")
+        audit(u["username"], "fin_presupuesto_borrar", f"#{ident}", _ip_of(h))
         return h.send_json(200, {"ok": True})
 
-    @route("GET", "/api/fin/comparativa", roles=roles)
+    @route("GET", "/api/fin/comparativa", roles=roles_read)
     def comparativa(h, u, ident):
-        p = _qp(h); desde, hasta = p.get("desde"), p.get("hasta")
+        p = _qp(h)
+        desde, hasta = p.get("desde"), p.get("hasta")
         try:
             d1, d2 = date.fromisoformat(desde), date.fromisoformat(hasta)
-            if d2 < d1 or (d2-d1).days > 366: raise ValueError()
-        except (TypeError, ValueError): return h.err(400, "Indica un período válido de hasta 367 días")
+            if d2 < d1 or (d2 - d1).days > 366:
+                raise ValueError()
+        except (TypeError, ValueError):
+            return h.err(400, "Indica un período válido de hasta 367 días")
         mode = p.get("modo", "rango")
         if mode == "semana":
-            prev1, prev2 = d1-timedelta(days=7), d2-timedelta(days=7)
+            prev1, prev2 = d1 - timedelta(days=7), d2 - timedelta(days=7)
         elif mode == "mes":
-            prev_month_end = d1-timedelta(days=1)
+            prev_month_end = d1 - timedelta(days=1)
             prev1 = prev_month_end.replace(day=1)
-            prev2 = prev1.replace(day=min(d2.day, (prev_month_end).day))
+            prev2 = prev1.replace(day=min(d2.day, prev_month_end.day))
         else:
-            length = (d2-d1).days + 1; prev2 = d1-timedelta(days=1); prev1 = prev2-timedelta(days=length-1)
+            length = (d2 - d1).days + 1
+            prev2 = d1 - timedelta(days=1)
+            prev1 = prev2 - timedelta(days=length - 1)
         center = p.get("centro")
+
         def totals(a, b):
             ts, _ = total_por_naturaleza(q, a.isoformat(), b.isoformat(), None, center)
-            v = {"ingresos": ts.get("INGRESO", 0), "costos": ts.get("COSTO", 0), "gastos": ts.get("GASTO", 0)}
-            v["utilidad"] = v["ingresos"]-v["costos"]-v["gastos"]
+            v = {"ingresos": ts.get("INGRESO", 0.0), "costos": ts.get("COSTO", 0.0), "gastos": ts.get("GASTO", 0.0)}
+            v["utilidad"] = money(v["ingresos"] - v["costos"] - v["gastos"])
             return v
-        cur, prev = totals(d1, d2), totals(prev1, prev2)
-        return h.send_json(200, {"actual": {"desde": d1.isoformat(), "hasta": d2.isoformat(), **cur},
-                                 "anterior": {"desde": prev1.isoformat(), "hasta": prev2.isoformat(), **prev},
-                                 "variacion": {k: cur[k]-prev[k] for k in cur},
-                                 "porcentaje": {k: (cur[k]-prev[k])*100/abs(prev[k]) if prev[k] else None for k in cur}})
 
-    @route("GET", "/api/fin/pronostico-caja", roles=roles)
+        cur, prev = totals(d1, d2), totals(prev1, prev2)
+        return h.send_json(200, {
+            "actual": {"desde": d1.isoformat(), "hasta": d2.isoformat(), **cur},
+            "anterior": {"desde": prev1.isoformat(), "hasta": prev2.isoformat(), **prev},
+            "variacion": {k: money(cur[k] - prev[k]) for k in cur},
+            "porcentaje": {k: round((cur[k] - prev[k]) * 100 / abs(prev[k]), 2) if prev[k] else None for k in cur},
+        })
+
+    @route("GET", "/api/fin/pronostico-caja", roles=roles_read)
     def pronostico_caja(h, u, ident):
         p = _qp(h)
-        try: semanas = int(p.get("semanas", 4))
-        except ValueError: semanas = 4
+        try:
+            semanas = int(p.get("semanas", 4))
+        except ValueError:
+            semanas = 4
         semanas = max(4, min(12, semanas))
         hoy = date.today()
-        efectivo = q("SELECT COALESCE(SUM(CASE WHEN c.saldo_normal='DEUDOR' THEN l.debe-l.haber ELSE l.haber-l.debe END),0) saldo "
-                     "FROM fin_lineas l JOIN fin_cuentas c ON c.id=l.cuenta_id "
-                     "WHERE c.codigo IN('110101','110201')", one=True)["saldo"]
+        efectivo = q(
+            "SELECT COALESCE(SUM(CASE WHEN c.saldo_normal='DEUDOR' THEN l.debe-l.haber ELSE l.haber-l.debe END),0) saldo "
+            "FROM fin_lineas l JOIN fin_cuentas c ON c.id=l.cuenta_id "
+            "WHERE c.codigo IN('110101','110102','110103','110201')",
+            one=True,
+        )["saldo"]
         state = q("SELECT data FROM app_state WHERE id=1", one=True)
         credits = []
         try:
-            data = json.loads(state["data"] or "{}"); credits = data.get("credits", [])
-        except (ValueError, TypeError): pass
+            data = json.loads(state["data"] or "{}") if state else {}
+            credits = data.get("credits", [])
+        except (ValueError, TypeError):
+            pass
         receivables = []
         for c in credits:
-            pending = max(0.0, float(c.get("totalUsd", 0) or 0)-float(c.get("paidUsd", 0) or 0))
-            if pending <= 0 or c.get("deletedAt"): continue
+            pending = max(0.0, float(c.get("totalUsd", 0) or 0) - float(c.get("paidUsd", 0) or 0))
+            if pending <= 0 or c.get("deletedAt"):
+                continue
             due = c.get("dueDate") or c.get("date") or hoy.isoformat()
-            try: due_date = date.fromisoformat(due)
-            except (TypeError, ValueError): due_date = hoy
-            receivables.append((max(due_date, hoy), pending))  # los vencidos se estiman cobrables en la primera semana
+            try:
+                due_date = date.fromisoformat(due)
+            except (TypeError, ValueError):
+                due_date = hoy
+            receivables.append((max(due_date, hoy), money(pending)))
         recurrentes = [dict(r) for r in q("SELECT * FROM fin_recurrentes WHERE activo=1")]
-        rows, balance = [], float(efectivo or 0)
-        def avanzar(due, frecuencia, dia_base):
-            if frecuencia == "SEMANAL": return due + timedelta(days=7)
-            months = 1 if frecuencia == "MENSUAL" else 3 if frecuencia == "TRIMESTRAL" else 12
-            month_index = due.year * 12 + due.month - 1 + months
-            year, month = divmod(month_index, 12); month += 1
-            next_month = date(year + (month == 12), 1 if month == 12 else month + 1, 1)
-            last_day = (next_month - timedelta(days=1)).day
-            return date(year, month, min(dia_base, last_day))
-        for week in range(semanas):
-            start = hoy + timedelta(days=week*7); end = start+timedelta(days=6)
-            cobros = sum(amount for due, amount in receivables if start <= due <= end)
-            gastos = 0.0; gastos_por_moneda = {}; detalles = []
-            for r in recurrentes:
-                try: due = date.fromisoformat(r["proximo"])
-                except (TypeError, ValueError): continue
-                moneda = str(r.get("moneda") or "USD").upper()
-                dia_base = due.day
-                while due < start: due = avanzar(due, r["frecuencia"], dia_base)
-                while due <= end and (not r["fin"] or due.isoformat() <= r["fin"]):
-                    importe = float(r["monto"])
-                    gastos_por_moneda[moneda] = gastos_por_moneda.get(moneda, 0) + importe
-                    if moneda == "USD":
-                        gastos += importe
-                        detalles.append(r["nombre"])
-                    due = avanzar(due, r["frecuencia"], dia_base)
-            balance += cobros-gastos
-            rows.append({"desde": start.isoformat(), "hasta": end.isoformat(), "saldo_inicial": balance-cobros+gastos,
-                         "cobros_fiados": cobros, "gastos_recurrentes": gastos, "gastos_por_moneda": gastos_por_moneda,
-                         "saldo_proyectado": balance, "gastos": detalles})
-        return h.send_json(200, {"semanas": semanas, "saldo_inicial": float(efectivo or 0), "moneda": "USD",
-                                 "estimacion": "Incluye saldo contable de caja/banco en USD, fiados pendientes por fecha de vencimiento y gastos recurrentes USD activos; gastos en otras monedas se informan aparte. No predice ventas futuras.",
-                                 "periodos": rows})
+        rows, balance = [], money(efectivo or 0)
 
-    @route("GET", "/api/fin/cuentas-cobrar-antiguedad", roles=roles)
+        def avanzar(due_d, frecuencia, dia_base):
+            if frecuencia == "SEMANAL":
+                return due_d + timedelta(days=7)
+            if frecuencia == "QUINCENAL":
+                return due_d + timedelta(days=15)
+            months = 1 if frecuencia == "MENSUAL" else 3 if frecuencia == "TRIMESTRAL" else 12
+            month_index = due_d.year * 12 + due_d.month - 1 + months
+            year, month = divmod(month_index, 12)
+            month += 1
+            last_day = calendar.monthrange(year, month)[1]
+            return date(year, month, min(dia_base, last_day))
+
+        for week in range(semanas):
+            start = hoy + timedelta(days=week * 7)
+            end = start + timedelta(days=6)
+            cobros = money(sum(amount for due_d, amount in receivables if start <= due_d <= end))
+            gastos = 0.0
+            gastos_por_moneda: dict[str, float] = {}
+            detalles = []
+            for r in recurrentes:
+                try:
+                    due_d = date.fromisoformat(r["proximo"])
+                except (TypeError, ValueError):
+                    continue
+                moneda = str(r.get("moneda") or "USD").upper()
+                dia_base = due_d.day
+                while due_d < start:
+                    due_d = avanzar(due_d, r["frecuencia"], dia_base)
+                while due_d <= end and (not r["fin"] or due_d.isoformat() <= r["fin"]):
+                    importe = money(r["monto"])
+                    gastos_por_moneda[moneda] = money(gastos_por_moneda.get(moneda, 0.0) + importe)
+                    if moneda == "USD":
+                        gastos = money(gastos + importe)
+                        detalles.append(r["nombre"])
+                    due_d = avanzar(due_d, r["frecuencia"], dia_base)
+            balance = money(balance + cobros - gastos)
+            rows.append({
+                "desde": start.isoformat(), "hasta": end.isoformat(),
+                "saldo_inicial": money(balance - cobros + gastos),
+                "cobros_fiados": cobros, "gastos_recurrentes": gastos,
+                "gastos_por_moneda": gastos_por_moneda,
+                "saldo_proyectado": balance, "gastos": detalles,
+            })
+        return h.send_json(200, {
+            "semanas": semanas, "saldo_inicial": money(efectivo or 0), "moneda": "USD",
+            "estimacion": "Incluye saldo contable de caja/banco en USD, fiados pendientes por fecha de vencimiento y gastos recurrentes USD activos; gastos en otras monedas se informan aparte. No predice ventas futuras.",
+            "periodos": rows,
+        })
+
+    @route("GET", "/api/fin/cuentas-cobrar-antiguedad", roles=roles_read)
     def antiguedad_cobrar(h, u, ident):
         state = q("SELECT data FROM app_state WHERE id=1", one=True)
-        try: data = json.loads(state["data"] or "{}"); credits = data.get("credits", []); customers = data.get("customers", [])
-        except (ValueError, TypeError): credits, customers = [], []
-        names = {c.get("id"): c.get("name", "Cliente") for c in customers}
-        today = date.today(); buckets = {"vigente": 0.0, "1_30": 0.0, "31_60": 0.0, "61_mas": 0.0}; rows = []
+        try:
+            data = json.loads(state["data"] or "{}") if state else {}
+            credits = data.get("credits", [])
+            customers = data.get("customers", [])
+        except (ValueError, TypeError):
+            credits, customers = [], []
+        names = {c.get("id"): c.get("name", "Cliente") for c in customers if isinstance(c, dict)}
+        today = date.today()
+        buckets = {"vigente": 0.0, "1_30": 0.0, "31_60": 0.0, "61_mas": 0.0}
+        rows = []
         for c in credits:
-            pending = max(0.0, float(c.get("totalUsd", 0) or 0)-float(c.get("paidUsd", 0) or 0))
-            if pending <= 0 or c.get("deletedAt"): continue
+            if not isinstance(c, dict):
+                continue
+            pending = money(max(0.0, float(c.get("totalUsd", 0) or 0) - float(c.get("paidUsd", 0) or 0)))
+            if pending <= 0 or c.get("deletedAt"):
+                continue
             due = c.get("dueDate") or ""
-            try: days = (today-date.fromisoformat(due)).days if due else -1
-            except (TypeError, ValueError): days = -1
+            try:
+                days = (today - date.fromisoformat(due)).days if due else -1
+            except (TypeError, ValueError):
+                days = -1
             key = "vigente" if days <= 0 else "1_30" if days <= 30 else "31_60" if days <= 60 else "61_mas"
-            buckets[key] += pending
-            rows.append({"cliente": names.get(c.get("customerId"), c.get("customerName", "Cliente")), "concepto": str(c.get("concept", ""))[:160],
-                         "vence": due, "dias_vencido": max(0, days), "pendiente": pending, "estado": "VENCIDO" if days > 0 else "VIGENTE"})
+            buckets[key] = money(buckets[key] + pending)
+            rows.append({
+                "cliente": names.get(c.get("customerId"), c.get("customerName", "Cliente")),
+                "concepto": str(c.get("concept", ""))[:160],
+                "vence": due, "dias_vencido": max(0, days), "pendiente": pending,
+                "estado": "VENCIDO" if days > 0 else "VIGENTE",
+            })
         rows.sort(key=lambda r: (-r["dias_vencido"], r["vence"]))
-        return h.send_json(200, {"total": sum(buckets.values()), "tramos": buckets, "cuentas": rows})
+        return h.send_json(200, {"total": money(sum(buckets.values())), "tramos": buckets, "cuentas": rows})
 
-    # ---------------- informes financieros ----------------
+    # ---------------- Estados Financieros e Informes ----------------
     def _params(h):
         p = _qp(h)
         return (p.get("desde"), p.get("hasta"), p.get("cuenta"), p.get("centro"))
 
-    @route("GET", "/api/fin/balance-comprobacion", roles=roles)
+    @route("GET", "/api/fin/balance-comprobacion", roles=roles_read)
     def balance_comprobacion(h, u, ident):
         desde, hasta, cuenta, centro = _params(h)
         movs = movimientos(q, desde, hasta, cuenta, centro)
         inicial = q(
-            "SELECT l.cuenta_id, SUM(l.debe) debe, SUM(l.haber) haber FROM fin_lineas l"
-            " JOIN fin_asientos a ON a.id=l.asiento_id WHERE a.fecha<? GROUP BY l.cuenta_id",
-            (desde or "0000-00-00",))
+            "SELECT l.cuenta_id, c.saldo_normal, COALESCE(SUM(l.debe),0) debe, COALESCE(SUM(l.haber),0) haber "
+            "FROM fin_lineas l JOIN fin_asientos a ON a.id=l.asiento_id "
+            "JOIN fin_cuentas c ON c.id=l.cuenta_id WHERE a.fecha<? GROUP BY l.cuenta_id",
+            (desde or "0000-00-00",),
+        )
         ini = {r["cuenta_id"]: saldo(dict(r), r["debe"], r["haber"]) for r in inicial}
         filas = []
+        vistos = set()
         for m in movs:
-            s_ini = ini.get(m["cuenta_id"], 0)
-            s_fin = s_ini + saldo(m, m["debe"], m["haber"])
+            s_ini = ini.get(m["cuenta_id"], 0.0)
+            s_fin = money(s_ini + m["saldo"])
             filas.append({**m, "saldo_inicial": s_ini, "saldo_final": s_fin})
-        todas = q("SELECT * FROM fin_cuentas WHERE activa=1 ORDER BY codigo")
-        for c in todas:
-            if not any(f["cuenta_id"] == c["id"] for f in filas):
-                s_ini = ini.get(c["id"], 0)
-                filas.append({"cuenta_id": c["id"], "codigo": c["codigo"], "nombre": c["nombre"],
-                              "naturaleza": c["naturaleza"], "saldo_normal": c["saldo_normal"],
-                              "debe": 0, "haber": 0, "saldo_inicial": s_ini, "saldo_final": s_ini})
+            vistos.add(m["cuenta_id"])
+        for c in q("SELECT * FROM fin_cuentas WHERE activa=1 ORDER BY codigo"):
+            if c["id"] not in vistos:
+                s_ini = ini.get(c["id"], 0.0)
+                filas.append({
+                    "cuenta_id": c["id"], "codigo": c["codigo"], "nombre": c["nombre"],
+                    "naturaleza": c["naturaleza"], "saldo_normal": c["saldo_normal"],
+                    "debe": 0.0, "haber": 0.0, "saldo_inicial": s_ini, "saldo_final": s_ini,
+                })
         filas.sort(key=lambda f: f["codigo"])
         return h.send_json(200, {"filas": filas, "cuadre": cuadre_ok(movs)})
 
-    @route("GET", "/api/fin/estado-resultados", roles=roles)
+    @route("GET", "/api/fin/estado-resultados", roles=roles_read)
     def estado_resultados(h, u, ident):
         desde, hasta, cuenta, centro = _params(h)
-        t, movs = total_por_naturaleza(q, desde, hasta, cuenta, centro)
-        ingresos = t.get("INGRESO", 0)
-        costos = t.get("COSTO", 0)
-        gastos = t.get("GASTO", 0)
-        utilidad = ingresos - costos - gastos
-        # Evolución mensual respeta el mismo rango y centro que el informe.
-        cond_mes, args_mes = _filtro_fecha(desde, hasta)
-        if centro:
-            cond_mes += " AND l.centro_id=?"; args_mes.append(centro)
-        mensual = q(
-            "SELECT substr(a.fecha,1,7) mes, c.naturaleza, SUM(l.debe-l.haber) d, SUM(l.haber-l.debe) h"
-            " FROM fin_lineas l JOIN fin_asientos a ON a.id=l.asiento_id JOIN fin_cuentas c ON c.id=l.cuenta_id"
-            f" WHERE c.naturaleza IN('INGRESO','COSTO','GASTO'){cond_mes} GROUP BY mes, c.naturaleza ORDER BY mes", args_mes)
-        ev = {}
-        for r in mensual:
-            e = ev.setdefault(r["mes"], {"ingresos": 0, "costos": 0, "gastos": 0})
-            v = r["h"] if r["naturaleza"] == "INGRESO" else r["d"]
-            e[{"INGRESO": "ingresos", "COSTO": "costos", "GASTO": "gastos"}[r["naturaleza"]]] = v
-        for e in ev.values():
-            e["utilidad"] = e["ingresos"] - e["costos"] - e["gastos"]
-        return h.send_json(200, {
-            "ingresos": ingresos, "costos": costos, "gastos": gastos, "utilidad": utilidad,
-            "detalle": movs, "evolucion": [{"periodo": k, **v} for k, v in sorted(ev.items())]})
+        return h.send_json(200, _calcular_resultados(q, desde, hasta, cuenta, centro, _cargar_perfil(q)))
 
-    @route("GET", "/api/fin/balance-general", roles=roles)
+    @route("GET", "/api/fin/balance-general", roles=roles_read)
     def balance_general(h, u, ident):
         desde, hasta, cuenta, centro = _params(h)
-        t, movs = total_por_naturaleza(q, desde, hasta, cuenta, centro)
-        # La utilidad del ejercicio suma al patrimonio en el balance
-        utilidad = t.get("INGRESO", 0) - t.get("COSTO", 0) - t.get("GASTO", 0)
-        activos = t.get("ACTIVO", 0)
-        pasivos = t.get("PASIVO", 0)
-        patrimonio = t.get("PATRIMONIO", 0) + utilidad
-        return h.send_json(200, {
-            "activos": activos, "pasivos": pasivos, "patrimonio": patrimonio, "utilidad_ejercicio": utilidad,
-            "total_activos": activos, "total_pasivos_patrimonio": pasivos + patrimonio,
-            "cuadra": abs(activos - (pasivos + patrimonio)) < 0.005,
-            "detalle": movs})
+        return h.send_json(200, _calcular_balance_acumulado(q, desde, hasta, cuenta, centro, _cargar_perfil(q)))
 
-    @route("GET", "/api/fin/fondo-inversion", roles=roles)
-    def fondo_inversion(h, u, ident):
-        """Estado del fondo de inversión estatal: entradas vs. salidas del período."""
+    @route("GET", "/api/fin/flujo-efectivo", roles=roles_read)
+    def flujo_efectivo_get(h, u, ident):
+        desde, hasta, _, _ = _params(h)
+        return h.send_json(200, _calcular_flujo_efectivo(q, desde, hasta))
+
+    @route("GET", "/api/fin/impuestos", roles=roles_read)
+    def impuestos_get(h, u, ident):
         desde, hasta, cuenta, centro = _params(h)
+        perfil = _cargar_perfil(q)
+        er = _calcular_resultados(q, desde, hasta, cuenta, centro, perfil)
+        salarios = next((e["monto"] for e in er["elementos_gasto_ncif"] if e["clave"] == "SALARIOS"), 0.0)
+        liq = calcular_liquidacion_tributaria(
+            perfil=perfil,
+            ingresos_operativos=er["ingresos"],
+            gastos_salarios=salarios,
+            utilidad_antes_impuestos=er["utilidad"],
+            compras_gravables=er["costos"],
+        )
+        return h.send_json(200, {"desde": desde or "", "hasta": hasta or "", "liquidacion": liq})
+
+    @route("GET", "/api/fin/estados-completos", roles=roles_read)
+    def estados_completos_get(h, u, ident):
+        """Dossier ejecutivo integral NCIF Cuba + NIIF Internacional con Sello Criptográfico ECDSA P-256."""
+        desde, hasta, cuenta, centro = _params(h)
+        d_ini = desde or f"{date.today().year}-01-01"
+        d_fin = hasta or date.today().isoformat()
+        perfil = _cargar_perfil(q)
+        bg = _calcular_balance_acumulado(q, d_ini, d_fin, cuenta, centro, perfil)
+        er = _calcular_resultados(q, d_ini, d_fin, cuenta, centro, perfil)
+        fe = _calcular_flujo_efectivo(q, d_ini, d_fin)
+        salarios = next((e["monto"] for e in er["elementos_gasto_ncif"] if e["clave"] == "SALARIOS"), 0.0)
+        imp = calcular_liquidacion_tributaria(
+            perfil=perfil,
+            ingresos_operativos=er["ingresos"],
+            gastos_salarios=salarios,
+            utilidad_antes_impuestos=er["utilidad"],
+            compras_gravables=er["costos"],
+        )
+
+        aportes = money(sum(x["saldo_presentacion"] for x in bg["patrimonio_cuentas"] if str(x["codigo"]).startswith("3101")))
+        reservas = money(sum(x["saldo_presentacion"] for x in bg["patrimonio_cuentas"] if str(x["codigo"]).startswith("3102")))
+        extracciones = money(sum(abs(x["saldo_presentacion"]) for x in bg["patrimonio_cuentas"] if str(x["codigo"]).startswith("3104")))
+        patrimonio_cambios = {
+            "capital_aportado": aportes,
+            "reservas_acumuladas": reservas,
+            "resultados_acumulados_previos": bg["utilidades_retenidas_previas"],
+            "utilidad_ejercicio": bg["utilidad_ejercicio"],
+            "extracciones_dividendos": -extracciones,
+            "patrimonio_final": bg["total_patrimonio"],
+        }
+
+        sankey = {
+            "ingresos": max(0.0, er["ingresos"]),
+            "flujos": [
+                {"destino": "Costo de Ventas", "monto": max(0.0, er["costos"]), "tono": "amber"},
+                {"destino": "Gastos Operativos", "monto": max(0.0, er["gastos_operativos_caja"]), "tono": "violet"},
+                {"destino": "Deprec. y Financieros", "monto": max(0.0, er["depreciacion_amortizacion"] + er["gastos_financieros"]), "tono": "cyan"},
+                {"destino": "Tributos Estimados", "monto": max(0.0, imp["impuesto_utilidades_estimado"]), "tono": "rose"},
+                {"destino": "Utilidad Neta Libre", "monto": max(0.0, er["utilidad_despues_impuestos"]), "tono": "emerald"},
+            ],
+        }
+
+        resumen_canonico = json.dumps({
+            "desde": d_ini, "hasta": d_fin,
+            "activos": bg["total_activos"], "pasivos": bg["total_pasivos"], "patrimonio": bg["total_patrimonio"],
+            "ingresos": er["ingresos"], "ebitda": er["ebitda"], "utilidad": er["utilidad"],
+            "efectivo": fe["efectivo_final"],
+        }, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        sha_hex = hashlib.sha256(resumen_canonico).hexdigest()
+        emitido_iso = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+        firma_token = ecdsa_sign_token(
+            {"desde": d_ini, "hasta": d_fin, "sha256": sha_hex, "iat": now()},
+            ecc_priv,
+            domain="NOVAGEST-FIN-DOSSIER-V1",
+        ) if ecc_priv else ""
+
+        return h.send_json(200, {
+            "desde": d_ini,
+            "hasta": d_fin,
+            "perfil": perfil,
+            "balance": bg,
+            "resultados": er,
+            "flujo_efectivo": fe,
+            "patrimonio_cambios": patrimonio_cambios,
+            "impuestos": imp,
+            "sankey": sankey,
+            "sello_ecc": {
+                "algoritmo": "ECDSA-P256-SHA256",
+                "curva": "secp256r1",
+                "sha256": sha_hex,
+                "emitidoIso": emitido_iso,
+                "token": firma_token,
+                "publicKeyJwk": ecc_jwk,
+            },
+        })
+
+    @route("GET", "/api/fin/fondo-inversion", roles=roles_read)
+    def fondo_inversion(h, u, ident):
+        desde, hasta, cuenta, centro = _params(h)
+        perfil = _cargar_perfil(q)
         t, movs = total_por_naturaleza(q, desde, hasta, cuenta, centro)
-        ingresos = t.get("INGRESO", 0)
-        egresos = t.get("GASTO", 0) + t.get("COSTO", 0)
-        # Inversión en activos no corrientes se separa como destino del fondo
+        ingresos = money(t.get("INGRESO", 0.0))
+        egresos = money(t.get("GASTO", 0.0) + t.get("COSTO", 0.0))
+        f_cond, f_args = _filtro_fecha(desde, hasta)
         inv_activos = q(
             "SELECT COALESCE(SUM(l.debe-l.haber),0) v FROM fin_lineas l JOIN fin_asientos a ON a.id=l.asiento_id"
-            " JOIN fin_cuentas c ON c.id=l.cuenta_id WHERE c.naturaleza='ACTIVO' AND c.corriente=0"
-            + _filtro_fecha(desde, hasta)[0], _filtro_fecha(desde, hasta)[1])
-        inversion = inv_activos[0]["v"] if inv_activos else 0
-        variacion = ingresos - egresos - inversion
-        return h.send_json(200, {"ingresos": ingresos, "egresos": egresos,
-                                 "inversion_activos": inversion, "variacion_fondo": variacion,
-                                 "detalle": movs})
+            " JOIN fin_cuentas c ON c.id=l.cuenta_id WHERE c.naturaleza='ACTIVO' AND c.corriente=0" + f_cond,
+            f_args,
+        )
+        inversion = money(inv_activos[0]["v"] if inv_activos else 0.0)
+        variacion = money(ingresos - egresos - inversion)
+        es_estatal = perfil.get("tipo_entidad") == "EMPRESA_ESTATAL"
+        return h.send_json(200, {
+            "titulo_normativo": "Estado del Fondo de Inversión Estatal (NCIF)" if es_estatal else "Estado de Reservas, Capital e Inversión",
+            "ingresos": ingresos, "egresos": egresos,
+            "inversion_activos": inversion, "variacion_fondo": variacion,
+            "detalle": movs,
+        })
 
-    @route("GET", "/api/fin/punto-equilibrio", roles=roles)
+    @route("GET", "/api/fin/punto-equilibrio", roles=roles_read)
     def punto_equilibrio(h, u, ident):
-        """Punto de equilibrio: CF / (precio unitario - costo variable unitario)."""
         p = _qp(h)
         desde, hasta, _, _ = _params(h)
-        cf = q("SELECT COALESCE(SUM(l.debe-l.haber),0) v FROM fin_lineas l JOIN fin_asientos a ON a.id=l.asiento_id"
-               " JOIN fin_cuentas c ON c.id=l.cuenta_id WHERE c.tipo_costo='FIJO'"
-               + _filtro_fecha(desde, hasta)[0], _filtro_fecha(desde, hasta)[1])[0]["v"]
-        cv = q("SELECT COALESCE(SUM(l.debe-l.haber),0) v FROM fin_lineas l JOIN fin_asientos a ON a.id=l.asiento_id"
-               " JOIN fin_cuentas c ON c.id=l.cuenta_id WHERE c.tipo_costo='VARIABLE'"
-               + _filtro_fecha(desde, hasta)[0], _filtro_fecha(desde, hasta)[1])[0]["v"]
-        ing = q("SELECT COALESCE(SUM(l.haber-l.debe),0) v FROM fin_lineas l JOIN fin_asientos a ON a.id=l.asiento_id"
-                " JOIN fin_cuentas c ON c.id=l.cuenta_id WHERE c.naturaleza='INGRESO'"
-                + _filtro_fecha(desde, hasta)[0], _filtro_fecha(desde, hasta)[1])[0]["v"]
-        precio = float(p.get("precio") or 0)
-        cvu = float(p.get("cvu") or 0)
+        f_cond, f_args = _filtro_fecha(desde, hasta)
+        cf = money(q(
+            "SELECT COALESCE(SUM(l.debe-l.haber),0) v FROM fin_lineas l JOIN fin_asientos a ON a.id=l.asiento_id"
+            " JOIN fin_cuentas c ON c.id=l.cuenta_id WHERE c.tipo_costo='FIJO'" + f_cond, f_args,
+        )[0]["v"])
+        cv = money(q(
+            "SELECT COALESCE(SUM(l.debe-l.haber),0) v FROM fin_lineas l JOIN fin_asientos a ON a.id=l.asiento_id"
+            " JOIN fin_cuentas c ON c.id=l.cuenta_id WHERE c.tipo_costo='VARIABLE'" + f_cond, f_args,
+        )[0]["v"])
+        ing = money(q(
+            "SELECT COALESCE(SUM(l.haber-l.debe),0) v FROM fin_lineas l JOIN fin_asientos a ON a.id=l.asiento_id"
+            " JOIN fin_cuentas c ON c.id=l.cuenta_id WHERE c.naturaleza='INGRESO'" + f_cond, f_args,
+        )[0]["v"])
+        try:
+            precio = float(p.get("precio") or 0)
+            cvu = float(p.get("cvu") or 0)
+        except ValueError:
+            precio, cvu = 0.0, 0.0
         if not precio:
-            precio = 1.0  # se pedirá en el cliente; por defecto 1 para mostrar estructura
+            precio = 1.0
         margen_unit = precio - cvu
-        peb_unidades = (cf / margen_unit) if margen_unit > 0 else None
-        # Margen de contribución sobre ventas reales (si hay ingresos)
+        peb_unidades = round(cf / margen_unit, 2) if margen_unit > 0 else None
         margen_contrib = (ing - cv) / ing if ing else None
-        peb_moneda = (cf / margen_contrib) if (margen_contrib and margen_contrib > 0) else None
-        return h.send_json(200, {"costos_fijos": cf, "costos_variables": cv, "ingresos": ing,
-                                 "precio_unitario": precio, "costo_variable_unitario": cvu,
-                                 "peb_unidades": peb_unidades, "peb_moneda": peb_moneda,
-                                 "margen_contribucion": margen_contrib})
+        peb_moneda = money(cf / margen_contrib) if (margen_contrib and margen_contrib > 0) else None
+        return h.send_json(200, {
+            "costos_fijos": cf, "costos_variables": cv, "ingresos": ing,
+            "precio_unitario": precio, "costo_variable_unitario": cvu,
+            "peb_unidades": peb_unidades, "peb_moneda": peb_moneda,
+            "margen_contribucion": margen_contrib,
+        })
 
-    @route("GET", "/api/fin/cuentas-t", roles=roles)
+    @route("GET", "/api/fin/cuentas-t", roles=roles_read)
     def cuentas_t(h, u, ident):
-        """Todas las cuentas T con sus saldos deudor y acreedor."""
         desde, hasta, cuenta, centro = _params(h)
         movs = {m["cuenta_id"]: m for m in movimientos(q, desde, hasta, cuenta, centro)}
         out = []
         for c in q("SELECT * FROM fin_cuentas WHERE activa=1 ORDER BY codigo"):
-            m = movs.get(c["id"], {"debe": 0, "haber": 0})
-            out.append({"cuenta_id": c["id"], "codigo": c["codigo"], "nombre": c["nombre"],
-                        "naturaleza": c["naturaleza"], "saldo_normal": c["saldo_normal"],
-                        "debe": m["debe"], "haber": m["haber"], "saldo": saldo(dict(c), m["debe"], m["haber"])})
+            m = movs.get(c["id"], {"debe": 0.0, "haber": 0.0})
+            out.append({
+                "cuenta_id": c["id"], "codigo": c["codigo"], "nombre": c["nombre"],
+                "naturaleza": c["naturaleza"], "saldo_normal": c["saldo_normal"],
+                "debe": m["debe"], "haber": m["haber"], "saldo": saldo(dict(c), m["debe"], m["haber"]),
+            })
         return h.send_json(200, {"cuentas": out, "cuadre": cuadre_ok(list(movs.values()))})
 
-    @route("GET", "/api/fin/libro-mayor", roles=roles)
+    @route("GET", "/api/fin/libro-mayor", roles=roles_read)
     def libro_mayor(h, u, ident):
         p = _qp(h)
         if not p.get("cuenta"):
@@ -681,146 +1753,187 @@ def registrar(route, q, audit, now, roles, transaction=None):
             return h.err(404, "Cuenta no encontrada")
         cond, args = _filtro_fecha(p.get("desde"), p.get("hasta"))
         if p.get("centro"):
-            cond += " AND l.centro_id=?"; args.append(p["centro"])
+            cond += " AND l.centro_id=?"
+            args.append(p["centro"])
         lineas = q(
             "SELECT l.id, a.fecha, a.descripcion, a.id asiento_id, l.centro_id, l.debe, l.haber"
             " FROM fin_lineas l JOIN fin_asientos a ON a.id=l.asiento_id"
-            f" WHERE l.cuenta_id=?{cond} ORDER BY a.fecha, l.id", (p["cuenta"],) + tuple(args))
+            f" WHERE l.cuenta_id=?{cond} ORDER BY a.fecha, l.id",
+            (p["cuenta"],) + tuple(args),
+        )
         saldo_ini = q(
             "SELECT COALESCE(SUM(l.debe),0) d, COALESCE(SUM(l.haber),0) h FROM fin_lineas l"
             " JOIN fin_asientos a ON a.id=l.asiento_id WHERE l.cuenta_id=? AND a.fecha<?",
-            (p["cuenta"], p.get("desde") or "0000-00-00"), one=True)
+            (p["cuenta"], p.get("desde") or "0000-00-00"), one=True,
+        )
         ac = saldo(dict(cuenta), saldo_ini["d"], saldo_ini["h"])
         filas = []
         for l in lineas:
-            ac += saldo(dict(cuenta), l["debe"], l["haber"])
+            ac = money(ac + saldo(dict(cuenta), l["debe"], l["haber"]))
             filas.append({**dict(l), "saldo": ac})
-        return h.send_json(200, {"cuenta": dict(cuenta), "saldo_inicial": saldo(dict(cuenta), saldo_ini["d"], saldo_ini["h"]),
-                                 "lineas": filas, "saldo_final": ac})
+        return h.send_json(200, {
+            "cuenta": dict(cuenta),
+            "saldo_inicial": saldo(dict(cuenta), saldo_ini["d"], saldo_ini["h"]),
+            "lineas": filas, "saldo_final": ac,
+        })
 
-    # ---------------- márgenes y ratios ----------------
-    @route("GET", "/api/fin/margenes", roles=roles)
+    # ---------------- Márgenes y Ratios Financieros (con Balance Acumulado a fecha `hasta`) ----------------
+    @route("GET", "/api/fin/margenes", roles=roles_read)
     def margenes(h, u, ident):
         desde, hasta, cuenta, centro = _params(h)
-        t, _ = total_por_naturaleza(q, desde, hasta, cuenta, centro)
-        ing, cos, gas = t.get("INGRESO", 0), t.get("COSTO", 0), t.get("GASTO", 0)
-        bruto = ing - cos
-        operativo = bruto - gas
-        neto = ing - cos - gas
-        pct = lambda v: (v / ing * 100) if ing else None
-        cond_mes, args_mes = _filtro_fecha(desde, hasta)
-        if centro:
-            cond_mes += " AND l.centro_id=?"; args_mes.append(centro)
-        mensual = q(
-            "SELECT substr(a.fecha,1,7) mes, c.naturaleza, SUM(l.debe-l.haber) d, SUM(l.haber-l.debe) h"
-            " FROM fin_lineas l JOIN fin_asientos a ON a.id=l.asiento_id JOIN fin_cuentas c ON c.id=l.cuenta_id"
-            f" WHERE c.naturaleza IN('INGRESO','COSTO','GASTO'){cond_mes} GROUP BY mes, c.naturaleza ORDER BY mes", args_mes)
-        ev = {}
-        for r in mensual:
-            e = ev.setdefault(r["mes"], {"ingresos": 0, "costos": 0, "gastos": 0})
-            e[{"INGRESO": "ingresos", "COSTO": "costos", "GASTO": "gastos"}[r["naturaleza"]]] = r["h"] if r["naturaleza"] == "INGRESO" else r["d"]
-        evolucion = []
-        for mes, e in sorted(ev.items()):
-            i, c, g = e["ingresos"], e["costos"], e["gastos"]
-            evolucion.append({"periodo": mes, "margen_bruto": pct(i - c), "margen_operativo": pct(i - c - g),
-                              "margen_neto": pct(i - c - g)})
+        er = _calcular_resultados(q, desde, hasta, cuenta, centro, _cargar_perfil(q))
+        ing, cos, gas, neto = er["ingresos"], er["costos"], er["gastos"], er["utilidad"]
+        bruto = money(ing - cos)
+        operativo = money(bruto - gas)
+        pct = lambda v: round(v / ing * 100, 2) if ing else None
+        evolucion = [
+            {
+                "periodo": e["periodo"],
+                "margen_bruto": round((e["ingresos"] - e["costos"]) / e["ingresos"] * 100, 2) if e["ingresos"] else None,
+                "margen_operativo": round(e["utilidad"] / e["ingresos"] * 100, 2) if e["ingresos"] else None,
+                "margen_neto": round(e["utilidad"] / e["ingresos"] * 100, 2) if e["ingresos"] else None,
+            }
+            for e in er["evolucion"]
+        ]
         return h.send_json(200, {
-            "formulas": {"bruto": "(Ingresos - Costo de ventas) / Ingresos",
-                         "operativo": "(Margen bruto - Gastos operativos) / Ingresos",
-                         "neto": "(Ingresos - Costos - Gastos) / Ingresos"},
-            "margen_bruto": pct(bruto), "margen_operativo": pct(operativo),
-            "margen_antes_impuestos": pct(operativo), "margen_neto": pct(neto),
-            "valores": {"ingresos": ing, "costo_ventas": cos, "gastos": gas, "utilidad": neto},
-            "evolucion": evolucion})
+            "formulas": {
+                "bruto": "(Ingresos - Costo de ventas) / Ingresos",
+                "ebitda": "EBITDA / Ingresos",
+                "operativo": "(Margen bruto - Gastos operativos) / Ingresos",
+                "neto": "(Ingresos - Costos - Gastos) / Ingresos",
+            },
+            "margen_bruto": pct(bruto),
+            "margen_ebitda": pct(er["ebitda"]),
+            "margen_operativo": pct(operativo),
+            "margen_antes_impuestos": pct(operativo),
+            "margen_neto": pct(neto),
+            "valores": {"ingresos": ing, "costo_ventas": cos, "gastos": gas, "ebitda": er["ebitda"], "utilidad": neto},
+            "evolucion": evolucion,
+        })
 
-    @route("GET", "/api/fin/ratios", roles=roles)
+    @route("GET", "/api/fin/ratios", roles=roles_read)
     def ratios(h, u, ident):
         desde, hasta, cuenta, centro = _params(h)
-        t, movs = total_por_naturaleza(q, desde, hasta, cuenta, centro)
-        # Subtotales por naturaleza y carácter corriente
-        def sub(nat, corriente=None):
-            cond, args = _filtro_fecha(desde, hasta)
-            if corriente is not None:
-                cond += " AND c.corriente=?"; args.append(corriente)
-            r = q("SELECT COALESCE(SUM(l.debe),0) d, COALESCE(SUM(l.haber),0) h FROM fin_lineas l"
-                  " JOIN fin_asientos a ON a.id=l.asiento_id JOIN fin_cuentas c ON c.id=l.cuenta_id"
-                  f" WHERE c.naturaleza=?{cond}", (nat,) + tuple(args), one=True)
-            return saldo({"saldo_normal": NATURALEZAS[nat]}, r["d"], r["h"])
-        ing, cos, gas = t.get("INGRESO", 0), t.get("COSTO", 0), t.get("GASTO", 0)
-        utilidad = ing - cos - gas
-        ac = sub("ACTIVO", 1); anc = sub("ACTIVO", 0)
-        pc = sub("PASIVO", 1); pnc = sub("PASIVO", 0)
-        pat = t.get("PATRIMONIO", 0) + utilidad
-        def subtotal_codigo(prefijo):
-            cond, args = _filtro_fecha(desde, hasta)
-            if centro:
-                cond += " AND l.centro_id=?"; args.append(centro)
+        corte = hasta or date.today().isoformat()
+        perfil = _cargar_perfil(q)
+        bg = _calcular_balance_acumulado(q, desde, corte, cuenta, centro, perfil)
+        er = _calcular_resultados(q, desde, hasta, cuenta, centro, perfil)
+        fe = _calcular_flujo_efectivo(q, desde, corte)
+
+        ing, cos, gas, utilidad, ebitda = er["ingresos"], er["costos"], er["gastos"], er["utilidad"], er["ebitda"]
+        ac, anc = bg["total_activos_corrientes"], bg["total_activos_no_corrientes"]
+        pc, pnc = bg["total_pasivos_corrientes"], bg["total_pasivos_no_corrientes"]
+        activos = bg["total_activos"]
+        pasivos = bg["total_pasivos"]
+        pat = bg["total_patrimonio"]
+
+        def subtotal_codigo_acum(prefijo: str) -> float | None:
             patron = prefijo + "%"
             if not q("SELECT 1 FROM fin_cuentas WHERE codigo LIKE ? LIMIT 1", (patron,), one=True):
                 return None
-            fila = q("SELECT COALESCE(SUM(CASE WHEN c.saldo_normal='DEUDOR' THEN l.debe-l.haber ELSE l.haber-l.debe END),0) saldo"
-                     " FROM fin_lineas l JOIN fin_asientos a ON a.id=l.asiento_id JOIN fin_cuentas c ON c.id=l.cuenta_id"
-                     f" WHERE c.codigo LIKE ?{cond}", (patron,) + tuple(args), one=True)
-            return fila["saldo"]
-        # El plan semilla reserva 1103* para cuentas por cobrar y 1104* para inventario.
-        # Si una instalación usa otros códigos, la razón rápida/días de cobro queda nula
-        # en vez de publicar una aproximación engañosa.
-        cxc = subtotal_codigo("1103")
-        inventario = subtotal_codigo("1104")
+            cond_c, args_c = " AND a.fecha<=?", [corte]
+            if centro:
+                cond_c += " AND l.centro_id=?"
+                args_c.append(centro)
+            fila = q(
+                "SELECT COALESCE(SUM(CASE WHEN c.saldo_normal='DEUDOR' THEN l.debe-l.haber ELSE l.haber-l.debe END),0) saldo"
+                " FROM fin_lineas l JOIN fin_asientos a ON a.id=l.asiento_id JOIN fin_cuentas c ON c.id=l.cuenta_id"
+                f" WHERE c.codigo LIKE ?{cond_c}",
+                [patron, *args_c], one=True,
+            )
+            return money(fila["saldo"])
+
+        cxc = subtotal_codigo_acum("1103")
+        inventario = subtotal_codigo_acum("1104")
         out = []
+
         def add(cat, nombre, formula, valor, interp):
-            out.append({"categoria": cat, "nombre": nombre, "formula": formula,
-                        "valor": None if valor is None else round(valor, 4), "interpretacion": interp})
+            out.append({
+                "categoria": cat, "nombre": nombre, "formula": formula,
+                "valor": None if valor is None else round(valor, 4), "interpretacion": interp,
+            })
+
         lc = ac / pc if pc else None
         add("Liquidez", "Liquidez corriente", "Activo corriente / Pasivo corriente", lc,
-            "Mide la capacidad de pagar deudas a corto plazo. >1.5 es saludable; <1 alerta de liquidez." if lc is not None else "Sin datos suficientes.")
+            "Capacidad de cubrir obligaciones a corto plazo. Meta saludable ≥ 1.5." if lc is not None else "Sin pasivo corriente registrado.")
         rp = (ac - inventario) / pc if pc and inventario is not None else None
         add("Liquidez", "Razón rápida", "(Activo corriente - Inventario) / Pasivo corriente", rp,
-            "Versión estricta de liquidez sin contar inventario." if rp is not None else "Sin pasivo corriente o falta mapear inventario (cuentas 1104*).")
+            "Prueba ácida de liquidez inmediata sin depender de vender inventario. Meta ≥ 1.0." if rp is not None else "Sin pasivo corriente o falta mapear inventario (1104*).")
         dias = (cxc / ing * 365) if ing and cxc is not None else None
         add("Eficiencia operativa", "Días de cobro", "(Cuentas por cobrar 1103* / Ingresos) x 365", dias,
-            "Días promedio que tardan los clientes en pagar. Menor = mejor gestión de cobranza." if dias is not None else "Sin ingresos o falta mapear cuentas por cobrar (cuentas 1103*).")
-        activos = ac + anc
+            "Plazo medio de cobro a clientes (DSO). Meta ≤ 45 días." if dias is not None else "Sin ingresos o cuentas por cobrar.")
         rot = ing / activos if activos else None
         add("Eficiencia operativa", "Rotación de activos", "Ingresos / Activos totales", rot,
-            "Eficiencia con la que los activos generan ventas. Mayor = mejor uso del capital." if rot is not None else "Sin activos registrados.")
+            "Productividad del activo total instalado." if rot is not None else "Sin activos registrados.")
+        endeud = (pasivos / activos * 100) if activos else None
+        add("Solvencia", "Endeudamiento total", "Pasivos totales / Activos totales x 100", endeud,
+            "Proporción de activos financiada por terceros. Saludable ≤ 60 %." if endeud is not None else "Sin activos registrados.")
+        m_ebitda = (ebitda / ing * 100) if ing else None
+        add("Rentabilidad", "Margen EBITDA", "EBITDA / Ingresos x 100", m_ebitda,
+            "Generación operativa de caja antes de depreciación, intereses e impuestos." if m_ebitda is not None else "Sin ingresos en el período.")
         roa = utilidad / activos * 100 if activos else None
         add("Rentabilidad", "ROA (sobre activos)", "Utilidad / Activos x 100", roa,
-            "Rentabilidad que generan los activos. >5% suele considerarse buena." if roa is not None else "Sin activos registrados.")
+            "Rentabilidad económica sobre los recursos totales." if roa is not None else "Sin activos registrados.")
         roe = utilidad / pat * 100 if pat else None
         add("Rentabilidad", "ROE (sobre patrimonio)", "Utilidad / Patrimonio x 100", roe,
-            "Retorno para los dueños. Comparar con alternativas de inversión.")
+            "Retorno financiero para los titulares/socios.")
         mn = utilidad / ing * 100 if ing else None
         add("Rentabilidad", "Margen neto", "Utilidad / Ingresos x 100", mn,
-            "Porcentaje de cada venta que queda como ganancia.")
+            "Porcentaje neto ganado por cada unidad monetaria vendida.")
+        add("Bancarización", "Índice de bancarización", "Efectivo en Banco / Efectivo Total x 100",
+            fe["indice_bancarizacion_pct"],
+            "Proporción de tesorería custodiada en cuentas bancarias y pasarelas electrónicas.")
         return h.send_json(200, {"ratios": out})
 
-    # ---------------- indicadores web / servidor / app ----------------
-    @route("GET", "/api/fin/metricas", roles=roles)
+    # ---------------- Indicadores Web / Servidor / App ----------------
+    @route("GET", "/api/fin/metricas", roles=roles_read)
     def metricas_get(h, u, ident):
         return h.send_json(200, {"metricas": [dict(r) for r in q("SELECT * FROM fin_metricas ORDER BY periodo")]})
 
-    @route("POST", "/api/fin/metricas", roles=roles)
+    @route("POST", "/api/fin/metricas", roles=roles_mut)
     def metricas_post(h, u, ident):
         b = h.body()
         periodo = str(b.get("periodo", "")).strip()
-        if not periodo:
-            return h.err(400, "Indica el período AAAA-MM")
+        if not RE_MONTH.match(periodo):
+            return h.err(400, "Indica un período válido AAAA-MM")
+        try:
+            ints = []
+            for k in ("visitantes", "registros", "compras", "clientes_nuevos", "usuarios_activos"):
+                v = b.get(k, 0)
+                if isinstance(v, bool):
+                    raise ValueError()
+                iv = int(v or 0)
+                if iv < 0:
+                    raise ValueError()
+                ints.append(iv)
+            floats = []
+            for k in ("gasto_marketing", "costo_infra", "mrr"):
+                v = b.get(k, 0)
+                if isinstance(v, bool):
+                    raise ValueError()
+                fv = float(v or 0)
+                if not math.isfinite(fv) or fv < 0:
+                    raise ValueError()
+                floats.append(money(fv))
+        except (TypeError, ValueError):
+            return h.err(400, "Los indicadores deben ser números no negativos válidos")
+
         q("INSERT OR REPLACE INTO fin_metricas(periodo,visitantes,registros,compras,clientes_nuevos,usuarios_activos,gasto_marketing,costo_infra,mrr)"
           " VALUES(?,?,?,?,?,?,?,?,?)",
-          (periodo, int(b.get("visitantes") or 0), int(b.get("registros") or 0), int(b.get("compras") or 0),
-           int(b.get("clientes_nuevos") or 0), int(b.get("usuarios_activos") or 0),
-           float(b.get("gasto_marketing") or 0), float(b.get("costo_infra") or 0), float(b.get("mrr") or 0)))
+          (periodo, *ints, *floats))
+        audit(u["username"], "fin_metricas_guardar", periodo, _ip_of(h))
         return h.send_json(201, {"ok": True})
 
-    @route("GET", "/api/fin/indicadores", roles=roles)
+    @route("GET", "/api/fin/indicadores", roles=roles_read)
     def indicadores(h, u, ident):
         p = _qp(h)
         cond, args = "", []
         if p.get("desde"):
-            cond += " AND periodo>=?"; args.append(p["desde"])
+            cond += " AND periodo>=?"
+            args.append(p["desde"])
         if p.get("hasta"):
-            cond += " AND periodo<=?"; args.append(p["hasta"])
+            cond += " AND periodo<=?"
+            args.append(p["hasta"])
         filas = [dict(r) for r in q(f"SELECT * FROM fin_metricas WHERE 1=1{cond} ORDER BY periodo", args)]
         out = []
         for m in filas:
@@ -830,42 +1943,94 @@ def registrar(route, q, audit, now, roles, transaction=None):
             infra_u = m["costo_infra"] / m["usuarios_activos"] if m["usuarios_activos"] else None
             inversion = m["gasto_marketing"] + m["costo_infra"]
             roi = (m["mrr"] - inversion) / inversion * 100 if inversion else None
-            out.append({**m, "tasa_conversion": conv, "cac": cac, "arpu": arpu,
-                        "costo_infra_usuario": infra_u, "roi": roi,
-                        "margen_contribucion": (m["mrr"] - m["costo_infra"]) if m["mrr"] else None})
+            out.append({
+                **m, "tasa_conversion": conv, "cac": cac, "arpu": arpu,
+                "costo_infra_usuario": infra_u, "roi": roi,
+                "margen_contribucion": (m["mrr"] - m["costo_infra"]) if m["mrr"] else None,
+            })
         return h.send_json(200, {"indicadores": out})
 
-    # ---------------- QR de cobro ----------------
-    @route("GET", "/api/fin/qr", roles=roles)
+    # ---------------- QR de Cobro Autenticado con Curva Elíptica ECDSA P-256 ----------------
+    @route("GET", "/api/fin/qr", roles=roles_read)
     def qr_get(h, u, ident):
-        return h.send_json(200, {"config": dict(q("SELECT * FROM fin_qr WHERE id=1", one=True) or {})})
+        cfg = dict(q("SELECT * FROM fin_qr WHERE id=1", one=True) or {})
+        return h.send_json(200, {"config": cfg, **cfg})
 
-    @route("PUT", "/api/fin/qr", roles=roles)
+    @route("PUT", "/api/fin/qr", roles=roles_mut)
     def qr_put(h, u, ident):
         b = h.body()
+        titular = str(b.get("titular", "")).strip()[:120]
+        banco = str(b.get("banco", "")).strip()[:80]
+        cuenta = str(b.get("cuenta", "")).strip()[:80]
+        moneda = str(b.get("moneda", "USD")).strip().upper()[:8] or "USD"
+        ref = str(b.get("referencia", "")).strip()[:80]
         q("UPDATE fin_qr SET titular=?, banco=?, cuenta=?, moneda=?, referencia=? WHERE id=1",
-          (b.get("titular", ""), b.get("banco", ""), b.get("cuenta", ""), b.get("moneda", "USD"), b.get("referencia", "")))
+          (titular, banco, cuenta, moneda, ref))
+        audit(u["username"], "fin_qr_actualizar", f"{banco} · {moneda}", _ip_of(h))
         return h.send_json(200, {"ok": True})
 
-    @route("GET", "/api/fin/qr/pago", need=False)
+    @route("GET", "/api/fin/qr/pago", roles=roles_read)
     def qr_pago(h, u, ident):
-        """Devuelve el texto/URL que se codifica en el QR: abre la pantalla de pago pública."""
-        from urllib.parse import urlencode
-        if u is None:
-            return h.err(401, "Inicia sesión para consultar los datos de cobro")
+        """Genera un enlace y payload QR firmado con ECDSA P-256 contra phishing e inyección de Host."""
         cfg = q("SELECT * FROM fin_qr WHERE id=1", one=True)
         if not cfg:
             return h.err(404, "Configura primero los datos de cobro")
         p = _qp(h)
-        monto = p.get("monto", "")
-        ref = p.get("ref", cfg["referencia"])
-        # El QR apunta a la pantalla pública de pago (web/fin-pago.html)
-        base = h.headers.get("Host", "localhost")
-        proto = "https" if h.secure() else "http"
-        url = f"{proto}://{base}/fin-pago.html?" + urlencode({
-            "titular": cfg["titular"], "banco": cfg["banco"], "cuenta": cfg["cuenta"],
-            "moneda": cfg["moneda"], "monto": monto, "ref": ref})
-        return h.send_json(200, {"url": url, "payload": url,
-                                 "datos": {"titular": cfg["titular"], "banco": cfg["banco"],
-                                           "cuenta": cfg["cuenta"], "moneda": cfg["moneda"],
-                                           "monto": monto, "referencia": ref}})
+        monto = str(p.get("monto", "")).strip()[:24]
+        concepto = str(p.get("concepto", "")).strip()[:120]
+        ref = str(p.get("ref", cfg["referencia"])).strip()[:80]
+        moneda = str(p.get("moneda", cfg["moneda"] or "USD")).strip().upper()[:8]
+        origin = _construir_origen_seguro(h)
+        ts = now()
+        datos_firmados = {
+            "v": 2,
+            "titular": cfg["titular"],
+            "banco": cfg["banco"],
+            "cuenta": cfg["cuenta"],
+            "moneda": moneda,
+            "monto": monto,
+            "concepto": concepto,
+            "ref": ref,
+            "iat": ts,
+            "exp": ts + 86400 * 7,
+        }
+        token = ecdsa_sign_token(datos_firmados, ecc_priv, domain="NOVAGEST-QR-PAY-V2") if ecc_priv else ""
+        if token:
+            url = f"{origin}/fin-pago.html?" + urlencode({"t": token})
+        else:
+            url = f"{origin}/fin-pago.html?" + urlencode({
+                "titular": cfg["titular"], "banco": cfg["banco"], "cuenta": cfg["cuenta"],
+                "moneda": moneda, "monto": monto, "ref": ref,
+            })
+        return h.send_json(200, {
+            "url": url,
+            "payload": url,
+            "token": token,
+            "algoritmo": "ECDSA-P256-SHA256",
+            "publicKeyJwk": ecc_jwk,
+            "datos": {
+                "titular": cfg["titular"], "banco": cfg["banco"],
+                "cuenta": cfg["cuenta"], "moneda": moneda,
+                "monto": monto, "concepto": concepto, "referencia": ref,
+            },
+        })
+
+    @route("GET", "/api/fin/qr/verificar", need=False)
+    def qr_verificar(h, u, ident):
+        """Endpoint público para que cualquier cliente verifique la firma ECDSA P-256 al escanear el QR."""
+        p = _qp(h)
+        token = str(p.get("t") or "").strip()
+        if not token:
+            return h.send_json(200, {"verificado": False, "motivo": "Enlace sin sello criptográfico ECC.", "publicKeyJwk": ecc_jwk})
+        datos = ecdsa_verify_token(token, ecc_pub, domain="NOVAGEST-QR-PAY-V2")
+        if not datos:
+            return h.send_json(200, {"verificado": False, "motivo": "Firma ECDSA P-256 inválida o datos manipulados.", "publicKeyJwk": ecc_jwk})
+        if int(datos.get("exp") or 0) < now():
+            return h.send_json(200, {"verificado": False, "motivo": "El código QR de cobro ha expirado.", "publicKeyJwk": ecc_jwk})
+        return h.send_json(200, {
+            "verificado": True,
+            "algoritmo": "ECDSA-P256-SHA256",
+            "curva": "secp256r1",
+            "datos": datos,
+            "publicKeyJwk": ecc_jwk,
+        })

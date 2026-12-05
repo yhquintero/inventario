@@ -127,6 +127,10 @@ class SyncManager @Inject constructor(
     private fun version(): Int = prefs.getInt("version", -1)
     fun isConnected() = token() != null && server().isNotBlank()
 
+    /** Acceso autenticado a endpoints específicos del servidor (ej. `/fin/*` con TLS ECC y pinning). */
+    suspend fun apiCall(path: String, method: String = "GET", body: JSONObject? = null): ApiResponse =
+        call(path, method, body)
+
     // ------------------------------------------------------------------ HTTP
     private suspend fun call(path: String, method: String = "GET", body: JSONObject? = null, base: String = server()): ApiResponse =
         withContext(Dispatchers.IO) {

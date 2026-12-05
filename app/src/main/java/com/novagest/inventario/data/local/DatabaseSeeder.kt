@@ -28,7 +28,7 @@ object DatabaseSeeder {
 
         db.settings().upsert(SettingsEntity())
 
-        // Fuente: NovaGest SEPT.xlsx, hoja "25 9 26" (generado por tools/import_excel.py)
+        // Catálogo inicial determinista desde assets/seed.json
         val json = context.assets.open("seed.json").bufferedReader().use { it.readText() }
         val root = JSONObject(json)
 
@@ -41,7 +41,7 @@ object DatabaseSeeder {
                     rate = o.getDouble("rate"),
                     dateEpoch = Dates.startOfDay(LocalDate.parse(o.getString("date"))),
                     userId = admin.id,
-                    note = o.optString("note", "Excel")
+                    note = o.optString("note", "Catálogo inicial")
                 )
             )
         }
@@ -100,7 +100,7 @@ object DatabaseSeeder {
                     stockFinal = stockFin,
                     userId = admin.id,
                     notes = listOf(o.optString("notes", ""), if (dom > 0) "Domicilio ${dom.toLong()} CUP" else "")
-                        .filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "NovaGest SEPT.xlsx" },
+                        .filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Semilla inicial NovaGest" },
                     unitCostUsd = unitCost
                 )
             )
@@ -156,7 +156,7 @@ object DatabaseSeeder {
                 action = "SEED",
                 entity = "database",
                 entityId = null,
-                details = "Carga inicial desde NovaGest SEPT.xlsx, hoja 25 9 26 (${byName.size} productos)"
+                details = "Carga inicial verificada desde seed.json (${byName.size} productos)"
             )
         )
     }

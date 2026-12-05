@@ -1,7 +1,6 @@
 import { monitorBoot } from "./boot-diagnostics.js";
 import { store, warehouseIcon, warehouseProvince, WAREHOUSE_ICON_OPTIONS, CUBA_PROVINCES, TOTAL_MUNICIPIOS } from "./store.js";
 import { api, setLicenseErrorHandler } from "./api.js";
-import { parseLegacyCuadreGrid, parseNovaDailyGrid, parsePchInventoryGrid, parseWeeklySummaryGrid } from "./excel-import.js";
 import { LicenseManager } from "./license.js";
 import qrcode from "../vendor/qrcode.mjs";
 import { applyTips, initTooltips, startTour, tourSeen, openPalette, animateCounters, NAV_TIPS } from "./ux.js";
@@ -50,7 +49,7 @@ try {
   console.warn("[NovaGest] No se pudo activar el diagnóstico de arranque:", err);
 }
 /** Versión única de NovaGest (Web · Android · Servidor). Visible en Ajustes → Acerca de. */
-export const APP_VERSION = "1.0.0";
+export const APP_VERSION = "1.1.0";
 
 const routes = {
   home: { title: "Panel", icon: "⌂", perm: null, group: "General" },
@@ -1622,87 +1621,10 @@ function weeklyData(anyDate) {
   return { w, days, ventas, costo, bruta, fijos, transp, dom, com, gastosDia, variables, neta: bruta - fijos - variables, saved, uds };
 }
 
-function weeklyExcelReferenceCard(reference) {
-  const importedAt = reference.importedAt
-    ? new Date(reference.importedAt).toLocaleString("es-CU", { dateStyle: "short", timeStyle: "short" })
-    : "—";
-  const expenses = [
-    ["Domicilio", "domicilio"], ["Limpieza", "limpieza"], ["Custodio", "custodio"],
-    ["Salario", "salario"], ["Comisiones", "comisiones"], ["Otros", "otros"],
-  ];
-  return `<div class="card weekly-excel-reference">
-    <div class="card-h"><span class="k">📊 Referencia importada · ${esc(reference.weekLabel || "Resumen semanal")}</span><span class="tag venta">Excel</span></div>
-    <div class="summary"><span>Fuente: <b>${esc(reference.sourceFile || "RESUMEN POR SEMANA PINAR.xlsx")}</b></span>
-      <span>Período <b>${formatDate(reference.from)} – ${formatDate(reference.to)}</b></span>
-      <span>Importado <b>${esc(importedAt)}</b></span>
-      <span>Tasa implícita <b>${qty(reference.cupUsd)} CUP/USD</b></span></div>
-    <div class="kpis mini">
-      ${kpi("Ventas (Excel)", usd(reference.salesUsd), "USD")}
-      ${kpi("Gastos (Excel)", usd(reference.totalExpensesUsd), `${cup(reference.totalExpensesCup)}`)}
-      ${kpi("Utilidad bruta", usd(reference.grossProfitUsd), "USD")}
-      ${kpi("Utilidad neta", usd(reference.netProfitUsd), `Inversión ${usd(reference.investedUsd)}`)}
-    </div>
-    <div class="table-wrap mt12"><table>
-      <thead><tr><th>Gasto del libro</th><th class="r">CUP</th></tr></thead>
-      <tbody>${expenses.map(([label, key]) => `<tr><td>${label}</td><td class="mono r">${cup(reference.expensesCup?.[key] || 0)}</td></tr>`).join("")}
-        <tr><td><b>Total de gastos</b></td><td class="mono r"><b>${cup(reference.totalExpensesCup)}</b></td></tr>
-      </tbody>
-    </table></div>
-    <p class="hint">Referencia de ${esc(reference.month || "")} ${reference.year || ""}. No reemplaza los movimientos ni los cálculos actuales del informe.</p>
-  </div>`;
-}
-
-function weeklySummaryModal(summary, fileName) {
-  const weeks = summary.weeks;
-  const rows = weeks.map((week) => `<tr><td>${esc(week.weekLabel)}</td><td>${formatDate(week.from)} – ${formatDate(week.to)}</td>
-    <td class="mono r">${usd(week.salesUsd)}</td><td class="mono r">${cup(week.totalExpensesCup)}</td>
-    <td class="mono r">${usd(week.totalExpensesUsd)}</td><td class="mono r">${usd(week.netProfitUsd)}</td></tr>`).join("");
-  modal("📊 Importar resumen semanal", `
-    <p>Archivo: <b>${esc(fileName)}</b> · ${esc(summary.month)} ${summary.year}</p>
-    <p class="hint">Las cifras se guardarán como referencia del Excel para cada semana. No reemplazan movimientos, cuadres ni los resultados calculados por la aplicación.</p>
-    <div class="table-wrap"><table><thead><tr><th>Semana</th><th>Período aplicado</th><th class="r">Ventas USD</th><th class="r">Gastos CUP</th><th class="r">Gastos USD</th><th class="r">Utilidad neta</th></tr></thead>
-      <tbody>${rows}</tbody>
-      ${summary.totals ? `<tfoot><tr><td colspan="2">Total del libro</td><td class="mono r">${usd(summary.totals.salesUsd)}</td><td class="mono r">${cup(summary.totals.totalExpensesCup)}</td><td class="mono r">${usd(summary.totals.totalExpensesUsd)}</td><td class="mono r">${usd(summary.totals.netProfitUsd)}</td></tr></tfoot>` : ""}
-    </table></div>
-    <div class="row mt14"><button type="button" class="btn" data-act="weekly-summary-apply">Guardar ${weeks.length} semanas</button><button type="button" class="btn ghost" data-act="close-modal">Cancelar</button></div>`, "weeklySummaryPreview");
-  ui.weeklySummaryImport = { summary, fileName };
-}
-
-async function handleWeeklySummaryFile(file) {
-  try {
-    const XLSX = await loadXLSX();
-    const workbook = XLSX.read(await file.arrayBuffer(), { raw: true });
-    const sheetName = workbook.SheetNames.find((name) => normName(name) === "PINAR") || workbook.SheetNames[0];
-    const grid = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, raw: true, defval: "" });
-    const year = Number(lastDataDate().slice(0, 4)) || new Date().getFullYear();
-    const summary = parseWeeklySummaryGrid(grid, { year });
-    if (!summary) return toast("No se reconoció el formato del resumen. Revisa que incluya MES y columnas SEMANA.", "err");
-    weeklySummaryModal(summary, file.name);
-    render();
-  } catch (error) {
-    toast(`No se pudo leer el resumen: ${error.message}`, "err");
-  }
-}
-
-function applyWeeklySummaryImport() {
-  const pending = ui.weeklySummaryImport;
-  if (!pending) return toast("Vuelve a seleccionar el archivo de resumen.", "err");
-  const importedAt = Date.now();
-  const references = pending.summary.weeks.map((week) => ({ ...week, sourceFile: pending.fileName, importedAt }));
-  const result = store.saveWeeklyReferences(references);
-  if (result.error) return toast(result.error, "err");
-  ui.weekDate = references[0]?.from || ui.weekDate;
-  ui.modal = null;
-  ui.weeklySummaryImport = null;
-  toast(`Resumen de ${pending.summary.month} ${pending.summary.year} guardado · ${result.total} semanas`, "ok");
-  render();
-}
-
 function weeklyView() {
   const anchor = ui.weekDate || lastDataDate();
   const r = weeklyData(anchor);
   const canEdit = allowed("WEEKLY_EDIT");
-  const excelReference = r.saved.excelSummary ? weeklyExcelReferenceCard(r.saved.excelSummary) : "";
   const row = (l, v, cls = "") => `<tr class="${cls}"><td>${l}</td><td class="mono r">${usd(v)}</td></tr>`;
   const inp = (k, l, permission = "WEEKLY_EDIT") => {
     const editable = allowed(permission);
@@ -1716,7 +1638,7 @@ function weeklyView() {
         <input type="date" id="weekDate" class="sel" value="${anchor}" max="${todayISO()}">
         <button class="btn ghost small" data-wdate="${addDays(r.w.from, 7)}">Semana siguiente ›</button>
       </div>
-      <div class="row"><button class="btn ghost small" data-act="export-weekly">CSV</button>${canEdit ? `<button class="btn ghost small" data-act="weekly-summary-browse">📥 Importar resumen Excel</button><input type="file" id="weeklySummaryFile" accept=".xlsx,.xls" hidden>` : ""}<button class="btn gold small" data-act="print">Imprimir / PDF</button></div>
+      <div class="row"><button class="btn ghost small" data-act="export-weekly">CSV</button>${allowed("REPORTS_FINANCIAL") ? `<a class="btn ghost small" href="#finanzas" data-nav="finanzas">🚀 Cockpit Financiero</a>` : ""}<button class="btn gold small" data-act="print">Imprimir / PDF</button></div>
     </div>
     <div class="kpis">
       ${kpi("Ventas", usd(r.ventas), `${formatDate(r.w.from)} – ${formatDate(r.w.to)}`, "teal")}
@@ -1752,8 +1674,7 @@ function weeklyView() {
           <tfoot><tr><td>Total</td><td class="mono r">${usd(r.ventas)}</td><td class="mono r">${usd(r.costo)}</td><td class="mono r">${usd(r.dom)}</td><td class="mono r">${usd(r.com)}</td><td></td></tr></tfoot>
         </table></div>
       </div>
-    </div>
-    ${excelReference}`;
+    </div>`;
 }
 
 /* ============================ COMPROBACIÓN ============================ */
@@ -1940,40 +1861,16 @@ function reportsView() {
   const sum = (key) => round2(rows.reduce((total, row) => total + (Number(row[key]) || 0), 0));
   const warehouses = store.warehousesActive();
   const warehouseName = warehouseId ? store.warehouseName(warehouseId) : "Todos los almacenes";
-  const novaReports = (store.state.excelDailyReports || []).filter((report) =>
-    inRange(report.date, from, to) && (!warehouseId || report.warehouseId === warehouseId)
-  ).sort((a, b) => a.date.localeCompare(b.date) || String(a.sheet).localeCompare(String(b.sheet)));
-  const novaSum = (key) => round2(novaReports.reduce((total, report) => total + (Number(report.finance?.[key]) || 0), 0));
   const savedCuadres = (store.state.cuadres || []).filter((cuadre) => inRange(cuadre.date, from, to)).sort((a, b) => a.date.localeCompare(b.date));
   const periodLabel = valid ? `${formatDate(from)} – ${formatDate(to)}` : "Revisa las fechas del período";
-  const stockMismatch = novaReports.reduce((count, report) => count + (Number(report.summary?.stockDifferenceRows) || 0), 0);
-  const stockStatus = novaReports.length
-    ? (stockMismatch ? `<span class="tag salida">NOVA: ${stockMismatch} productos con diferencia</span>` : `<span class="tag entrada">NOVA: existencias cuadradas</span>`)
-    : `<span class="tag mov">Sin cierre físico importado</span>`;
+  const stockMismatch = rows.filter((row) => row.stockDiff).length;
+  const stockStatus = stockMismatch
+    ? `<span class="tag salida">${stockMismatch} producto(s) con diferencia</span>`
+    : `<span class="tag entrada">✔ Existencias cuadradas en libro</span>`;
   const dateControls = ui.period === "período"
     ? `<label>Desde<input type="date" id="reportFrom" value="${esc(ui.reportFrom)}" max="${todayISO()}"></label><label>Hasta<input type="date" id="reportTo" value="${esc(ui.reportTo)}" max="${todayISO()}"></label>`
     : `<label>Fecha de referencia<input type="date" id="reportDate" value="${esc(anchor)}" max="${todayISO()}"></label>`;
-  const novaSection = novaReports.length ? `
-    <div class="card table-wrap flush mt14" id="novaDailyReports">
-      <div class="card-h pad"><span class="k">Informes diarios NOVA · ${novaReports.length} hojas</span><span class="hint">Valores transcritos del Excel, sin sustituir el cálculo operacional</span></div>
-      <div class="kpis mini p12">
-        ${kpi("Venta del detalle", usd(novaSum("productSalesUsd")), `${qty(novaSum("productSalesUnits"))} unidades`)}
-        ${kpi("Venta declarada", usd(novaSum("declaredSalesUsd")), "panel financiero")}
-        ${kpi("Diferencia detalle / venta", usd(novaSum("productSalesDifferenceUsd")), "detalle menos declarada", Math.abs(novaSum("productSalesDifferenceUsd")) < 0.01 ? "green" : "gold")}
-        ${kpi("Diferencia de caja", usd(novaSum("cashDifferenceUsd")), "venta declarada menos total general", Math.abs(novaSum("cashDifferenceUsd")) < 0.01 ? "green" : "gold")}
-        ${kpi("Diferencia de stock", qty(novaReports.reduce((sum, report) => sum + (Number(report.summary?.stockDifferenceUnits) || 0), 0)), "cálculo del detalle menos existencia final Excel", stockMismatch === 0 ? "green" : "gold")}
-      </div>
-      <table><thead><tr><th>Fecha</th><th>Hoja / archivo</th><th class="r">Unidades</th><th class="r">Detalle USD</th><th class="r">Venta declarada</th><th class="r">Detalle − venta</th><th class="r">Venta − total caja</th><th class="r">Stock calc. − Excel</th><th class="r">Tasa CUP/USD</th></tr></thead>
-        <tbody>${novaReports.map((report) => {
-          const finance = report.finance || {};
-          const balance = Math.abs(Number(finance.productSalesDifferenceUsd) || 0) < 0.01 && Math.abs(Number(finance.cashDifferenceUsd) || 0) < 0.01;
-          return `<tr><td>${formatDate(report.date)}</td><td><b>${esc(report.sheet || "")}</b><div class="hint">${esc(report.sourceFile || "NOVA")}</div></td>
-            <td class="mono r">${qty(finance.productSalesUnits || 0)}</td><td class="mono r">${usd(finance.productSalesUsd || 0)}</td><td class="mono r">${usd(finance.declaredSalesUsd || 0)}</td>
-            <td class="mono r">${usd(finance.productSalesDifferenceUsd || 0)}</td><td class="mono r">${usd(finance.cashDifferenceUsd || 0)}</td><td class="mono r">${qty(report.summary?.stockDifferenceUnits || 0)}</td><td class="mono r">${qty(finance.cupUsd || 0)}</td>
-          </tr>`;
-        }).join("")}</tbody></table>
-      <p class="hint pad">Cada renglón conserva el importe, el costo por unidad y la comisión CUP de las ventas originales, aunque después cambie el catálogo. Las diferencias de stock comparan el cálculo de la hoja con su existencia final.</p>
-    </div>` : "";
+  const novaSection = "";
   const cuadreSection = savedCuadres.length ? `
     <div class="card table-wrap flush mt14">
       <div class="card-h pad"><span class="k">Cuadres diarios guardados · ${savedCuadres.length}</span><span class="row"><span class="hint">Diferencia final en USD</span>${allowed("REPORTS_EXPORT") ? `<button class="btn ghost small" data-act="export-xlsx" data-xlsx="cuadres">⬇ Excel</button>` : ""}</span></div>
@@ -2463,7 +2360,7 @@ function backupView() {
         <button class="btn" data-act="srv-backup">Crear copia ahora</button>
         <button class="btn ghost" data-act="do-backup">Exportar JSON (sin usuarios)</button>
         ${isAdmin ? `<label class="btn ghost">Importar JSON<input type="file" id="restoreFile" accept="application/json" hidden></label>` : ""}
-        ${isAdmin ? `<button class="btn danger" data-act="reset">Recargar desde el Excel</button>` : ""}
+        ${isAdmin ? `<button class="btn danger" data-act="reset">Restablecer datos de demostración</button>` : ""}
       </div>
     </div>
     ${isAdmin ? copiaExternaCard() : ""}
@@ -2473,11 +2370,14 @@ function backupView() {
         ${isAdmin ? `<td class="row nowrap"><button class="btn ghost small" data-bk-dl="${esc(x.name)}">Descargar</button><button class="btn ghost small danger-t" data-bk-restore="${esc(x.name)}">Restaurar</button></td>` : ""}</tr>`).join("") || `<tr><td colspan="5" class="hint">Aún no hay copias. La primera se crea al arrancar el servidor.</td></tr>`}</tbody>
     </table></div>
     ${metricsCard()}
-    <label class="card dropzone mt14" id="dropzone" data-tip="Arrastra aquí tu libro diario NovaGest *.xlsx o haz clic">
-      <div class="dz-ico">📥</div><b>Importar una hoja del Excel</b>
-      <span class="hint">Arrastra el archivo .xlsx aquí o haz clic. Elige la hoja del día (p. ej. «26 9 26»).</span>
-      <input type="file" id="xlsxFile" accept=".xlsx,.xls" hidden>
-    </label>`;
+    <div class="card mt14">
+      <div class="card-h"><span class="k">⚡ Captura operativa directa (Sin hojas externas)</span><span class="tag entrada">Nativo</span></div>
+      <p class="hint">Registra inventario, ventas, cuadres y contabilidad directamente desde la aplicación: tabla editable, lector de código de barras, CSV universal o sincronización contable automática.</p>
+      <div class="row">
+        ${allowed("VALUES_IMPORT") ? `<a class="btn" href="#importValues" data-nav="importValues">📥 Cargar existencias y precios por almacén</a>` : ""}
+        ${allowed("REPORTS_FINANCIAL") ? `<a class="btn ghost" href="#finanzas" data-nav="finanzas">🚀 Cockpit Financiero NCIF / NIIF</a>` : ""}
+      </div>
+    </div>`;
 }
 
 /**
@@ -2711,8 +2611,8 @@ function settingsView() {
       <p><b>NovaGest</b> — Gestiona. Crece. Avanza.<br>
       <span class="hint">Sistema de gestión comercial para pequeños y medianos negocios: inventario multialmacén, punto de venta, caja diaria, clientes y fiados, e informes con análisis. Funciona sin conexión, se instala como aplicación y sincroniza con el servidor y la app Android.</span></p>
       <div class="hline"><span>🌐 Plataformas</span><b>Web · Android · Servidor</b></div>
-      <div class="hline"><span>🔐 Acceso</span><b>Licencia firmada · roles y permisos</b></div>
-      <div class="hline"><span>📊 Datos</span><b>Importación Excel con vista previa</b></div>
+      <div class="hline"><span>🔐 Seguridad</span><b>TLS Curva Elíptica ECC P-256 · Licencia firmada · RBAC</b></div>
+      <div class="hline"><span>📊 Contabilidad</span><b>Dual NCIF Cuba + NIIF/IFRS · Sin dependencia de Excel</b></div>
       <div class="hline"><span>🔄 Sincronización</span><b>${store.sync === "ok" ? "En línea con el servidor" : "Diferida — se retoma al reconectar"}</b></div>
     </div>`;
 }
@@ -3443,7 +3343,7 @@ function analyticsView() {
     </div>`;
 }
 
-/* ============================ IMPORTAR EXCEL ============================ */
+/* ============================ EXPORTADOR Y TABLAS .XLSX BAJO DEMANDA ============================ */
 // El lector de Excel (861 KB) no va en el precache: se descarga la primera vez que se usa y
 // queda guardado para las siguientes. Si esa primera vez es sin conexión, el aviso lo explica.
 function loadXLSX() {
@@ -3455,226 +3355,6 @@ function loadXLSX() {
     s.onerror = () => rej(new Error("No se pudo cargar el lector de Excel. Conéctate una vez para guardarlo en el teléfono; después funcionará sin conexión."));
     document.head.appendChild(s);
   });
-}
-function parseSheet(XLSX, wb, name) {
-  const ws = wb.Sheets[name];
-  if (!ws) return null;
-  const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: "" });
-  return parseLegacyCuadreGrid(rows, {
-    sheetName: name,
-    formulaAt: (row, column) => ws[XLSX.utils.encode_cell({ r: row, c: column })]?.f || "",
-  });
-}
-
-function sheetGrid(XLSX, wb, name) {
-  return XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: "" });
-}
-
-function handleNovaWorkbook(XLSX, wb, fileName) {
-  const candidates = wb.SheetNames.filter((name) => /^\d{1,2}$/.test(String(name).trim()));
-  const records = [];
-  for (const sheet of candidates) {
-    const parsed = parseNovaDailyGrid(sheetGrid(XLSX, wb, sheet), { sheetName: sheet });
-    if (!parsed) continue;
-    records.push({
-      ...parsed,
-      sourceDate: parsed.date,
-      date: parsed.date,
-      selected: true,
-      importKey: `${fileName}#${sheet}`,
-      sourceFile: fileName,
-    });
-  }
-  return records;
-}
-
-async function handleExcel(file) {
-  setBusy(true, "Leyendo el archivo");
-  try {
-    const XLSX = await loadXLSX();
-    const wb = XLSX.read(await file.arrayBuffer(), { cellFormula: true, cellDates: false });
-    const novaRecords = handleNovaWorkbook(XLSX, wb, file.name);
-    if (novaRecords.length || /^NOVA\b/i.test(file.name)) {
-      if (!novaRecords.length) return toast("No se reconocieron hojas diarias NOVA en este libro.", "err");
-      ui.novaImport = { fileName: file.name, records: novaRecords, warehouseId: store.activeWarehouseId() };
-      novaImportModal();
-      render();
-      return;
-    }
-
-    ui.xlsx = { XLSX, wb, fileName: file.name };
-    const sheets = wb.SheetNames.filter((sheet) => !!parseSheet(XLSX, wb, sheet));
-    if (!sheets.length) return toast("No se reconocieron hojas diarias NovaGest en este libro.", "err");
-    ui.xlsx.validSheets = sheets;
-    if (/(NovaGest|CUADRE PINAR)/i.test(file.name) && sheets.length > 1) {
-      const records = sheets.map((sheet) => ({
-        ...parseSheet(XLSX, wb, sheet), selected: true,
-        importKey: `${normName(file.name)}#${sheet}`, sourceFile: file.name, sourceFormat: "pinar",
-      })).sort((a, b) => a.date.localeCompare(b.date));
-      ui.pinarImport = { fileName: file.name, records, warehouseId: store.activeWarehouseId() };
-      pinarImportModal();
-    } else {
-      ui.importSheet = sheets[sheets.length - 1];
-      importModal();
-    }
-    render();
-  } catch (e) { toast("No se pudo leer el archivo: " + e.message, "err"); }
-  finally { setBusy(false); }
-}
-
-function novaImportModal() {
-  const pending = ui.novaImport;
-  if (!pending) return;
-  const records = pending.records;
-  const chosen = records.filter((record) => record.selected);
-  const dates = new Map();
-  for (const record of chosen) if (record.date) dates.set(record.date, [...(dates.get(record.date) || []), record]);
-  const duplicateDates = [...dates.entries()].filter(([, list]) => list.length > 1);
-  const missingDates = chosen.filter((record) => !record.date);
-  const conflicts = new Set(duplicateDates.flatMap(([, list]) => list.map((record) => record.sheet)));
-  const warehouses = store.warehousesActive();
-  const warehouseId = warehouses.some((warehouse) => warehouse.id === pending.warehouseId)
-    ? pending.warehouseId : store.activeWarehouseId();
-  pending.warehouseId = warehouseId;
-  const warning = duplicateDates.length || missingDates.length ? `<div class="banner">
-    <b>⚠ Revisa las fechas antes de importar.</b>
-    ${duplicateDates.map(([date, list]) => `<div>${formatDate(date)} aparece en las hojas ${list.map((record) => `«${esc(record.sheet)}»`).join(" y ")}. Corrige una fecha o excluye una hoja.</div>`).join("")}
-    ${missingDates.length ? `<div>${missingDates.map((record) => `«${esc(record.sheet)}»`).join(", ")} no tiene fecha válida en el libro. Asigna una fecha o desmarca la hoja.</div>` : ""}
-  </div>` : `<div class="banner info">Las fechas de las hojas son únicas y válidas. Comprueba los días antes de guardar.</div>`;
-  const rows = records.map((record, index) => `<tr class="${conflicts.has(record.sheet) ? "warn-row" : ""}">
-    <td><input type="checkbox" data-nova-selected="${index}" ${record.selected ? "checked" : ""} aria-label="Incluir hoja ${esc(record.sheet)}"></td>
-    <td><b>${esc(record.sheet)}</b>${conflicts.has(record.sheet) ? `<div class="hint danger-t">Fecha duplicada</div>` : ""}</td>
-    <td><input type="date" class="cell" data-nova-date="${index}" value="${esc(record.date || "")}" max="${todayISO()}" aria-label="Fecha de la hoja ${esc(record.sheet)}"></td>
-    <td class="mono r">${qty(record.summary.productSalesUnits)}</td>
-    <td class="mono r">${usd(record.finance.productSalesUsd)}</td>
-    <td class="mono r">${usd(record.finance.declaredSalesUsd)}</td>
-    <td class="hint">${record.sourceDate ? `Excel: ${formatDate(record.sourceDate)}` : "Sin fecha en Excel"}</td>
-  </tr>`).join("");
-  modal("📥 Importación masiva NOVA", `
-    <p><b>${esc(pending.fileName)}</b> · ${records.length} hojas diarias reconocidas.</p>
-    <p class="hint">Revisa la fecha de cada pestaña antes de importar. NOVA tiene fechas incompletas y duplicadas; se guardará un reporte financiero por hoja. Las ventas conservarán el importe, el costo y la comisión calculados en el Excel.</p>
-    ${warning}
-    <label>Almacén destino<select id="novaImportWh">${warehouses.map((warehouse) => `<option value="${warehouse.id}" ${warehouse.id === warehouseId ? "selected" : ""}>${esc(warehouse.name)}</option>`).join("")}</select></label>
-    <div class="row mv10"><button type="button" class="btn ghost small" data-act="nova-select-all">Seleccionar todas</button><button type="button" class="btn ghost small" data-act="nova-select-none">Excluir todas</button><span class="hint">${chosen.length} de ${records.length} hojas seleccionadas</span></div>
-    <div class="table-wrap"><table><thead><tr><th></th><th>Hoja</th><th>Fecha a importar</th><th class="r">Unidades vendidas</th><th class="r">Venta en detalle</th><th class="r">Venta declarada</th><th>Fecha original</th></tr></thead>
-      <tbody>${rows}</tbody></table></div>
-    <div class="row mt14"><button class="btn" type="button" data-act="nova-import-selected">Importar ${chosen.length} hojas seleccionadas</button><button type="button" class="btn ghost" data-act="close-modal">Cancelar</button></div>`, "novaImportForm");
-}
-
-function importNovaSelected() {
-  const pending = ui.novaImport;
-  if (!pending) return;
-  const selected = pending.records.filter((record) => record.selected);
-  if (!selected.length) return toast("Selecciona al menos una hoja para importar.", "err");
-  const closed = selected.find((record) => store.isClosed(record.date));
-  if (closed) return toast(`El día ${closed.date} está cerrado. Excluye esa hoja o pide que lo reabran.`, "err");
-  const missing = selected.filter((record) => !record.date);
-  if (missing.length) return toast(`Asigna una fecha o excluye: ${missing.map((record) => record.sheet).join(", ")}.`, "err");
-  const seen = new Map();
-  for (const record of selected) seen.set(record.date, [...(seen.get(record.date) || []), record.sheet]);
-  const duplicate = [...seen.entries()].find(([, sheets]) => sheets.length > 1);
-  if (duplicate) return toast(`${formatDate(duplicate[0])} está repetida en ${duplicate[1].join(" y ")}. Corrige una fecha o excluye una hoja.`, "err");
-  const imported = [];
-  const warnings = [];
-  for (const record of selected) {
-    const result = store.importSheet({ ...record, warehouseId: pending.warehouseId });
-    imported.push(record.sheet);
-    if (result.errores?.length) warnings.push(`${record.sheet}: ${result.errores.join("; ")}`);
-  }
-  ui.modal = null;
-  ui.novaImport = null;
-  toast(`${imported.length} hojas NOVA importadas · ${pending.fileName}${warnings.length ? ` · Avisos: ${warnings.slice(0, 2).join(" | ")}` : ""}`, warnings.length ? "err" : "ok");
-  render();
-}
-
-function pinarImportModal() {
-  const pending = ui.pinarImport;
-  if (!pending) return;
-  const records = pending.records;
-  const selected = records.filter((record) => record.selected);
-  const closed = selected.filter((record) => store.isClosed(record.date));
-  const warehouses = store.warehousesActive();
-  const warehouseId = warehouses.some((warehouse) => warehouse.id === pending.warehouseId) ? pending.warehouseId : store.activeWarehouseId();
-  pending.warehouseId = warehouseId;
-  const rows = records.map((record, index) => {
-    const sales = record.products.flatMap((product) => product.sales || []);
-    const units = sales.reduce((sum, sale) => sum + (Number(sale.quantity) || 0), 0);
-    const amount = sales.reduce((sum, sale) => sum + (Number(sale.importeUsd) || 0), 0);
-    return `<tr class="${store.isClosed(record.date) ? "warn-row" : ""}">
-      <td><input type="checkbox" data-pinar-selected="${index}" ${record.selected ? "checked" : ""} aria-label="Incluir hoja ${esc(record.sheet)}"></td>
-      <td><b>${esc(record.sheet)}</b></td><td>${formatDate(record.date)}${store.isClosed(record.date) ? `<div class="hint danger-t">Día cerrado</div>` : ""}</td>
-      <td class="mono r">${record.products.length}</td><td class="mono r">${qty(units)}</td><td class="mono r">${usd(amount)}</td><td class="mono r">${qty(record.rate || 0)}</td>
-    </tr>`;
-  }).join("");
-  modal("📥 Importación histórica NovaGest", `
-    <p><b>${esc(pending.fileName)}</b> · ${records.length} hojas con fecha reconocida.</p>
-    <p class="hint">Se importarán en orden cronológico. Los cambios de existencia que el libro registra sin entrada/salida explícita se conservarán como ajustes visibles en los movimientos.</p>
-    ${closed.length ? `<div class="banner">⚠ No se puede modificar: ${closed.map((record) => `${esc(record.sheet)} (${formatDate(record.date)})`).join(", ")}. Excluye las hojas cerradas o pide que un administrador las reabra.</div>` : `<div class="banner info">Confirma el almacén y las fechas antes de aplicar todas las hojas seleccionadas.</div>`}
-    <label>Almacén destino<select id="pinarImportWh">${warehouses.map((warehouse) => `<option value="${warehouse.id}" ${warehouse.id === warehouseId ? "selected" : ""}>${esc(warehouse.name)}</option>`).join("")}</select></label>
-    <div class="row mv10"><button type="button" class="btn ghost small" data-act="pinar-select-all">Seleccionar todas</button><button type="button" class="btn ghost small" data-act="pinar-select-none">Excluir todas</button><span class="hint">${selected.length} de ${records.length} hojas seleccionadas</span></div>
-    <div class="table-wrap"><table><thead><tr><th></th><th>Hoja</th><th>Fecha</th><th class="r">Productos</th><th class="r">Unidades vendidas</th><th class="r">Ventas USD</th><th class="r">Tasa CUP/USD</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <div class="row mt14"><button class="btn" type="button" data-act="pinar-import-selected" ${closed.length ? "disabled" : ""}>Importar ${selected.length} hojas seleccionadas</button><button type="button" class="btn ghost" data-act="close-modal">Cancelar</button></div>`, "pinarImportForm");
-}
-
-function importPinarSelected() {
-  const pending = ui.pinarImport;
-  if (!pending) return;
-  const selected = pending.records.filter((record) => record.selected).sort((a, b) => a.date.localeCompare(b.date));
-  if (!selected.length) return toast("Selecciona al menos una hoja para importar.", "err");
-  const closed = selected.find((record) => store.isClosed(record.date));
-  if (closed) return toast(`El día ${closed.date} está cerrado. Excluye esa hoja o pide que lo reabran.`, "err");
-  const cleared = store.removeLegacyExcelImports(selected.map((record) => record.date), pending.warehouseId);
-  if (cleared.error) return toast(cleared.error, "err");
-  const errors = [];
-  const seenProducts = new Set();
-  for (const record of selected) {
-    const products = record.products.map((product) => {
-      const key = normName(product.name);
-      const skipPriceHistory = !seenProducts.has(key);
-      seenProducts.add(key);
-      return { ...product, skipPriceHistory };
-    });
-    const result = store.importSheet({ ...record, products, warehouseId: pending.warehouseId });
-    if (result.errores?.length) errors.push(`${record.sheet}: ${result.errores.join("; ")}`);
-  }
-  ui.modal = null;
-  ui.pinarImport = null;
-  ui.cuadreDate = selected.at(-1).date;
-  toast(`${selected.length} hojas NovaGest importadas${errors.length ? ` · Avisos: ${errors.slice(0, 2).join(" | ")}` : ""}`, errors.length ? "err" : "ok");
-  render();
-}
-
-function importModal() {
-  const { XLSX, wb, fileName } = ui.xlsx;
-  const data = parseSheet(XLSX, wb, ui.importSheet);
-  if (!data) return toast(`No se reconoció la hoja «${ui.importSheet}».`, "err");
-  data.importKey = `${normName(fileName)}#${ui.importSheet}`;
-  data.sourceFile = fileName;
-  data.sourceFormat = "pinar";
-  const whs = store.warehousesActive();
-  const importWh = whs.some((w) => w.id === ui.importWarehouseId) ? ui.importWarehouseId : store.activeWarehouseId();
-  ui.importWarehouseId = importWh;
-  data.warehouseId = importWh;
-  ui.importData = data;
-  const known = new Set(store.state.products.map((p) => normName(p.name)));
-  const nuevos = data.products.filter((p) => !known.has(normName(p.name))).length;
-  const trash = data.products.filter((p) => store.trashProducts().some((t) => normName(t.name) === normName(p.name))).length;
-  const venta = data.products.reduce((a, p) => a + p.v1 * p.p1 + p.v2 * (p.p2 || p.p1), 0);
-  modal("📥 Importar hoja del Excel", `
-    <p class="hint">${esc(fileName)}</p>
-    <div class="form-grid">
-      <label>Hoja<select id="importSheet">${(ui.xlsx.validSheets || wb.SheetNames).map((s) => `<option ${s === ui.importSheet ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></label>
-      <label>Almacén destino<select id="importWh" data-tip="Las entradas, salidas y ventas de esta hoja entran en ese almacén">${whs.map((w) => `<option value="${w.id}" ${w.id === importWh ? "selected" : ""}>${esc(w.name)}</option>`).join("")}</select></label>
-    </div>
-    <div class="kpis mini">
-      ${kpi("Fecha", formatDate(data.date), weekday(data.date))}
-      ${kpi("Productos", data.products.length, `${nuevos} nuevos`)}
-      ${kpi("Venta", usd(venta), `Tasa ${data.rate || "—"} CUP`)}
-      ${kpi("Cuadre", data.cuadre ? "Sí" : "No", "panel inferior")}
-    </div>
-    ${trash ? `<div class="banner">⚠ ${trash} productos están en la papelera y se omitirán (no se duplican).</div>` : ""}
-    <p class="hint">Se actualizan precios, costos y comisiones (quedan en el historial), se ajusta la existencia al inicio del día <b>en «${esc(store.warehouseName(importWh))}»</b>, se crean las entradas/salidas/ventas de esa fecha y se guarda el cuadre. Reimportar la misma hoja reemplaza ese lote, aunque se corrija su fecha.</p>
-    <div class="row mt14"><button class="btn" type="button" data-act="do-import">Importar ahora</button><button type="button" class="btn ghost" data-act="close-modal">Cancelar</button></div>`, "importForm");
 }
 
 /* ============================ ALMACENES ============================ */
@@ -4213,20 +3893,11 @@ async function ivReadFile(file) {
       iv.sheets = wb.SheetNames;
       iv.sheetName = wb.SheetNames.includes(iv.sheetName) ? iv.sheetName : wb.SheetNames[0];
       const grid = XLSX.utils.sheet_to_json(wb.Sheets[iv.sheetName], { header: 1, raw: true, defval: "" });
-      const parsedGrouped = parsePchInventoryGrid(grid);
-      const pch = parsedGrouped && (parsedGrouped.sections.length > 1 || name.includes("pch")) ? parsedGrouped : null;
-      if (pch) {
-        iv.pchSections = pch.sections;
-        iv.pchSection = pch.sections.some((x) => x.name === iv.pchSection) ? iv.pchSection : pch.sections[0].name;
-        iv.pchDuplicateRows = pch.duplicateRows;
-        iv.rows = (pch.sections.find((x) => x.name === iv.pchSection)?.rows || []).map((row) => ({ ...row }));
-      } else {
-        iv.pchSections = [];
-        iv.pchSection = "";
-        iv.pchDuplicateRows = 0;
-        const text = grid.map((r) => r.map((c) => (c === null || c === undefined ? "" : String(c))).join("\t")).join("\n");
-        iv.rows = parseValuesText(text).rows;
-      }
+      iv.pchSections = [];
+      iv.pchSection = "";
+      iv.pchDuplicateRows = 0;
+      const text = grid.map((r) => r.map((c) => (c === null || c === undefined ? "" : String(c))).join("\t")).join("\n");
+      iv.rows = parseValuesText(text).rows;
     } else {
       iv.pchSections = [];
       iv.pchSection = "";
@@ -5109,35 +4780,9 @@ function bindApp() {
   });
   bindLicenseInputs();
   document.querySelectorAll("[data-cart-price]").forEach((el) => el.addEventListener("change", () => { ui.cart[+el.dataset.cartPrice].price = Number(el.value) || 0; render(); }));
-  $("#importSheet")?.addEventListener("change", (e) => { ui.importSheet = e.target.value; importModal(); render(); });
-  $("#importWh")?.addEventListener("change", (e) => { ui.importWarehouseId = e.target.value; importModal(); render(); });
-  $("#novaImportWh")?.addEventListener("change", (e) => { if (ui.novaImport) ui.novaImport.warehouseId = e.target.value; novaImportModal(); render(); });
-  $("#pinarImportWh")?.addEventListener("change", (e) => { if (ui.pinarImport) ui.pinarImport.warehouseId = e.target.value; pinarImportModal(); render(); });
-  document.querySelectorAll("[data-pinar-selected]").forEach((el) => el.addEventListener("change", (e) => {
-    const record = ui.pinarImport?.records[Number(e.target.dataset.pinarSelected)];
-    if (record) record.selected = e.target.checked;
-    pinarImportModal(); render();
-  }));
-  document.querySelectorAll("[data-nova-date]").forEach((el) => el.addEventListener("change", (e) => {
-    const record = ui.novaImport?.records[Number(e.target.dataset.novaDate)];
-    if (record) record.date = e.target.value;
-    novaImportModal(); render();
-  }));
-  document.querySelectorAll("[data-nova-selected]").forEach((el) => el.addEventListener("change", (e) => {
-    const record = ui.novaImport?.records[Number(e.target.dataset.novaSelected)];
-    if (record) record.selected = e.target.checked;
-    novaImportModal(); render();
-  }));
   $("#whSel")?.addEventListener("change", (e) => { ui.cart = []; if (!store.setActiveWarehouse(e.target.value)) render(); });
   $("#whFilterSel")?.addEventListener("change", (e) => { ui.whFilter = e.target.value; render(); });
   $("#whProvinceSel")?.addEventListener("change", (e) => { ui.whProvince = e.target.value; render(); });
-  $("#xlsxFile")?.addEventListener("change", (e) => e.target.files[0] && handleExcel(e.target.files[0]));
-  const dz = $("#dropzone");
-  if (dz) {
-    dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("over"); });
-    dz.addEventListener("dragleave", () => dz.classList.remove("over"));
-    dz.addEventListener("drop", (e) => { e.preventDefault(); dz.classList.remove("over"); const f = e.dataTransfer.files[0]; if (f) handleExcel(f); });
-  }
   $("#catFilter")?.addEventListener("change", (e) => { ui.cat = e.target.value; render(); });
   $("#sortSel")?.addEventListener("change", (e) => { ui.sort = e.target.value; render(); });
   $("#movDate")?.addEventListener("change", (e) => { ui.movDate = e.target.value; ui.movLimit = 250; render(); });
@@ -5164,11 +4809,6 @@ function bindApp() {
   $("#reportWh")?.addEventListener("change", (e) => { ui.reportWarehouse = e.target.value; render(); });
   $("#mesInforme")?.addEventListener("change", (e) => { ui.mesInforme = e.target.value; render(); });
   $("#textoSize")?.addEventListener("change", (e) => setTexto(e.target.value));
-  $("#weeklySummaryFile")?.addEventListener("change", (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (file) handleWeeklySummaryFile(file);
-  });
 
   $("#prodName")?.addEventListener("input", (e) => {
     const key = normName(e.target.value);
@@ -5708,21 +5348,6 @@ function onClick(e) {
     if (goal && dayTotal >= goal && dayTotal - r.total < goal) setTimeout(() => confetti(`<b>🏆 ¡Meta diaria cumplida!</b><span>${usd(dayTotal)}</span>`), 1200);
     render();
   }
-  else if (act === "do-import") {
-    const rep = store.importSheet(ui.importData);
-    if (rep.errores.length && !rep.movimientos && !rep.creados && !rep.actualizados) return toast(rep.errores.join(" · "), "err");
-    ui.modal = null;
-    confetti(`<b>Hoja ${esc(ui.importData.sheet)} importada</b><span>${esc(rep.almacen || "")} · ${rep.creados} nuevos · ${rep.actualizados} actualizados · ${rep.movimientos} movimientos</span>`);
-    if (rep.omitidos.length || rep.errores.length) toast(`Omitidos: ${rep.omitidos.length}. Avisos: ${rep.errores.join(" | ").slice(0, 200)}`, rep.errores.length ? "err" : "");
-    ui.cuadreDate = ui.importData.date;
-    render();
-  }
-  else if (act === "nova-select-all") { if (ui.novaImport) ui.novaImport.records.forEach((record) => { record.selected = true; }); novaImportModal(); render(); }
-  else if (act === "nova-select-none") { if (ui.novaImport) ui.novaImport.records.forEach((record) => { record.selected = false; }); novaImportModal(); render(); }
-  else if (act === "nova-import-selected") importNovaSelected();
-  else if (act === "pinar-select-all") { if (ui.pinarImport) ui.pinarImport.records.forEach((record) => { record.selected = true; }); pinarImportModal(); render(); }
-  else if (act === "pinar-select-none") { if (ui.pinarImport) ui.pinarImport.records.forEach((record) => { record.selected = false; }); pinarImportModal(); render(); }
-  else if (act === "pinar-import-selected") importPinarSelected();
   else if (act === "wh-demo") {
     if (!allowed("VALUES_IMPORT")) return toast("Tu rol no puede importar valores.", "err");
     confirmModal("<b>Datos de demostración, no mercancía real.</b> Se generarán cantidades ficticias del catálogo compartido en todos los almacenes salvo el principal. Se omitirán existencias y movimientos ya registrados; las cifras afectarán los totales y permitirán ventas. Haz una copia antes de continuar. ¿Deseas aplicarlo?", async () => {
@@ -6045,7 +5670,7 @@ function onClick(e) {
     if (t.tagName !== "DIV" || e.target === t) { ui.modal = null; render(); }
   }
   else if (act === "do-backup") { download("novagest-backup.json", store.exportBackup(), "application/json"); toast("Copia descargada", "ok"); }
-  else if (act === "reset") confirmModal("Esto reemplaza los datos del servidor (para todos) por los datos iniciales de NovaGest (hoja 25 9 26). Crea antes una copia.", () => { store.resetDemo(); toast("Datos recargados desde el Excel", "ok"); });
+  else if (act === "reset") confirmModal("Esto reemplaza los datos del servidor (para todos) por el catálogo inicial de demostración de NovaGest. Crea antes una copia.", () => { store.resetDemo(); toast("Datos iniciales de demostración restablecidos", "ok"); });
   else if (act === "export-csv") exportComprobacion();
   else if (act === "export-heat") {
     const grid = heatmapGrid(store.activeMovements(), { weeks: 8, endDate: (dailySeries().at(-1)?.d) || todayISO() });
@@ -6069,8 +5694,6 @@ function onClick(e) {
   else if (act === "export-movements-view") exportMovementsView();
   else if (act === "export-weekly") exportWeekly();
   else if (act === "export-monthly") exportMonthly();
-  else if (act === "weekly-summary-browse") $("#weeklySummaryFile")?.click();
-  else if (act === "weekly-summary-apply") applyWeeklySummaryImport();
   else if (act === "install-app") {
     const evt = deferredInstall;
     deferredInstall = null;

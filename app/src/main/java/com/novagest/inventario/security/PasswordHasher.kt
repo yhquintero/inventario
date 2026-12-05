@@ -6,10 +6,13 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
 /**
- * PBKDF2-HMAC-SHA256. Nunca se almacenan contraseñas en texto plano.
+ * PBKDF2-HMAC-SHA256 endurecido a 600 000 iteraciones (OWASP 2026),
+ * alineado con `server/novagest_server.py`. Mantiene verificación compatible
+ * con hashes locales anteriores de 120 000 iteraciones.
  */
 object PasswordHasher {
-    private const val ITERATIONS = 120_000
+    const val ITERATIONS = 600_000
+    private const val LEGACY_ITERATIONS = 120_000
     private const val KEY_LENGTH = 256
     private val random = SecureRandom()
 
@@ -19,22 +22,24 @@ object PasswordHasher {
         return Base64.getEncoder().encodeToString(bytes)
     }
 
-    fun hash(password: String, salt: String): String {
+    fun hash(password: String, salt: String, iterations: Int = ITERATIONS): String {
         val spec = PBEKeySpec(
             password.toCharArray(),
             Base64.getDecoder().decode(salt),
-            ITERATIONS,
+            iterations,
             KEY_LENGTH
         )
         val skf = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-        val hash = skf.generateSecret(spec).encoded
+        val derived = skf.generateSecret(spec).encoded
         spec.clearPassword()
-        return Base64.getEncoder().encodeToString(hash)
+        return Base64.getEncoder().encodeToString(derived)
     }
 
     fun verify(password: String, salt: String, expectedHash: String): Boolean {
-        val actual = hash(password, salt)
-        return constantTimeEquals(actual, expectedHash)
+        val current = hash(password, salt, ITERATIONS)
+        if (constantTimeEquals(current, expectedHash)) return true
+        val legacy = hash(password, salt, LEGACY_ITERATIONS)
+        return constantTimeEquals(legacy, expectedHash)
     }
 
     private fun constantTimeEquals(a: String, b: String): Boolean {

@@ -62,7 +62,15 @@ def sign(b64: str) -> str:
     secret = get_secret()
     return b64url_encode(hmac.new(secret, b64.encode(), hashlib.sha256).digest())
 
-def create_token(payload: dict) -> str:
+def create_token(payload: dict, use_ecc: bool = False) -> str:
+    if use_ecc or os.environ.get("LICENSE_USE_ECC", "0") == "1":
+        if os.path.join(ROOT, "server") not in sys.path:
+            sys.path.insert(0, os.path.join(ROOT, "server"))
+        import tls_ecc
+        priv, _pub = tls_ecc.ensure_ecc_signing_keypair(DATA, prefix="license-ecc")
+        if priv is None:
+            raise SystemExit("No se encontró la llave privada ECDSA P-256 (license-ecc.key) para firmar.")
+        return "NG2-" + tls_ecc.ecdsa_sign_token(payload, priv, domain="NOVAGEST-LIC-V2")
     jb = json.dumps(payload, separators=(",", ":"), sort_keys=True, ensure_ascii=False).encode()
     b64 = b64url_encode(jb)
     sig = sign(b64)
@@ -129,7 +137,7 @@ def listar_solicitudes():
         print(f"\n#{r['id']}  [{r['status'] or 'pendiente'}]  {fmt_fecha(r['created_at'])}  ({r['channel'] or 'web'})")
         print(f"   Usuario: {r['client_name']}   Plan: {r['term_label']} ({r['days']} días · {r['license_type']})")
         print(f"   Dispositivo: {r['device_id']}   Teléfono: {r['phone'] or '—'}")
-    print("\nPara crear la clave de una solicitud:  python3 tools/generate_license.py --request <ID>\n")
+    print("\nPara emitir la licencia de una solicitud:  python3 tools/generate_license.py --request <ID>\n")
 
 
 def main():
@@ -142,6 +150,7 @@ def main():
     p.add_argument("--users", type=int, default=20, help="Máx usuarios")
     p.add_argument("--devices", type=int, default=10, help="Máx dispositivos")
     p.add_argument("--features", default="*", help="Features separadas por coma, * = todas")
+    p.add_argument("--ecc", action="store_true", help="Firma asimétrica de Curva Elíptica ECDSA P-256 (formato NG2-)")
     p.add_argument("--requests", action="store_true", help="Lista las solicitudes de licencia recibidas y termina")
     p.add_argument("--request", type=int, default=None, help="Genera la clave de la solicitud con ese ID (marca la solicitud como atendida)")
     args = p.parse_args()
@@ -175,23 +184,24 @@ def main():
         "features": [f.strip() for f in args.features.split(",")] if args.features else ["*"],
         "version": 1,
     }
-    token = create_token(payload)
-    pretty = f"NG-{token}"
+    lic_out = create_token(payload, use_ecc=args.ecc)
+    pretty = lic_out if lic_out.startswith("NG2-") else f"NG-{lic_out}"
     print("\n=== Licencia de Uso Generada ===")
     print(f"Cliente: {payload['client_name']}")
     print(f"Producto: {payload['product']}")
     print(f"Tipo: {payload['type']}")
+    print(f"Algoritmo: {'ECDSA P-256 (Curva Elíptica)' if lic_out.startswith('NG2-') else 'HMAC-SHA256'}")
     print(f"ID: {payload['license_id']}")
     print(f"Emitida: {time.strftime('%d/%m/%Y', time.localtime(issued))}")
     print(f"Expira: {'Permanente' if expires==0 else time.strftime('%d/%m/%Y', time.localtime(expires))} ({args.days} días)")
     print(f"Usuarios: {args.users}  Dispositivos: {args.devices}")
-    print("\n--- Clave (copiar completa) ---")
-    print(token)
-    print("\n--- Con prefijo NG- ---")
+    print("\n--- Licencia (copiar completa) ---")
+    print(lic_out)
+    print("\n--- Con prefijo ---")
     print(pretty)
     print("\n--- Payload ---")
     print(json.dumps(payload, indent=2, ensure_ascii=False))
-    print("\nPara activar: POST /api/license/activate con {\"license_key\": \"<clave>\"}")
+    print("\nPara activar en API: POST /api/license/activate")
     print("O pegar en la pantalla de licencia de la Web/App.")
     if solicitud:
         telefono = (solicitud["phone"] or "").replace("+", "").strip()
@@ -204,7 +214,7 @@ def main():
             "",
             "Pega esta clave en la App en «Licencia de uso → Activar licencia»:",
             "",
-            token,
+            lic_out,
         ])
         db_exec("UPDATE license_requests SET status='atendida', handled_at=?, handled_by='generate_license.py', license_preview=? WHERE id=?",
                 (int(time.time()), pretty[:18] + "…" + pretty[-8:], solicitud["id"]))

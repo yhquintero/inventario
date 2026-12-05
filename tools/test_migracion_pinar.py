@@ -76,7 +76,7 @@ old = copy.deepcopy(converted)
 assert not server.ensure_warehouses(converted)[1] and converted == old
 
 # Una base que ya trae todos los municipios no se duplica ni cambia de versión.
-full = {"products": [], "movements": [], "warehouseEntries": [], "excelDailyReports": [],
+full = {"products": [], "movements": [], "warehouseEntries": [],
         "warehouses": [{"id": "w" + code, "name": server._municipal_warehouse_name(prov, name), "location": f"{name}, {prov}", "isDefault": code == "PRI"} for prov, name, code in server.CUBA_MUNICIPALITIES]}
 server.q("DELETE FROM schema_migrations WHERE name=?", (server.CUBA_MIGRATION,))
 server.q("UPDATE app_state SET version=20,data=? WHERE id=1", (json.dumps(full),))

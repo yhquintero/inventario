@@ -23,7 +23,7 @@ globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: 
 const { limpiarExistenciasMuertas, recortarEntradas, ENTRIES_BUDGET } = await import(pathToFileURL(join(tmp, "store.js")).href);
 
 const SHARED = ["products", "movements", "cuadres", "audit", "rates", "priceHistory", "weekly",
-  "excelDailyReports", "settings", "warehouses", "warehouseEntries", "customers", "credits",
+  "settings", "warehouses", "warehouseEntries", "customers", "credits",
   "fichas", "ipvControls", "surveys"];
 
 const tam = (o) => Buffer.byteLength(JSON.stringify(o), "utf8");

@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""
+Suite de pruebas automatizadas del Módulo Económico-Financiero Dual
+(NCIF Cuba + Ley 113 ONAT + Bancarización BCC + NIIF/IFRS Internacional + Smart Cards + QR ECDSA P-256).
+"""
+from __future__ import annotations
+
+import importlib.util
+import os
+import tempfile
+from pathlib import Path
+from urllib.parse import urlencode
+
+ROOT = Path(__file__).resolve().parent.parent
+os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="ng-fin-dual-")
+os.environ["NOVAGEST_DEMO_USERS"] = "1"
+os.environ["LICENSE_SECRET"] = "test-dual-finance-secret-32bytes!!"
+os.environ["REQUIRE_ADMIN_TOTP"] = "0"
+
+spec = importlib.util.spec_from_file_location("ng_fin_dual_srv", ROOT / "server" / "novagest_server.py")
+server = importlib.util.module_from_spec(spec)
+assert spec and spec.loader
+spec.loader.exec_module(server)
+server.init_db()
+
+
+class MockHandler:
+    def __init__(self, method: str = "GET", path: str = "/api/fin/estados-completos", payload=None, role: str = "ECONOMICO"):
+        self.command = method
+        self.path = path
+        self.headers = {"X-CP": "1", "Host": "localhost:8765"}
+        self.payload = payload if payload is not None else {}
+        self.role = role
+        self.status = None
+        self.result = None
+
+    def auth(self):
+        return {
+            "id": 10,
+            "user_id": 10,
+            "role": self.role,
+            "username": self.role.lower(),
+            "display_name": self.role.title(),
+            "totp_enabled": 1,
+        }
+
+    def body(self, **_):
+        return self.payload
+
+    def err(self, status, message):
+        self.status, self.result = status, {"error": message}
+        return self.result
+
+    def send_json(self, status, result, **_):
+        self.status, self.result = status, result
+        return result
+
+    def ip(self):
+        return "127.0.0.1"
+
+
+def call(method: str, path: str, payload=None, role: str = "ECONOMICO", ident: str = "") -> tuple[int, dict]:
+    base_path = path.split("?", 1)[0]
+    route_fn = server.ROUTES.get((method, base_path))
+    if route_fn is None and ident:
+        parts = base_path.split("/")
+        for idx, seg in enumerate(parts):
+            if seg == ident:
+                cand = "/".join(parts[:idx] + [":id"] + parts[idx + 1:])
+                route_fn = server.ROUTES.get((method, cand))
+                if route_fn is not None:
+                    break
+    assert route_fn is not None, f"Ruta no registrada: {method} {base_path}"
+    h = MockHandler(method=method, path=path, payload=payload, role=role)
+    route_fn(h, ident)
+    assert h.status is not None
+    return h.status, h.result
+
+
+def main() -> None:
+    # 1. Separación RBAC: AUDITOR y SUPERVISOR leen, pero NO pueden contabilizar ni mutar perfil
+    st_aud_get, res_est = call("GET", "/api/fin/plantillas-operacion", role="AUDITOR")
+    assert st_aud_get == 200 and len(res_est["plantillas"]) >= 8
+    st_sup_get, _ = call("GET", "/api/fin/plantillas-operacion", role="SUPERVISOR")
+    assert st_sup_get == 200
+
+    for rol_sin_edicion in ("AUDITOR", "SUPERVISOR"):
+        st_post, _ = call("POST", "/api/fin/operacion-guiada", {"plantilla": "VENTA_TRANSFERENCIA", "monto": 100}, role=rol_sin_edicion)
+        assert st_post == 403, f"{rol_sin_edicion} no debe tener FINANCE_EDIT (recibió {st_post})"
+
+    # VENDEDOR no tiene acceso de lectura ni escritura al cockpit financiero
+    st_vend, _ = call("GET", "/api/fin/estados-completos", role="VENDEDOR")
+    assert st_vend == 403
+
+    # 2. Perfil contable-fiscal Dual (NCIF Cuba + NIIF Internacional)
+    st_prof, prof = call("PUT", "/api/fin/perfil", {
+        "marco": "DUAL",
+        "tipo_entidad": "MIPYME_PRIVADA",
+        "moneda_funcional": "USD",
+        "moneda_local": "CUP",
+        "tasa_cup_usd": 320,
+        "bancarizacion_limite_efectivo_cup": 5000,
+    }, role="ECONOMICO")
+    assert st_prof == 200 and prof["perfil"]["tipo_entidad"] == "MIPYME_PRIVADA"
+
+    # 3. Tarjetas Inteligentes sin tecnicismos (`/api/fin/operacion-guiada`)
+    st_op1, op1 = call("POST", "/api/fin/operacion-guiada", {
+        "plantilla_id": "aporte_capital",
+        "fecha": "2026-11-02",
+        "monto": 5000,
+        "canal": "banco",
+        "descripcion": "Capital semilla MiPYME",
+    }, role="CONTADOR")
+    assert st_op1 == 201, op1
+
+    st_op2, op2 = call("POST", "/api/fin/operacion-guiada", {
+        "plantilla_id": "venta_contado",
+        "fecha": "2026-11-10",
+        "monto": 2400,
+        "canal": "banco",
+        "descripcion": "Venta corporativa transferencia",
+    }, role="ECONOMICO")
+    assert st_op2 == 201, op2
+
+    st_op3, op3 = call("POST", "/api/fin/operacion-guiada", {
+        "plantilla_id": "venta_contado",
+        "fecha": "2026-11-12",
+        "monto": 100,
+        "canal": "caja",
+        "descripcion": "Cobro en caja física",
+    }, role="ECONOMICO")
+    assert st_op3 == 201, op3
+
+    # 4. Intérprete de lenguaje natural (`/api/fin/comando-rapido`)
+    st_cmd_prev, cmd_prev = call("POST", "/api/fin/comando-rapido", {
+        "comando": "nomina banco 180",
+        "fecha": "2026-11-15",
+        "preview": True,
+    })
+    assert st_cmd_prev == 200 and cmd_prev.get("preview") is True, cmd_prev
+
+    st_cmd_exec, cmd_exec = call("POST", "/api/fin/comando-rapido", {
+        "comando": "nomina banco 180",
+        "fecha": "2026-11-15",
+    })
+    assert st_cmd_exec == 201, cmd_exec
+
+    # 5. Estados Financieros NIIF/NCIF, Flujo de Efectivo, Tributos ONAT + BCC y Sello ECDSA P-256
+    qs = urlencode({"desde": "2026-11-01", "hasta": "2026-11-30"})
+    st_er, er = call("GET", f"/api/fin/estado-resultados?{qs}", role="AUDITOR")
+    assert st_er == 200, er
+    total_ing = er["ingresos"]["total"] if isinstance(er.get("ingresos"), dict) else er["ingresos"]
+    assert total_ing >= 2500.0, er
+
+    st_bg, bg = call("GET", "/api/fin/balance-general?hasta=2026-11-30", role="AUDITOR")
+    assert st_bg == 200 and bg["cuadra"] is True, bg
+
+    st_fe, fe = call("GET", f"/api/fin/flujo-efectivo?{qs}", role="AUDITOR")
+    assert st_fe == 200, fe
+
+    st_trib, trib = call("GET", f"/api/fin/impuestos?{qs}", role="AUDITOR")
+    assert st_trib == 200, trib
+
+    st_full, full = call("GET", f"/api/fin/estados-completos?{qs}", role="AUDITOR")
+    assert st_full == 200, full
+
+    # 6. Reversión auditable (contrapartida NCIF)
+    asientos = server.q("SELECT id FROM fin_asientos ORDER BY id DESC LIMIT 1")
+    aid_to_rev = asientos[0]["id"]
+    st_rev, rev = call("POST", f"/api/fin/asientos/{aid_to_rev}/reversar", {"motivo": "Ajuste de cierre"}, role="CONTADOR", ident=str(aid_to_rev))
+    assert st_rev in (200, 201), rev
+
+    # 7. QR autenticado con ECDSA P-256 + verificación pública anti-phishing
+    call("PUT", "/api/fin/qr", {
+        "titular": "NovaGest MiPYME SURL",
+        "banco": "BPA",
+        "cuenta": "9204-1234-5678-9012",
+        "moneda": "CUP",
+        "referencia": "CAJA-01",
+    }, role="ADMINISTRADOR")
+    st_qr, qr = call("GET", "/api/fin/qr/pago?monto=1500&concepto=Factura104", role="ECONOMICO")
+    assert st_qr == 200 and qr["token"] and qr["publicKeyJwk"]["crv"] == "P-256", qr
+
+    st_vqr, vqr = call("GET", f"/api/fin/qr/verificar?{urlencode({'t': qr['token']})}", role="VENDEDOR")
+    assert st_vqr == 200 and vqr["verificado"] is True and vqr["datos"]["monto"] == "1500", vqr
+
+    # Manipular el token QR debe ser rechazado
+    partes = qr["token"].split(".")
+    bad_tok = f"{partes[0]}.{'A' if partes[1][0] != 'A' else 'B'}{partes[1][1:]}"
+    st_bad, vbad = call("GET", f"/api/fin/qr/verificar?{urlencode({'t': bad_tok})}", role="VENDEDOR")
+    assert st_bad == 200 and vbad["verificado"] is False, vbad
+
+    # 8. Respaldo y restauración completa incluyendo `fin_perfil` y columnas NCIF/NIIF
+    bak_name = server.make_backup("test-fin", "admin")
+    st_rest, rest = call("POST", f"/api/backups/{bak_name}", {}, role="ADMINISTRADOR", ident=bak_name)
+    assert st_rest == 200 and rest["ok"] is True
+
+    print("OK — Suite Dual NCIF Cuba (ONAT Ley 113 + BCC) + NIIF/IFRS + Smart Cards + QR ECDSA P-256 + RBAC")
+
+
+if __name__ == "__main__":
+    main()

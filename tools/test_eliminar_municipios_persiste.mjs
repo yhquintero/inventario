@@ -119,7 +119,7 @@ try {
   // el cliente recorta el estado antes de enviarlo (web/js/store.js).
   const { limpiarExistenciasMuertas, recortarEntradas } = await import(pathToFileURL(join(root, "web/js/store.js")).href);
   const SHARED = ["products", "movements", "cuadres", "audit", "rates", "priceHistory", "weekly",
-    "excelDailyReports", "settings", "warehouses", "warehouseEntries", "customers", "credits",
+    "settings", "warehouses", "warehouseEntries", "customers", "credits",
     "fichas", "ipvControls", "surveys"];
   const payload = {};
   for (const k of SHARED) payload[k] = antes.state[k];

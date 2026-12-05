@@ -177,18 +177,20 @@ if ($LASTEXITCODE -ne 0) {
 }
 Ok 'Libreria cryptography lista.'
 
-# --------------------------------- mkcert ---------------------------------
+# --------------------------------- mkcert / ECC ---------------------------------
+$mkPath = $null
 $mk = Get-Command mkcert -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($mk) {
     $mkPath = $mk.Source
 } else {
     $wg = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\mkcert.exe'
-    if (Test-Path $wg) { $mkPath = $wg } else {
-        Fallo 'mkcert no esta instalado. Instalalo con:  winget install FiloSottile.mkcert'
-        exit 1
-    }
+    if (Test-Path $wg) { $mkPath = $wg }
 }
-Ok "mkcert: $mkPath"
+if ($mkPath) {
+    Ok "mkcert (modo Curva Eliptica ECDSA P-256): $mkPath"
+} else {
+    Aviso 'mkcert no esta instalado; se generara un certificado X.509 ECDSA P-256 nativo con Python.'
+}
 
 # ----------------- IPs IPv4 actuales de esta laptop (incluye el hotspot) -----------------
 $ips = @()
@@ -204,17 +206,35 @@ if (-not $ips) {
     } | Where-Object { $_ -notlike '169.254.*' } | Select-Object -Unique)
 }
 
-# -------------------------------- Certificado --------------------------------
+# -------------------------------- Certificado ECDSA P-256 --------------------------------
 if (-not (Test-Path $certs)) { New-Item -ItemType Directory -Path $certs | Out-Null }
 $nombres = @('localhost', '127.0.0.1', '::1', 'sqlserver', $env:COMPUTERNAME) + $ips
-Write-Host "  Creando certificado para: $($nombres -join ' ')"
-& $mkPath -install
-& $mkPath -cert-file (Join-Path $certs 'cuadre.crt') -key-file (Join-Path $certs 'cuadre.key') @nombres | Out-Null
-if ($LASTEXITCODE -ne 0) {
-    Fallo 'mkcert no pudo crear el certificado (revisa el mensaje anterior).'
-    exit 1
+$certSrv = Join-Path $certs 'cuadre.crt'
+$keySrv  = Join-Path $certs 'cuadre.key'
+Write-Host "  Creando certificado de Curva Eliptica (ECDSA P-256) para: $($nombres -join ' ')"
+if ($mkPath) {
+    & $mkPath -install
+    & $mkPath -ecdsa -cert-file $certSrv -key-file $keySrv @nombres | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Fallo 'mkcert -ecdsa no pudo crear el certificado (revisa el mensaje anterior).'
+        exit 1
+    }
+    Ok 'Certificado ECDSA P-256 creado en certs\ (mkcert -ecdsa)'
+} else {
+    $pyCmd = Get-Command python -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $pyCmd) { $pyCmd = Get-Command py -ErrorAction SilentlyContinue | Select-Object -First 1 }
+    if (-not $pyCmd) {
+        Fallo 'No se encontro ni mkcert ni Python para generar el certificado ECDSA.'
+        exit 1
+    }
+    $hostsJson = ($nombres | ConvertTo-Json -Compress)
+    & $pyCmd.Source -c "import json, shutil, sys; sys.path.insert(0, r'$PSScriptRoot'); import tls_ecc; r = tls_ecc.ensure_ecc_tls_cert(r'$certs', json.loads(sys.argv[1])); shutil.copyfile(r['cert'], r'$certSrv'); shutil.copyfile(r['key'], r'$keySrv')" $hostsJson
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $certSrv)) {
+        Fallo 'No se pudo generar el certificado ECDSA con Python.'
+        exit 1
+    }
+    Ok 'Certificado X.509 ECDSA P-256 generado en certs\ (CA local en certs\novagest-ecc-ca.crt)'
 }
-Ok 'Certificado creado en certs\'
 
 # --------------------------------- Firewall ---------------------------------
 function Test-ReglaFirewall {

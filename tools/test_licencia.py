@@ -125,7 +125,7 @@ def prueba_mensaje():
     _check(lineas[1] == "", "falta la línea en blanco tras el saludo")
     _check(lineas[2] == "👤 Usuario: Tienda Nova", lineas[2])
     _check(lineas[3] == "🆔 ID Dispositivo: web-hhsp9rqlmv5zhygs", lineas[3])
-    _check(lineas[4] == "📦 Producto: NovaGest v1.0.0", lineas[4])
+    _check(lineas[4] == f"📦 Producto: NovaGest v{srv.APP_VERSION}", lineas[4])
     _check(lineas[5] == "📅 Plan: 1 mes (30 días) · FULL", lineas[5])
     _check(re.fullmatch(r"🕒 Fecha Actual: \d{2}/\d{2}/\d{4}, \d{1,2}:\d{2}:\d{2} [ap]\.m\.", lineas[6]) is not None, lineas[6])
 
