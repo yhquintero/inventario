@@ -15,7 +15,7 @@ val keystoreProps = Properties().apply {
 
 android {
     namespace = "com.novagest.keygen"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.novagest.keygen"
