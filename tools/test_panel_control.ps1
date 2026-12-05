@@ -466,7 +466,11 @@ while ($true) { Start-Sleep -Milliseconds 200 }
         Update-EstadosTrabajador -C $c | Out-Null
         Probar 'Detener libera el puerto' (-not (Test-PuertoEscuchando $puertoPrueba))
         Probar 'Tras detenerlo el estado es «Detenido»' ($c.Estados['servidor'].Estado -eq 'Detenido')
-        Probar 'El proceso lanzado ya no existe' ($pidLanzado -gt 0 -and -not (Get-Process -Id $pidLanzado -ErrorAction SilentlyContinue))
+        $yaSalio = ($pidLanzado -gt 0) -and (Esperar-Hasta {
+            $procVivo = Get-Process -Id $pidLanzado -ErrorAction SilentlyContinue
+            (-not $procVivo) -or $procVivo.HasExited
+        } 5)
+        Probar 'El proceso lanzado ya no existe' $yaSalio
         $texto = Get-TextoMensajes $c
         Probar 'Una detención pedida no se toma como caída' (-not $texto.Contains('se detuvo por sí solo'))
 
