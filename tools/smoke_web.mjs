@@ -206,15 +206,18 @@ const atest = async (name, fn) => {
   catch (e) { fail++; console.log(`  ✖ ${name}\n     ${e.message}`); }
 };
 
-test("Directorio Transfermóvil queda bajo emisión QR y conserva revelado/copias seguros", () => {
+test("Transfermóvil tiene pestaña propia junto a Cuentas & Cobro QR ECC", () => {
   const finance = readFileSync(join(root, "web/js/financiero.js"), "utf8");
-  const qrForm = finance.indexOf('<form id="finQrEmitirForm"');
-  const formEnd = finance.indexOf("</form>", qrForm) + "</form>".length;
-  const bankPanel = finance.indexOf("${bankDirectory}", qrForm);
-  const qrResult = finance.indexOf("${st.qrPago ?", qrForm);
-  assert.ok(qrForm >= 0 && bankPanel > formEnd && qrResult > bankPanel, "el directorio debe ir inmediatamente después del formulario QR");
-  assert.match(finance.slice(formEnd, bankPanel), /^\s*$/, "no debe intercalarse contenido entre el botón y el directorio");
-  for (const heading of ["No.", "ID", "Número de la cuenta", "Moneda", "Sucursal", "Móvil / contacto"]) assert.ok(finance.includes(`<th>${heading}</th>`));
+  const catalogStart = finance.indexOf("function renderCatalogoYQr() {");
+  const transferStart = finance.indexOf("function renderTransfermovil() {");
+  const catalogEnd = finance.indexOf("\nfunction ", catalogStart + 10);
+  const catalog = finance.slice(catalogStart, catalogEnd);
+  const transfer = finance.slice(transferStart, catalogStart);
+  assert.match(finance, /\["catalogo", "🗂️ Cuentas & Cobro QR ECC"\],\s*\["transfermovil", "🏦 Cuentas Transfermóvil"\]/, "la nueva pestaña debe estar junto a Cuentas & Cobro QR ECC");
+  assert.match(finance, /st\.tab === "transfermovil"\) contenidoTab = renderTransfermovil\(\)/, "la pestaña nueva debe mostrar su directorio dedicado");
+  assert.doesNotMatch(catalog, /Cuentas Transfermóvil|finBankDirectoryTitle|bankDirectory/, "el directorio debe salir del módulo QR");
+  assert.match(transfer, /finBankDirectoryTitle/, "el directorio debe vivir en la pestaña propia");
+  for (const heading of ["No.", "ID", "Número de la cuenta", "Moneda", "Sucursal", "Móvil / contacto"]) assert.ok(transfer.includes(`<th>${heading}</th>`));
   assert.match(finance, /Copiar bloque para factura/);
   assert.match(finance, /No crea ni certifica una factura fiscal/);
   assert.match(finance, /\["tm-reveal", "tm-invoice", "tm-copy-number"\]/, "cada acción debe pasar por el revelado auditado");
