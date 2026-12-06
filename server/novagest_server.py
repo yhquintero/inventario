@@ -1896,6 +1896,10 @@ def maintenance_blocks(method, path, user):
     control = q("SELECT enabled FROM operation_control WHERE id=1", one=True)
     if not control or not control["enabled"]:
         return False
+    # License renewal must remain reachable before login. These handlers still
+    # validate signatures/expiry; they must never reopen operational writes.
+    if path in ("/api/license/verify", "/api/license/activate", "/api/license/request"):
+        return False
     if path in ("/api/login", "/api/logout", "/api/logout-all", "/api/devices/report", "/api/operations/acknowledge"):
         return False
     if user and user["role"] == "ADMINISTRADOR" and (path in TOTP_GRACE_PATHS or path in ("/api/operations/maintenance-plan", "/api/operations/maintenance", "/api/operations/requests", "/api/operations/approve", "/api/operations/check-approval", "/api/operations/checklist", "/api/project/reset", "/api/backups", "/api/backups/rehearse") or path == "/api/backups/:id"):
