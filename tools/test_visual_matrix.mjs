@@ -1,4 +1,4 @@
-/** Real Web UI with fictional API fixtures. Screenshots + geometry gates, contrast report. */
+/** Real Web UI with fictional API fixtures. Screenshots + geometry, JavaScript and contrast gates. */
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
@@ -8,7 +8,7 @@ import { ROLE_ORDER, can } from '../web/js/calc.js';
 
 const root = resolve('web'), output = resolve('artifacts/visual');
 await mkdir(output, {recursive:true});
-const mime = {'.html':'text/html', '.js':'text/javascript', '.css':'text/css', '.svg':'image/svg+xml', '.png':'image/png', '.jpg':'image/jpeg', '.woff2':'font/woff2'};
+const mime = {'.html':'text/html', '.js':'text/javascript', '.mjs':'text/javascript', '.css':'text/css', '.svg':'image/svg+xml', '.png':'image/png', '.jpg':'image/jpeg', '.woff2':'font/woff2'};
 const server = createServer(async(req,res) => {
   const path = resolve(root, '.' + new URL(req.url,'http://test').pathname.replace(/^\/$/,'/index.html'));
   if (!path.startsWith(root + sep)) {res.writeHead(403); res.end(); return;}
@@ -19,7 +19,7 @@ await new Promise(r => server.listen(0,'127.0.0.1',r));
 let browser;
 const reports = [];
 try {
-  browser = await chromium.launch({headless:true});
+  browser = await chromium.launch({headless:true, ...(process.env.CHROMIUM_EXECUTABLE_PATH ? {executablePath:process.env.CHROMIUM_EXECUTABLE_PATH} : {})});
   for (const role of ROLE_ORDER) for (const theme of ['light','dark']) for (const width of [1440,390]) {
     const context = await browser.newContext({viewport:{width,height:900}, serviceWorkers:'block', reducedMotion:'reduce'});
     await context.addInitScript(() => localStorage.setItem('novagest.tour','1'));
@@ -41,7 +41,12 @@ try {
     const routes = ['home', ...(can(role,'INVENTORY_VIEW') ? ['inventory'] : []), ...(can(role,'VALUES_IMPORT') ? ['importValues'] : [])];
     for (const section of routes) {
       await page.goto(`http://127.0.0.1:${server.address().port}/#${section}`);
-      await page.locator('.shell').waitFor();
+      try { await page.locator('.shell').waitFor(); }
+      catch (error) {
+        await page.screenshot({path:resolve(output,`${role}-${theme}-${width}-${section}-startup-failure.png`)});
+        await writeFile(resolve(output,'startup-errors.json'),JSON.stringify({errors,body:await page.locator('body').innerText()},null,2));
+        throw error;
+      }
       await page.locator('.ng-coach summary img').waitFor();
       await page.evaluate(() => document.fonts.ready);
       const tag = `${role}-${theme}-${width}-${section}`;
@@ -71,6 +76,7 @@ try {
       });
       reports.push({tag,geometry,contrast,errors:[...errors]});
       assert.deepEqual(errors,[],`${tag}: JS errors`);
+      assert.deepEqual(contrast,[],`${tag}: insufficient text contrast`);
     }
     await context.close();
   }

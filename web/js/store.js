@@ -800,7 +800,7 @@ class Store {
       this.maintenance = operations.maintenance;
       if (changed) this.emit(false);
     }
-    await api("/devices/report", { method: "POST", body: { clientVersion: "Web 1.1.0 / shell v74", stateVersion: this.version, pending: !!(this.dirty || this.clearConflictPending) } });
+    await api("/devices/report", { method: "POST", body: { clientVersion: "Web 1.1.0 / shell v75", stateVersion: this.version, pending: !!(this.dirty || this.clearConflictPending) } });
     if (this.maintenance?.enabled) return;
     if (this.dirty) { this.flush(); return; }   // reintento automático tras quedarse sin conexión
     const r = await api("/state/version");

@@ -109,6 +109,8 @@ jobs:
           bash tools/ci_paso.sh python3 tools/test_operations.py
           bash tools/ci_paso.sh python3 tools/test_release_manifest.py
           bash tools/ci_paso.sh python3 tools/test_safety_controls.py
+          bash tools/ci_paso.sh python3 tools/test_runtime_diagnosis.py
+          bash tools/ci_paso.sh python3 tools/test_user_admin_boundary.py
           bash tools/ci_paso.sh python3 tools/test_finanzas_ncif_niif.py
           bash tools/ci_paso.sh python3 tools/test_sitio.py
           bash tools/ci_paso.sh python3 tools/test_guia_mostrador.py
@@ -172,7 +174,7 @@ jobs:
         run: |
           set -o pipefail
           chmod +x gradlew
-          if ! ./gradlew testDebugUnitTest compileDebugAndroidTestKotlin :keygen:assembleDebug :app:assembleRelease --stacktrace 2>&1 | tee gradle.log; then
+          if ! ./gradlew --no-parallel --max-workers=1 testDebugUnitTest compileDebugAndroidTestKotlin :keygen:assembleDebug :app:assembleRelease --stacktrace 2>&1 | tee gradle.log; then
             # Publica la causa como anotaciones (visibles en el resumen del CI sin
             # abrir los registros): errores de Kotlin/Java, pruebas fallidas y el
             # bloque «What went wrong» de Gradle.

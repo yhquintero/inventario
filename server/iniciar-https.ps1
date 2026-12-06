@@ -442,23 +442,11 @@ if (-not $ocupado) {
 if ($ocupado) {
     Write-Host ''
     Fallo "El puerto $Puerto ya esta en uso: cierra la otra ventana del servidor y vuelve a ejecutar este script."
-    # Si quien ocupa el puerto es el propio servidor de NovaGest, la Web ya esta
-    # sirviendo: se abre en el navegador (no hay que arrancar nada de nuevo).
-    $propio = $false
-    try {
-        $dueno = @(Get-NetTCPConnection -State Listen -LocalPort $Puerto -ErrorAction Stop |
-            Select-Object -First 1 -ExpandProperty OwningProcess)
-        if ($dueno) {
-            $cmdLine = (Get-CimInstance Win32_Process -Filter "ProcessId=$dueno" -ErrorAction Stop).CommandLine
-            if ($cmdLine -and ($cmdLine -like '*novagest_server.py*' -or $cmdLine -like '*serve.py*')) { $propio = $true }
-        }
-    } catch { }
-    if ($propio) {
-        Ok "La Web ya esta sirviendo en https://localhost:$Puerto."
-        if ($AbrirNavegador) {
-            try { Start-Process "https://localhost:$Puerto" } catch { }
-        }
-    }
+    # No abrir una Web nueva sobre una API vieja: el puerto ocupado no prueba compatibilidad.
+    Aviso 'No se abrira el navegador ni se reutilizara automaticamente esta instancia.'
+    Aviso 'En el Panel de Control pulsa Detener servidor y despues Iniciar servidor desde esta carpeta.'
+    Aviso 'Si pertenece a otra carpeta o no puedes identificarlo, no termines procesos a ciegas.'
+    Aviso 'No borres la base de datos ni el almacenamiento del navegador.'
     exit 1
 }
 

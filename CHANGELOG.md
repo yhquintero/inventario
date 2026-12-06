@@ -1,3 +1,11 @@
+## Sin publicar · Seguridad administrativa y diagnóstico de instancia
+
+- Se impide que JEFE cree, promueva o modifique cuentas Administrador; validación de contraseña previa a cambios y revocación de sesiones/secretos pendientes al reiniciar 2FA.
+- El iniciador HTTPS no reutiliza silenciosamente instancias anteriores; huella de código y CLI de diagnóstico de solo lectura para investigar el 404 de vaciado.
+- Corregido MIME `.mjs` en la matriz visual; 80 vistas verificadas en Chromium y contraste corregido en ambos temas, con nuevo bloqueo de regresiones en CI.
+- Gradle serializado para mitigar escrituras concurrentes de esquemas Room; compilación Android pendiente de CI.
+- Procedimiento, evidencia y siguientes propuestas: `docs/SEGURIDAD_Y_DIAGNOSTICO_RUNTIME.md`.
+
 ## Sin publicar · Catálogo, provincias y controles de operación
 
 - Diagnóstico explícito de desfase Web/servidor al abrir un vaciado; no se borra nada ante un 404.

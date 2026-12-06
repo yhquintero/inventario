@@ -2101,7 +2101,7 @@ function usersView() {
       <tbody>${store.state.users.map((u) => `<tr><td><strong>${esc(u.displayName)}</strong><div class="hint">${esc(u.email || "")}</div></td><td class="mono">${esc(u.username)}</td><td><span class="tag mov">${esc(ROLE_LABELS[u.role] || u.role)}</span></td>
         <td>${u.totpEnabled ? "<span class='tag entrada'>Activa</span>" : "<span class='hint'>No</span>"}</td><td class="hint">${ago(u.lastLogin)}</td>
         <td>${u.active ? "<span class='tag entrada'>Activo</span>" : "<span class='tag salida'>Inactivo</span>"}</td>
-        ${canEdit ? `<td class="row nowrap"><button class="btn ghost small" data-edit-user="${u.id}">Editar</button><button class="btn ghost small" data-toggle-user="${u.id}">${u.active ? "Desactivar" : "Activar"}</button>${u.totpEnabled ? `<button class="btn ghost small" data-reset2fa="${u.id}">Quitar 2FA</button>` : ""}</td>` : ""}</tr>`).join("") || `<tr><td colspan="7" class="hint">Cargando…</td></tr>`}</tbody>
+        ${canEdit ? `<td class="row nowrap"><button class="btn ghost small" data-edit-user="${u.id}" ${u.role === "ADMINISTRADOR" && !allowed("WAREHOUSE_CLEAR") ? "disabled" : ""}>Editar</button><button class="btn ghost small" data-toggle-user="${u.id}" ${u.role === "ADMINISTRADOR" && !allowed("WAREHOUSE_CLEAR") ? "disabled" : ""}>${u.active ? "Desactivar" : "Activar"}</button>${u.totpEnabled ? `<button class="btn ghost small" data-reset2fa="${u.id}" ${u.role === "ADMINISTRADOR" && !allowed("WAREHOUSE_CLEAR") ? "disabled" : ""}>Quitar 2FA</button>` : ""}</td>` : ""}</tr>`).join("") || `<tr><td colspan="7" class="hint">Cargando…</td></tr>`}</tbody>
     </table></div>`;
 }
 
@@ -4103,7 +4103,7 @@ function rateModal(r = null) {
 
 const ROLE_DESCRIPTIONS = {
   ADMINISTRADOR: "Administración completa; incluye restauración, reapertura, limpiezas y gestión de usuarios/licencias.",
-  JEFE: "Supervisión completa y administración de usuarios; sin acciones reservadas al Administrador.",
+  JEFE: "Supervisión y gestión de cuentas no administrativas; no crea, modifica ni recupera cuentas Administrador.",
   SUPERVISOR: "Supervisa operación, cierres, finanzas y auditoría; no administra usuarios, configuración, licencias ni restauraciones.",
   ECONOMICO: "Cuadres, cierres, tasas, informes, clientes/fiados, auditoría y Fichas IPV.",
   CONTADOR: "Informes y consultas financieras, cuadre editable, tasas, auditoría y Fichas IPV; no opera ventas ni cierra días.",
@@ -4113,7 +4113,8 @@ const ROLE_DESCRIPTIONS = {
 };
 
 function userModal(u = null) {
-  const roles = [...ROLE_ORDER].reverse();
+  if (u?.role === "ADMINISTRADOR" && !allowed("WAREHOUSE_CLEAR")) return toast("Solo Administrador puede modificar esta cuenta.", "err");
+  const roles = [...ROLE_ORDER].reverse().filter(r => r !== "ADMINISTRADOR" || allowed("WAREHOUSE_CLEAR"));
   const selectedRole = u?.role || "AUDITOR";
   modal(u ? "Editar usuario" : "Nuevo usuario", `
     <div class="form-grid">
@@ -5748,7 +5749,7 @@ function onClick(e) {
     api("/project/reset-preview").then(preview => {
       if (!preview.ok) {
         if (preview.status === 404) {
-          modal("La Web y el servidor no están actualizados juntos", `<p>El servidor no reconoce la vista previa del vaciado. No se ha borrado ningún dato.</p><ol><li>Actualiza la carpeta completa de NovaGest, no solo web/.</li><li>Detén el servidor en el Panel de Control y vuelve a iniciarlo desde esa carpeta.</li><li>Comprueba que solo haya un servidor escuchando en el puerto 8443.</li><li>Recarga la Web y vuelve a abrir la vista previa.</li></ol><p>No elimines manualmente la base ni borres el almacenamiento del navegador: podrías perder cambios pendientes.</p><div class="row"><button type="button" class="btn" data-act="close-modal">Entendido</button></div>`, "serverUpgradeHelp"); render(); return;
+          modal("La Web y el servidor no están actualizados juntos", `<p>El servidor no reconoce la vista previa del vaciado. No se ha borrado ningún dato.</p><ol><li>Actualiza la carpeta completa de NovaGest, no solo web/.</li><li>Detén el servidor en el Panel de Control y vuelve a iniciarlo desde esa carpeta.</li><li>Comprueba que solo haya un servidor escuchando en el puerto 8443.</li><li>Ejecuta desde la carpeta actual: <code>python tools/diagnose_runtime.py --url https://localhost:8443</code>. Si indica otra revisión o reinicio pendiente, resuélvelo antes de continuar.</li><li>Recarga la Web y vuelve a abrir la vista previa.</li></ol><p>No elimines manualmente la base ni borres el almacenamiento del navegador: podrías perder cambios pendientes.</p><div class="row"><button type="button" class="btn" data-act="close-modal">Entendido</button></div>`, "serverUpgradeHelp"); render(); return;
         }
         return toast(preview.error || "No se pudo revisar el proyecto.", "err");
       }
