@@ -62,8 +62,14 @@ try {
         // a montar en cada render, así que la verdad que importa es la posición
         // guardada y cómo reaparece (el arrastre se prueba en test_coach_arrastre).
         const esquina = async (nombre, esperar) => {
-          await icon.click();
-          await page.locator('.ng-coach > section').waitFor();
+          // Se abre el panel por su estado (`open`) y no con un clic sobre el asa:
+          // el asa también atiende pulsaciones para arrastrar y el clic puede
+          // llegar mientras el tutor se está volviendo a montar.
+          await page.evaluate(() => {
+            const d = document.querySelector('.ng-coach');
+            if (d && !d.open) d.open = true;
+          });
+          await page.locator('.ng-coach > section').waitFor({ state: 'visible' });
           await page.evaluate(() => {
             const d = document.querySelector('.ng-coach > section details');
             if (d && !d.open) d.open = true;
