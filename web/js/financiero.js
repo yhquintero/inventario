@@ -1434,12 +1434,13 @@ function renderCatalogoYQr() {
   const cfg = st.qr || {};
   const ownAccounts = st.bankRefs?.own_accounts || [];
   const beneficiaries = st.bankRefs?.beneficiaries || [];
-  const accountRow = (x, own) => {
+  const accountRow = (x, own, rowNo) => {
     const revealed = st.revealedBankRefs?.[x.id] || null;
     const title = own ? (x.alias || "Cuenta propia") : (x.display_name || "Beneficiario");
     const number = revealed?.account_number || x.masked_account || `•••• ${x.last4 || "????"}`;
     const mobile = revealed ? (own ? revealed.notification_mobile : revealed.mobile) : "";
     return `<tr>
+      <td>${rowNo}</td>
       <td class="fin-mono">${esc(x.id)}</td>
       <td>${own ? "Cuenta propia" : "Beneficiario"}</td>
       <td><b>${esc(title)}</b></td>
@@ -1451,8 +1452,8 @@ function renderCatalogoYQr() {
     </tr>`;
   };
   const refsRows = [
-    ...ownAccounts.map((x) => accountRow(x, true)),
-    ...beneficiaries.map((x) => accountRow(x, false)),
+    ...ownAccounts.map((x, i) => accountRow(x, true, i + 1)),
+    ...beneficiaries.map((x, i) => accountRow(x, false, ownAccounts.length + i + 1)),
   ].join("");
   const preview = st.transferPreview;
   const bankDirectory = `
@@ -1470,8 +1471,8 @@ function renderCatalogoYQr() {
       ${st.canEdit && ownAccounts.length ? `<label class="fin-inline-field">Referencia de factura (opcional)<input class="fin-input" id="finInvoiceRef" maxlength="80" value="${esc(st.invoiceReference || "")}" placeholder="Ej. Factura 104" /></label><p class="fin-card-sub">En cada cuenta propia, «Copiar bloque para factura» revela esa cuenta puntualmente, audita el acceso y copia los datos listos para pegar. No crea ni certifica una factura fiscal.</p>` : ""}
       ${preview ? `<div class="banner info mt12" role="status"><b>Vista previa — sin guardar</b><br>${preview.own_accounts.length} cuenta(s) propia(s), ${preview.beneficiaries.length} beneficiario(s); ${preview.unreadable || 0} fila(s) omitida(s).<br>Se combinarán con los datos actuales; los duplicados se conservarán sin sobrescribir.<div class="fin-hero-actions mt8"><button type="button" class="fin-btn emerald" data-fin-act="tm-import-confirm">Confirmar importación</button><button type="button" class="fin-btn ghost" data-fin-act="tm-import-cancel">Cancelar</button></div></div>` : ""}
       <div class="fin-table-wrap fin-bank-table-wrap"><table class="fin-table fin-bank-table">
-        <thead><tr><th>ID</th><th>Tipo</th><th>Alias / beneficiario</th><th>Número de la cuenta</th><th>Moneda</th><th>Sucursal</th><th>Móvil / contacto</th><th>Acciones</th></tr></thead>
-        <tbody>${refsRows || `<tr><td colspan="8" class="fin-card-sub">No hay cuentas importadas todavía.</td></tr>`}</tbody>
+        <thead><tr><th>No.</th><th>ID</th><th>Tipo</th><th>Alias / beneficiario</th><th>Número de la cuenta</th><th>Moneda</th><th>Sucursal</th><th>Móvil / contacto</th><th>Acciones</th></tr></thead>
+        <tbody>${refsRows || `<tr><td colspan="9" class="fin-card-sub">No hay cuentas importadas todavía.</td></tr>`}</tbody>
       </table></div>
       ${st.invoiceCopyFallback && st.revealedBankRefs?.[st.invoiceCopyFallback.id] ? `<pre class="fin-copy-fallback" role="status">${esc(st.invoiceCopyFallback.text)}</pre>` : ""}
     </section>`;
