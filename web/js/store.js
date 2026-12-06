@@ -800,7 +800,7 @@ class Store {
       this.maintenance = operations.maintenance;
       if (changed) this.emit(false);
     }
-    await api("/devices/report", { method: "POST", body: { clientVersion: "Web 1.1.0 / shell v78", stateVersion: this.version, pending: !!(this.dirty || this.clearConflictPending) } });
+    await api("/devices/report", { method: "POST", body: { clientVersion: "Web 1.1.0 / shell v79", stateVersion: this.version, pending: !!(this.dirty || this.clearConflictPending) } });
     if (this.maintenance?.enabled) return;
     if (this.dirty) { this.flush(); return; }   // reintento automático tras quedarse sin conexión
     const r = await api("/state/version");
@@ -944,9 +944,12 @@ class Store {
   }
 
   /* ================= SESIÓN (servidor) ================= */
-  async login(username, password, code) {
-    const r = await api("/login", { method: "POST", body: { username: username.trim(), password, code: code || undefined } });
-    if (r.need2fa && !r.token) return { need2fa: true, error: code ? r.error : null };
+  async login(username, password, code, challengeId) {
+    const r = await api("/login", { method: "POST", body: challengeId ? { challengeId, code: code || undefined } : { username: username.trim(), password, useChallenge: true } });
+    if (r.need2fa && !r.token) {
+      if (!r.challengeId) return { error: "Actualiza Web y servidor juntos para usar la verificación temporal segura." };
+      return { need2fa: true, challengeId: r.challengeId, error: code ? r.error : null };
+    }
     if (!r.user) return { error: r.error };
     setToken(true);
     await this.startSession(r);

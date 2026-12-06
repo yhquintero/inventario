@@ -2405,16 +2405,30 @@ def new_session(h, user):
     return tok
 
 
+# Ephemeral second-factor challenges: hashes only, invalidated by restart/account changes.
+LOGIN_CHALLENGES = {}
+
+def login_fingerprint(user):
+    return hashlib.sha256((user["pw_hash"] + str(user["totp_secret"]) + str(user["totp_enabled"]) + user["role"]).encode()).hexdigest()
+
+
 @route("POST", "/api/login", need=False)
 def login(h, _, __):
     b = h.body()
-    username = str(b.get("username", "")).strip()
+    challenge_id = str(b.get("challengeId") or "")
+    challenge = None
+    if challenge_id:
+        challenge = LOGIN_CHALLENGES.get(hashlib.sha256(challenge_id.encode()).hexdigest())
+        if not challenge or challenge["expires"] <= now() or challenge["ip"] != h.ip():
+            return h.err(401, "La verificación caducó o no es válida. Vuelve a introducir usuario y contraseña.")
+    username = challenge["username"] if challenge else str(b.get("username", "")).strip()
     k = f"{username.lower()}|{h.ip()}"
     f = q("SELECT * FROM fails WHERE k=?", (k,), one=True)
     if f and f["until"] > now():
         return h.err(429, f"Demasiados intentos. Espera {max(1, (f['until'] - now()) // 60)} min.")
     user = q("SELECT * FROM users WHERE username=?", (username,), one=True)
-    if not user or not user["active"] or not check_pw(str(b.get("password", "")), user["pw_hash"]):
+    identity_ok = bool(user and user["active"] and (hmac.compare_digest(challenge["fingerprint"], login_fingerprint(user)) if challenge else check_pw(str(b.get("password", "")), user["pw_hash"])))
+    if not identity_ok:
         # (el flujo de fallo sigue abajo)
         n = (f["n"] if f else 0) + 1
         q("INSERT OR REPLACE INTO fails(k,n,until) VALUES(?,?,?)", (k, 0 if n >= 5 else n, now() + 300 if n >= 5 else 0))
@@ -2423,11 +2437,23 @@ def login(h, _, __):
     if user["role"] != "ADMINISTRADOR" and maintenance_enabled():
         return h.send_json(423, {"error": "Web en mantenimiento activo. Solo los Administradores pueden entrar.", "maintenance": True})
     # H2: si la contraseña es correcta pero el hash es antiguo, se rehasea con las iteraciones vigentes.
-    if pw_needs_rehash(user["pw_hash"]):
+    if not challenge and pw_needs_rehash(user["pw_hash"]):
         q("UPDATE users SET pw_hash=? WHERE id=?", (hash_pw(str(b.get("password", ""))), user["id"]))
     if user["totp_enabled"]:
         code = b.get("code")
-        if not code: return h.send_json(200, {"need2fa": True})
+        if not code:
+            if b.get("useChallenge"):
+                for key, item in list(LOGIN_CHALLENGES.items()):
+                    if item["expires"] <= now() or item["username"] == username:
+                        LOGIN_CHALLENGES.pop(key, None)
+                if len(LOGIN_CHALLENGES) >= 4096:
+                    return h.err(503, "Demasiadas verificaciones pendientes. Intenta más tarde.")
+                token = secrets.token_urlsafe(32)
+                # Fetch again: a legacy password hash may just have been upgraded.
+                current = q("SELECT * FROM users WHERE id=?", (user["id"],), one=True)
+                LOGIN_CHALLENGES[hashlib.sha256(token.encode()).hexdigest()] = {"username": username, "fingerprint": login_fingerprint(current), "ip": h.ip(), "expires": now()+300}
+                return h.send_json(200, {"need2fa": True, "challengeId": token, "expiresIn": 300})
+            return h.send_json(200, {"need2fa": True})
         step = totp_verify(user["totp_secret"], code, user["totp_last"])
         if step: q("UPDATE users SET totp_last=? WHERE id=?", (step, user["id"]))
         else:
@@ -2441,7 +2467,10 @@ def login(h, _, __):
                 n = (f["n"] if f else 0) + 1
                 q("INSERT OR REPLACE INTO fails(k,n,until) VALUES(?,?,?)", (k, 0 if n >= 5 else n, now() + 300 if n >= 5 else 0))
                 audit(username, "2FA_FAIL", "", h.ip())
-                return h.send_json(401, {"error": "Código de verificación incorrecto.", "need2fa": True})
+                return h.send_json(401, {"error": "Código de verificación incorrecto o ya utilizado.", "need2fa": True, **({"challengeId": challenge_id} if challenge else {})})
+    for key, item in list(LOGIN_CHALLENGES.items()):
+        if item["username"] == username:
+            LOGIN_CHALLENGES.pop(key, None)
     q("DELETE FROM fails WHERE k=?", (k,))
     tok = new_session(h, user)
     audit(user["username"], "LOGIN", h.headers.get("User-Agent", "")[:80], h.ip())

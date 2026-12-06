@@ -797,7 +797,7 @@ function loginView() {
     <div class="login-wrap ${ui.license.expand ? "license-management-open" : ""} ${maintenance ? "maintenance-login" : ""}">
       ${temaPreAcceso()}
       <div class="login-hero">
-        ${maintenance ? `<div class="maintenance-emblem" aria-hidden="true">◇</div><div class="maintenance-badge" role="status">Mantenimiento activo</div><h1>Estamos preparando<br>una mejor experiencia.</h1><p>La Web está temporalmente en mantenimiento. Solo los Administradores pueden iniciar sesión para supervisar el servicio.</p><p class="hint">Tus datos y cambios pendientes se conservan. No borres el almacenamiento del navegador.</p>` : `<div class="eyebrow">Gestión comercial · Web y Android</div>
+        ${maintenance ? `<div class="maintenance-emblem" aria-hidden="true">◇</div><div class="maintenance-badge" role="status">Mantenimiento activo</div><h1>Web en modo<br>Mantenimiento</h1><p>La Web está temporalmente en mantenimiento. Solo los Administradores pueden iniciar sesión para supervisar el servicio.</p><p class="hint">Tus datos y cambios pendientes se conservan. No borres el almacenamiento del navegador.</p>` : `<div class="eyebrow">Gestión comercial · Web y Android</div>
         <h1>Gestiona. Crece.<br>Avanza.</h1>
         <p><strong>Inventario, punto de venta, caja diaria y fiados</strong> de tu negocio en una sola aplicación: multialmacén, informes con análisis y los mismos datos en la Web y en Android.</p>
         <div class="hero-cats">${Object.values(CATEGORIES).filter((c) => c.img).slice(0, 6).map((c) => `<img src="./public/cat/${c.img}.jpg" alt="">`).join("")}</div>
@@ -828,11 +828,14 @@ function loginView() {
             <p class="two-factor-account" id="twoFactorAccount">Usuario: <strong><bdi>${esc(String(ui.pending2fa.u || "").trim())}</bdi></strong><span class="hint">Acceso pendiente de verificar el código.</span></p>
             <label>Código<input name="code" id="code2fa" inputmode="numeric" autocomplete="one-time-code" aria-describedby="twoFactorAccount" required autofocus /></label>
             <button class="btn full mt16">Verificar</button>
-            <button type="button" class="btn ghost full mt8" data-act="back-login">Cancelar</button>
+            <button type="button" class="btn ghost full mt8" data-act="back-login">Cambiar de usuario</button>
+            <details class="two-factor-help"><summary>¿El código no funciona?</summary><p>Selecciona la cuenta indicada en tu autenticador. Si ya utilizaste el código, espera al siguiente. Activa la hora automática del teléfono y del servidor.</p><p>Puedes usar un código de recuperación sin utilizar. No compartas tus códigos. La verificación caduca a los cinco minutos; entonces vuelve a introducir tu contraseña.</p></details>
           ` : `
             <div class="h2">${maintenance ? "Acceso de Administradores" : "Entrar a la tienda"}</div>
             <label>Usuario<input name="username" required autocomplete="username" /></label>
-            <label>Contraseña<input name="password" type="password" required autocomplete="current-password" /></label>
+            <label>Contraseña<input id="loginPassword" name="password" type="password" required autocomplete="current-password" aria-describedby="loginCapsLock" /></label>
+            <button type="button" class="btn ghost small mt8" data-act="password-visibility" aria-controls="loginPassword" aria-pressed="false">Mostrar contraseña</button>
+            <p id="loginCapsLock" class="hint" role="status" hidden>Bloq Mayús está activado.</p>
             <button class="btn full mt16">Entrar</button>
             <button type="button" class="btn ghost full mt8" data-act="recover">Olvidé mi contraseña</button>
           `}
@@ -4405,8 +4408,8 @@ function render() {
     ensureClicks();
     return;
   }
-  if (store.maintenance?.enabled && store.state.session && store.state.session.role !== "ADMINISTRADOR") {
-    app.innerHTML = `<main class="maintenance-gate"><section class="login-card"><div class="maintenance-emblem" aria-hidden="true">◇</div><span class="maintenance-badge">Mantenimiento activo</span><h1>Volveremos pronto</h1><p>Solo los Administradores tienen acceso durante el mantenimiento.</p><p>Tus cambios pendientes permanecen en este dispositivo. No borres sus datos.</p><button class="btn" data-act="maintenance-refresh">Comprobar disponibilidad</button><button class="btn ghost" data-act="logout">Cerrar sesión</button></section></main>`;
+  if (store.maintenance?.enabled && store.state.session && (store.state.session.role !== "ADMINISTRADOR" || !ui.maintenanceEntered)) {
+    app.innerHTML = `<main class="maintenance-gate"><section class="login-card"><div class="maintenance-emblem" aria-hidden="true">◇</div><span class="maintenance-badge">Mantenimiento activo</span><h1>Web en modo<br>Mantenimiento</h1><p>Solo los Administradores tienen acceso durante el mantenimiento.</p><p>Tus cambios pendientes permanecen en este dispositivo. No borres sus datos.</p>${store.state.session.role === "ADMINISTRADOR" ? `<button class="btn" data-act="maintenance-enter">Continuar a la administración</button>` : ""}<button class="btn ghost" data-act="maintenance-refresh">Comprobar disponibilidad</button><button class="btn ghost" data-act="logout">Cerrar sesión</button></section></main>`;
     ensureClicks(); return;
   }
   if (!store.state.session) { app.innerHTML = loginView(); bindLogin(); ensureClicks(); return; }
@@ -4716,6 +4719,11 @@ function bindLicense() {
 
 function bindLogin() {
   ensureClicks();
+  const password = document.getElementById("loginPassword");
+  const updateCaps = e => { const hint = document.getElementById("loginCapsLock"); if (hint) hint.hidden = !e.getModifierState?.("CapsLock"); };
+  password?.addEventListener("keydown", updateCaps);
+  password?.addEventListener("keyup", updateCaps);
+  password?.addEventListener("blur", () => { const hint = document.getElementById("loginCapsLock"); if (hint) hint.hidden = true; });
   bindLicenseInputs();
   // Si la licencia no es válida, no intenta login
   if (!ui.license.status?.valid) {
@@ -4742,13 +4750,16 @@ function bindLogin() {
       return;
     }
     const btn = e.target.querySelector("button.btn"); if (btn) { btn.disabled = true; btn.textContent = "Verificando…"; }
-    const creds = ui.pending2fa || { u: fd.get("username"), p: fd.get("password") };
-    const r = await store.login(creds.u, creds.p, fd.get("code"));
+    const creds = ui.pending2fa || { u: fd.get("username") };
+    const r = await store.login(creds.u, ui.pending2fa ? undefined : fd.get("password"), fd.get("code"), creds.challengeId);
+    fd.delete("password");
+    const passwordInput = e.target.querySelector('[name="password"]');
+    if (passwordInput) passwordInput.value = "";
     ui.loginErr = r.error || null;
-    if (r.need2fa) { ui.pending2fa = creds; render(); $("#code2fa")?.focus(); return; }
+    if (r.need2fa) { ui.pending2fa = { u: creds.u, challengeId: r.challengeId }; render(); $("#code2fa")?.focus(); return; }
     ui.pending2fa = null;
     if (r.error) { render(); const inp = $("#loginForm input[name=username]"); if (inp) inp.value = creds.u; }
-    else { ui.loginErr = null; ui._alertsNotified = false; lastActivity = Date.now(); render(); }
+    else { ui.maintenanceEntered = false; ui.loginErr = null; ui._alertsNotified = false; lastActivity = Date.now(); render(); }
   });
 }
 
@@ -5491,6 +5502,11 @@ function onClick(e) {
     });
   }
   else if (act === "license-refresh-info") { ui.license.infoLoaded = false; loadLicenseInfo(true).then(() => toast("Listado actualizado", "ok")); }
+  else if (act === "password-visibility") {
+    const input = document.getElementById("loginPassword");
+    if (input) { const show = input.type === "password"; input.type = show ? "text" : "password"; t.textContent = show ? "Ocultar contraseña" : "Mostrar contraseña"; t.setAttribute("aria-pressed", String(show)); }
+  }
+  else if (act === "maintenance-enter") { ui.maintenanceEntered = true; render(); }
   else if (act === "maintenance-refresh") { refreshMaintenance(); }
   else if (act === "license-close") { ui.license.expand = false; render(); }
   else if (act === "license-copy-message") {
@@ -5706,7 +5722,7 @@ function onClick(e) {
     confirmModal(enabled ? "¿Pausar todas las escrituras operativas? Coordina antes con los usuarios." : "¿Reanudar las operaciones?", () => {
       api("/operations/maintenance", { method: "POST", body: { enabled, reason } }).then(r => {
         if (!r.ok) return toast(r.error, "err");
-        store.maintenance = r.maintenance; ui.operationsData = null; toast(enabled ? "Mantenimiento activado" : "Operaciones reanudadas", "ok"); render();
+        store.maintenance = r.maintenance; ui.maintenanceEntered = false; ui.operationsData = null; toast(enabled ? "Mantenimiento activado" : "Operaciones reanudadas", "ok"); render();
       });
     });
   }
@@ -6208,7 +6224,7 @@ async function refreshMaintenance() {
     if (status.ok && typeof status.enabled === "boolean") {
       const changed = !!store.maintenance?.enabled !== status.enabled;
       store.maintenance = { ...store.maintenance, enabled: status.enabled };
-      if (changed) render();
+      if (changed) { ui.maintenanceEntered = false; render(); }
     }
   } catch { /* Preserve the last known state; the server enforces access. */ }
 }
