@@ -68,6 +68,12 @@ class PalettesTest {
                 val razonPrimario = contraste(c.onPrimary, c.primary)
                 assertTrue("${pal.id} ${if (dark) "oscuro" else "claro"}: botón primario ilegible ($razonPrimario)",
                     razonPrimario >= 4.5)
+                val razonMenu = contraste(c.onSurface, c.surface)
+                assertTrue("${pal.id} ${if (dark) "oscuro" else "claro"}: texto del menú ilegible ($razonMenu)",
+                    razonMenu >= 4.5)
+                val razonMenuSecundario = contraste(c.onSurfaceVariant, c.surface)
+                assertTrue("${pal.id} ${if (dark) "oscuro" else "claro"}: texto secundario del menú ilegible ($razonMenuSecundario)",
+                    razonMenuSecundario >= 4.5)
             }
         }
     }

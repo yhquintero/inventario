@@ -213,8 +213,12 @@ Solo si habilitas explícitamente `NOVAGEST_DEMO_USERS=1` (exclusivamente para p
 | `jefe` | `Jefe123!` | Jefe |
 | `economico` | `Eco123!` | Económico |
 | `almacenero` | `Alma123!` | Almacenero |
+| `supervisor` | `Super123!!` | Supervisor |
+| `contador` | `Contador123!` | Contador |
+| `auditor` | `Auditor123!` | Auditor |
+| `vendedor` | `Vende123!!` | Vendedor |
 
-El rol Administrador debe activar la verificación en dos pasos al entrar (`REQUIRE_ADMIN_TOTP=1`, por defecto). No expongas estas credenciales a una red ni las uses con datos reales.
+El rol Administrador debe activar la verificación en dos pasos al entrar (`REQUIRE_ADMIN_TOTP=1`, por defecto). No expongas estas credenciales a una red ni las uses con datos reales. Las cuatro cuentas adicionales se crean en Android únicamente en variantes `debug` y en servidor únicamente con `NOVAGEST_DEMO_USERS=1`; al habilitarlo en una BD de pruebas existente, se agregan solo las cuentas faltantes. No uses cuentas demo con datos reales ni expongas el servidor a una red.
 
 </details>
 

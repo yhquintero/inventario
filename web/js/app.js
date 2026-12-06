@@ -109,7 +109,7 @@ function restoreSidebarScroll(nav) {
 }
 
 let ui = {
-  route: "home", q: "", filter: "TODOS", cat: "TODAS", period: "semanal", reportDate: "", reportFrom: "", reportTo: "", reportWarehouse: null, modal: null, toast: null,
+  route: "home", q: "", filter: "TODOS", cat: "TODAS", period: "semanal", reportDate: "", reportFrom: "", reportTo: "", reportWarehouse: null, modal: null, toast: null, palettePreview: null,
   dashboardRange: "7d", dashboardMetric: "sales", dashboardType: "line",
   dashboardCompare: (() => { try { return localStorage.getItem("novagest.dashboardCompare") === "1"; } catch { return false; } })(),
   railHidden: false, drawer: false, recover: false, question: null, cuadreDate: null, weekDate: null, movDate: "", sort: "name", themePanel: false,
@@ -159,7 +159,7 @@ const role = () => store.state.session?.role;
  * pueden usarla sin depender del orden de evaluación del módulo.
  */
 function paletaActual() {
-  return store.state.settings?.palette || "nebula";
+  return ui.palettePreview || store.state.settings?.palette || "nebula";
 }
 const allowed = (perm) => !perm || can(role(), perm);
 const has = (text, q) => normName(text).includes(normName(q));
@@ -242,7 +242,7 @@ function applyTheme() {
  *
  * Con **un clic** se elige cualquiera de las cuatro familias y, debajo, el modo
  * (Automático · Claro · Oscuro). El panel se abre sobre la interfaz sin recargar
- * y se cierra al elegir o al tocar fuera. En móvil ocupa el ancho disponible.
+ * y solo se cierra con la ✕ o tocando fuera. Las muestras permiten previsualizar al pasar el puntero.
  */
 function themePanelMarkup() {
   const paleta = paletaActual();
@@ -2089,7 +2089,7 @@ function reportsView() {
     ? `<span class="tag salida">${stockMismatch} producto(s) con diferencia</span>`
     : `<span class="tag entrada">✔ Existencias cuadradas en libro</span>`;
   const dateControls = ui.period === "período"
-    ? `<label>Desde<input type="date" id="reportFrom" value="${esc(ui.reportFrom)}" max="${todayISO()}"></label><label>Hasta<input type="date" id="reportTo" value="${esc(ui.reportTo)}" max="${todayISO()}"></label>`
+    ? `<label>Desde<input type="date" id="reportFrom" value="${esc(ui.reportFrom)}" max="${esc(ui.reportTo || todayISO())}"></label><label>Hasta<input type="date" id="reportTo" value="${esc(ui.reportTo)}" min="${esc(ui.reportFrom)}" max="${todayISO()}"></label>`
     : `<label>Fecha de referencia<input type="date" id="reportDate" value="${esc(anchor)}" max="${todayISO()}"></label>`;
   const novaSection = "";
   const cuadreSection = savedCuadres.length ? `
@@ -5185,8 +5185,18 @@ function bindApp() {
   $("#cuadreDate")?.addEventListener("change", (e) => { ui.cuadreDate = e.target.value; render(); });
   $("#weekDate")?.addEventListener("change", (e) => { ui.weekDate = e.target.value; render(); });
   $("#reportDate")?.addEventListener("change", (e) => { ui.reportDate = e.target.value; render(); });
-  $("#reportFrom")?.addEventListener("change", (e) => { ui.reportFrom = e.target.value; render(); });
-  $("#reportTo")?.addEventListener("change", (e) => { ui.reportTo = e.target.value; render(); });
+  $("#reportFrom")?.addEventListener("change", (e) => {
+    const hoy = todayISO();
+    ui.reportFrom = e.target.value > hoy ? hoy : e.target.value;
+    if (ui.reportTo && ui.reportTo < ui.reportFrom) ui.reportTo = ui.reportFrom;
+    render();
+  });
+  $("#reportTo")?.addEventListener("change", (e) => {
+    const hoy = todayISO();
+    ui.reportTo = e.target.value > hoy ? hoy : e.target.value;
+    if (ui.reportTo < ui.reportFrom) ui.reportTo = ui.reportFrom;
+    render();
+  });
   $("#reportWh")?.addEventListener("change", (e) => { ui.reportWarehouse = e.target.value; render(); });
   $("#mesInforme")?.addEventListener("change", (e) => { ui.mesInforme = e.target.value; render(); });
   $("#textoSize")?.addEventListener("change", (e) => setTexto(e.target.value));
@@ -5486,6 +5496,30 @@ function ensureClicks() {
   if (app.dataset.bound) return;
   app.dataset.bound = "1";
   app.addEventListener("click", onClick);
+  const previewPalette = (value) => {
+    ui.palettePreview = value || null;
+    applyTheme();
+    window.dispatchEvent(new CustomEvent("novagest:theme"));
+  };
+  const swatch = (node) => node?.closest?.(".theme-swatch[data-palette-set]");
+  app.addEventListener("pointerover", (event) => {
+    const button = swatch(event.target);
+    if (button && !button.contains(event.relatedTarget)) previewPalette(button.dataset.paletteSet);
+  });
+  app.addEventListener("pointerout", (event) => {
+    const button = swatch(event.target);
+    if (button && !button.contains(event.relatedTarget)) {
+      const next = swatch(event.relatedTarget);
+      previewPalette(next?.dataset.paletteSet || null);
+    }
+  });
+  app.addEventListener("focusin", (event) => {
+    const button = swatch(event.target);
+    if (button) previewPalette(button.dataset.paletteSet);
+  });
+  app.addEventListener("focusout", (event) => {
+    if (swatch(event.target)) previewPalette(swatch(event.relatedTarget)?.dataset.paletteSet || null);
+  });
 }
 
 function result(r, okMsg) { r?.error ? toast(r.error, "err") : toast(okMsg, "ok"); }
@@ -5511,6 +5545,7 @@ function onClick(e) {
   }
   if (t.tagName === "A" && !d.nav) e.preventDefault();
   if (d.themeSet) {
+    ui.palettePreview = null;
     const sig = ["system", "light", "dark"].includes(d.themeSet) ? d.themeSet : "system";
     // Elegir modo desde el panel deja el panel abierto: se ve el cambio al instante.
     toast(`Modo: ${themeLabel(sig)}`, "ok", false);
@@ -5518,8 +5553,8 @@ function onClick(e) {
   }
   if (d.paletteSet) {
     const pal = PALETTE_ORDER.includes(d.paletteSet) ? d.paletteSet : "nebula";
-    // Un solo clic aplica la paleta y la guarda; el panel se cierra solo.
-    ui.themePanel = false;
+    // Un clic aplica y guarda la paleta; el panel queda abierto para comparar.
+    ui.palettePreview = null;
     toast(`Paleta: ${paletteLabel(pal)}`, "ok", false);
     return store.saveSettings({ palette: pal });
   }
@@ -6100,7 +6135,7 @@ function onClick(e) {
   else if (act === "mov-all") { ui.movLimit = Number.MAX_SAFE_INTEGER; render(); }
   else if (act === "theme") { ui.themePanel = !ui.themePanel; render(); }
   else if (act === "theme-cycle") { const pal = nextPalette(paletaActual()); toast(`Paleta: ${paletteLabel(pal)}`, "ok", false); store.saveSettings({ palette: pal }); }
-  else if (act === "theme-close") { ui.themePanel = false; render(); }
+  else if (act === "theme-close") { ui.themePanel = false; ui.palettePreview = null; render(); }
   else if (act === "recover") { ui.recover = true; render(); }
   else if (act === "back-login") { ui.recover = false; ui.question = null; ui.recNeed2fa = false; ui.pending2fa = null; ui.loginErr = null; render(); }
   else if (act === "new-product") { productModal(null); render(); }

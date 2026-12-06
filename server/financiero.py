@@ -463,7 +463,7 @@ def _calcular_resultados(q, desde: str | None, hasta: str | None, cuenta_id=None
         compras_gravables=costos,
     )
     imp_est = liq["impuesto_utilidades_estimado"]
-    neta_post_imp = money(utilidad - imp_est)
+    neta_post_imp = None if imp_est is None else money(utilidad - imp_est)
 
     cond_mes, args_mes = _filtro_fecha(desde, hasta)
     if centro_id:
@@ -502,7 +502,7 @@ def _calcular_resultados(q, desde: str | None, hasta: str | None, cuenta_id=None
         "utilidad_neta": utilidad,
         "impuesto_utilidades_estimado": imp_est,
         "utilidad_despues_impuestos": neta_post_imp,
-        "margen_neto_pct": money((utilidad / ingresos) * 100.0) if ingresos else 0.0,
+        "margen_neto_pct": None if imp_est is None else (money((neta_post_imp / ingresos) * 100.0) if ingresos else 0.0),
         "ingresos_lista": ingresos_list,
         "costos_lista": costos_list,
         "gastos_lista": gastos_list,
@@ -1632,8 +1632,8 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
                 {"destino": "Costo de Ventas", "monto": max(0.0, er["costos"]), "tono": "amber"},
                 {"destino": "Gastos Operativos", "monto": max(0.0, er["gastos_operativos_caja"]), "tono": "violet"},
                 {"destino": "Deprec. y Financieros", "monto": max(0.0, er["depreciacion_amortizacion"] + er["gastos_financieros"]), "tono": "cyan"},
-                {"destino": "Tributos Estimados", "monto": max(0.0, imp["impuesto_utilidades_estimado"]), "tono": "rose"},
-                {"destino": "Utilidad Neta Libre", "monto": max(0.0, er["utilidad_despues_impuestos"]), "tono": "emerald"},
+                *([{"destino": "Tributos Estimados", "monto": max(0.0, imp["impuesto_utilidades_estimado"]), "tono": "rose"}] if imp["impuesto_utilidades_estimado"] is not None else []),
+                *([{"destino": "Utilidad Neta Libre", "monto": max(0.0, er["utilidad_despues_impuestos"]), "tono": "emerald"}] if er["utilidad_despues_impuestos"] is not None else []),
             ],
         }
 
