@@ -11,6 +11,7 @@ import {
   TEXT_KEY, THEMES, THEME_ORDER, THEME_COLORS, TEXT_SIZES, normalizeTheme, resolveTheme, themeLabel,
   themeIcon, nextTheme, normalizeTextSize, resolveTextSize, textSizeOptions, readTextSize,
   writeTextSize, applyTheme, applyTextSize, watchSystemTheme, systemPrefersDark, themeMetaColor,
+  PALETTES, PALETTE_ORDER, normalizePalette, paletteLabel, paletteIcon, nextPalette, paletteOptions,
 } from "../web/js/theme.js";
 
 let fallos = 0;
@@ -173,6 +174,38 @@ igual("con matchMedia que dice sí", true, systemPrefersDark({ matchMedia: () =>
 igual("con matchMedia que dice no", false, systemPrefersDark({ matchMedia: () => ({ matches: false }) }));
 igual("sin matchMedia (navegador antiguo)", false, systemPrefersDark({}));
 igual("sin ventana", false, systemPrefersDark(undefined));
+
+console.log("\nPaletas de la casa (W-29)");
+igual("hay cinco paletas", 5, Object.keys(PALETTES).length);
+igual("el orden empieza en Nebula", "nebula,quantum,aurora,obsidian,crystal", PALETTE_ORDER.join(","));
+igual("Quantum lleva su icono", "🌌", paletteIcon("quantum"));
+igual("Aurora lleva su icono", "🔮", paletteIcon("aurora"));
+igual("Obsidian lleva su icono", "🥂", paletteIcon("obsidian"));
+igual("Crystal lleva su icono", "💎", paletteIcon("crystal"));
+igual("Nebula conserva la suya", "✦", paletteIcon("nebula"));
+igual("etiqueta en español", "Quantum", paletteLabel("quantum"));
+igual("un valor raro cae en Nebula", "nebula", normalizePalette("neón"));
+igual("el ciclo Nebula → Quantum", "quantum", nextPalette("nebula"));
+igual("Quantum → Aurora", "aurora", nextPalette("quantum"));
+igual("Aurora → Obsidian", "obsidian", nextPalette("aurora"));
+igual("Obsidian → Crystal", "crystal", nextPalette("obsidian"));
+igual("Crystal vuelve a Nebula", "nebula", nextPalette("crystal"));
+igual("el ciclo también normaliza", "quantum", nextPalette("inexistente"));
+ok("cada paleta trae gradiente de dos colores", paletteOptions().every((o) => o.grad.length === 2 && /^#/.test(o.grad[0])));
+ok("cada paleta trae su color de barra claro y oscuro", paletteOptions().every((o) => /^#/.test(PALETTES[o.value].color.dark) && /^#/.test(PALETTES[o.value].color.light)));
+igual("el color de barra cambia con la paleta", PALETTES.quantum.color.dark, themeMetaColor("dark", "quantum"));
+igual("y en claro también", PALETTES.crystal.color.light, themeMetaColor("light", "crystal"));
+igual("sin paleta se usa Nebula", "#0e1330", themeMetaColor("dark"));
+const docPal = docFalso();
+applyTheme(docPal, "dark", "aurora");
+igual("el documento recuerda la paleta", "aurora", docPal.documentElement.dataset.palette);
+igual("y el modo", "dark", docPal.documentElement.dataset.theme);
+igual("la barra del navegador usa el color de la paleta", PALETTES.aurora.color.dark, docPal.meta.content);
+applyTheme(docPal, "light", "quantum");
+igual("cambiar de paleta no toca el modo", "light", docPal.documentElement.dataset.theme);
+igual("una paleta inexistente se pinta Nebula", "nebula", (applyTheme(docPal, "light", "nada"), docPal.documentElement.dataset.palette));
+const docSin = { documentElement: { dataset: {} } };
+igual("sin style ni classList no explota con paleta", "dark", applyTheme(docSin, "dark", "obsidian"));
 
 console.log(`\n${pruebas - fallos}/${pruebas} comprobaciones correctas`);
 if (fallos) process.exit(1);

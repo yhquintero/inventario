@@ -1,12 +1,16 @@
 /**
- * Tema y tamaño de letra de la Web — A-18.
+ * Tema y tamaño de letra de la Web — A-18 / V-07.
  *
- * Tres modos de tema (**Automático**, Claro, Oscuro) y tres tamaños de letra. «Automático» sigue
- * al sistema operativo y **reacciona en vivo**: si el móvil o el equipo cambia a modo nocturno
- * con la app abierta, la app cambia con él.
+ * Dos ejes independientes:
  *
- * Aquí van las decisiones puras (qué tema toca, qué etiqueta se enseña, cuánto se agranda el
- * texto); el DOM lo toca `app.js`. Se prueban en `tools/test_tema.mjs`.
+ *  - **Modo**: Automático (sigue al sistema en vivo), Claro u Oscuro. Decide si se pinta la
+ *    paleta clara u oscura.
+ *  - **Paleta**: Nebula (la de siempre) o una de las cuatro familias de la casa —
+ *    **Quantum 🌌**, **Aurora 🔮**, **Obsidian 🥂** y **Crystal 💎**. Cada familia tiene su
+ *    versión clara y oscura, así que cualquier combinación de modo + paleta es válida.
+ *
+ * Aquí van las decisiones puras (qué tema toca, qué paleta, etiqueta, icono, color de barra y
+ * cuánto se agranda el texto); el DOM lo toca `app.js`. Se prueban en `tools/test_tema.mjs`.
  */
 
 /** Clave del navegador donde se recuerda el tamaño de letra elegido. */
@@ -21,6 +25,56 @@ export const THEMES = {
 
 /** Orden del botón de la barra superior: un toque, el siguiente modo. */
 export const THEME_ORDER = ["system", "light", "dark"];
+
+/**
+ * Paletas de la casa (V-07). Cada una tiene su pareja clara/oscura en `app.css`
+ * (`[data-palette="quantum"][data-theme="light"]`). El icono y el color de la barra del
+ * navegador viajan con la paleta para que el selector se vea igual en todas las pantallas.
+ */
+export const PALETTES = {
+  nebula: { label: "Nebula", icon: "✦", hint: "Violeta y esmeralda (la de siempre)", color: { light: "#f4f6ff", dark: "#0e1330" }, grad: ["#574be0", "#34d399"] },
+  quantum: { label: "Quantum", icon: "🌌", hint: "Cian eléctrico y violeta profundo", color: { light: "#f1fbff", dark: "#04121f" }, grad: ["#0891b2", "#7c3aed"] },
+  aurora: { label: "Aurora", icon: "🔮", hint: "Verde jade y rosa boreal", color: { light: "#f4fff9", dark: "#07160f" }, grad: ["#0d9488", "#db2777"] },
+  obsidian: { label: "Obsidian", icon: "🥂", hint: "Negro carbón y oro champán", color: { light: "#faf7f1", dark: "#0d0d10" }, grad: ["#b45309", "#eab308"] },
+  crystal: { label: "Crystal", icon: "💎", hint: "Azul hielo y cristal luminoso", color: { light: "#f3f7ff", dark: "#0b1220" }, grad: ["#2563eb", "#22d3ee"] },
+};
+
+/** Orden de las paletas en el selector (una vuelta completa = cinco toques). */
+export const PALETTE_ORDER = ["nebula", "quantum", "aurora", "obsidian", "crystal"];
+
+/** Normaliza la paleta guardada; cualquier valor raro (o vacío) cae en Nebula. */
+export function normalizePalette(pref) {
+  return Object.hasOwn(PALETTES, pref) ? pref : "nebula";
+}
+
+/** ¿Esta paleta es oscura de por sí? (sirve para elegir el icono y el borde del selector). */
+export function paletteIsDark(pref, resolvedTheme) {
+  return resolvedTheme === "dark";
+}
+
+/** Etiqueta de la paleta para menús y Ajustes. */
+export function paletteLabel(pref) {
+  return PALETTES[normalizePalette(pref)].label;
+}
+
+/** Icono de la paleta (Quantum 🌌, Aurora 🔮, Obsidian 🥂, Crystal 💎). */
+export function paletteIcon(pref) {
+  return PALETTES[normalizePalette(pref)].icon;
+}
+
+/** Siguiente paleta del ciclo: Nebula → Quantum → Aurora → Obsidian → Crystal → Nebula. */
+export function nextPalette(pref) {
+  const i = PALETTE_ORDER.indexOf(normalizePalette(pref));
+  return PALETTE_ORDER[(i + 1) % PALETTE_ORDER.length];
+}
+
+/** Lista para el selector: `{value, label, icon, hint, grad}`. */
+export function paletteOptions() {
+  return PALETTE_ORDER.map((value) => {
+    const p = PALETTES[value];
+    return { value, label: p.label, icon: p.icon, hint: p.hint, grad: p.grad };
+  });
+}
 
 /**
  * Tamaños de letra. El `zoom` se aplica a la página entera: agranda texto, iconos y controles
@@ -104,21 +158,31 @@ export const THEME_COLORS = {
   dark: "#0e1330",
 };
 
-/** Color de barra del navegador para el tema resuelto (`light` o `dark`). */
-export function themeMetaColor(resolvedTheme) {
-  return resolvedTheme === "dark" ? THEME_COLORS.dark : THEME_COLORS.light;
+/** Color de barra del navegador para el tema resuelto (`light` o `dark`), con paleta opcional. */
+export function themeMetaColor(resolvedTheme, palette = "nebula") {
+  const p = PALETTES[normalizePalette(palette)];
+  return resolvedTheme === "dark" ? p.color.dark : p.color.light;
 }
 
-/** Pinta el tema en el documento (`<html data-theme="dark">`, clase `.dark`, `color-scheme` y `<meta name="theme-color">`). */
-export function applyTheme(doc, theme) {
+/**
+ * Pinta el tema en el documento: `<html data-theme>` (claro/oscuro), `<html data-palette>`
+ * (familia), la clase `.dark`, `color-scheme` y `<meta name="theme-color">`.
+ *
+ * Devuelve el modo resuelto. Sin documento (pruebas, vistas previas) no lanza.
+ */
+export function applyTheme(doc, theme, palette = "nebula") {
   const resolved = theme === "dark" ? "dark" : "light";
+  const pal = normalizePalette(palette);
   const el = doc?.documentElement;
   if (!el) return resolved;
-  if (el.dataset) el.dataset.theme = resolved;
+  if (el.dataset) {
+    el.dataset.theme = resolved;
+    el.dataset.palette = pal;
+  }
   if (el.classList && typeof el.classList.toggle === "function") el.classList.toggle("dark", resolved === "dark");
   if (el.style && typeof el.style.setProperty === "function") el.style.setProperty("color-scheme", resolved);
   const meta = typeof doc.querySelector === "function" ? doc.querySelector('meta[name="theme-color"]') : null;
-  if (meta && typeof meta.setAttribute === "function") meta.setAttribute("content", themeMetaColor(resolved));
+  if (meta && typeof meta.setAttribute === "function") meta.setAttribute("content", themeMetaColor(resolved, pal));
   return resolved;
 }
 

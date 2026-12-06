@@ -30,8 +30,12 @@ jobs:
         # corre igual en Linux. Valida la sintaxis de iniciar-https.ps1 y
         # panel-control.ps1, el BOM UTF-8 de los .ps1 con acentos y las
         # funciones del panel.
-      # tools/ci_paso.sh ejecuta cada prueba y, si falla, publica el final de su
-      # salida como anotación (::error::): la causa se ve en el resumen del CI.
+      - name: Dependencias Python (servidor real para las pruebas de navegador)
+        # Sin `cryptography`, `import novagest_server` falla y el fixture de las
+        # pruebas de navegador muere: se instala ANTES, no después.
+        # (tools/ci_paso.sh convierte el final de la salida de cada prueba en una
+        # anotación ::error::, para ver la causa en el resumen del CI.)
+        run: python3 -m pip install --quiet -r requirements.txt
       - name: Escáner de seguridad SAST (tools/escanear_seguridad.py)
         run: |
           python3 tools/test_escanear_seguridad.py
@@ -65,6 +69,8 @@ jobs:
           bash tools/ci_paso.sh node tools/test_prevision_compra.mjs
           bash tools/ci_paso.sh node tools/test_margenes.mjs
           node tools/test_xlsx_export.mjs
+          bash tools/ci_paso.sh node tools/test_analytics_ext.mjs
+          bash tools/ci_paso.sh node tools/test_apariencia.mjs
           bash tools/ci_paso.sh node tools/cobertura.mjs --min 80
           bash tools/ci_paso.sh node tools/test_accesibilidad.mjs
           bash tools/ci_paso.sh node tools/test_sw_precache.mjs
@@ -74,6 +80,7 @@ jobs:
           bash tools/ci_paso.sh node tools/test_boot_loop_e2e.mjs
           bash tools/ci_paso.sh node tools/test_access_browser.mjs
           bash tools/ci_paso.sh node tools/test_visual_matrix.mjs
+          bash tools/ci_paso.sh node tools/test_coach_arrastre.mjs
           bash tools/ci_paso.sh node tools/test_visual_reference.mjs
           bash tools/ci_paso.sh node tools/test_axe.mjs
           bash tools/ci_paso.sh node tools/test_generador_ui.mjs
@@ -84,6 +91,7 @@ jobs:
           bash tools/ci_paso.sh node tools/test_eliminar_municipios.mjs
           bash tools/ci_paso.sh node tools/test_eliminar_municipios_persiste.mjs
           bash tools/ci_paso.sh node tools/test_escape_funciones_xss.mjs
+          bash tools/ci_paso.sh node tools/test_defensas_navegador.mjs
           bash tools/ci_paso.sh node tools/test_estado_compactado.mjs
           bash tools/ci_paso.sh node tools/test_etiquetas_precio_w26.mjs
           bash tools/ci_paso.sh node tools/test_limpieza_cliente.mjs
@@ -138,6 +146,8 @@ jobs:
           bash tools/ci_paso.sh python3 tools/test_seguridad_servidor.py
           bash tools/ci_paso.sh python3 tools/test_salud_servidor.py
           bash tools/ci_paso.sh python3 tools/test_auditoria_http.py
+          bash tools/ci_paso.sh python3 tools/test_guarda_estado.py
+          bash tools/ci_paso.sh python3 tools/test_origen_mutaciones.py
           bash tools/ci_paso.sh python3 tools/test_acceso_lan.py
           bash tools/ci_paso.sh python3 tools/test_health_lightweight.py
           bash tools/ci_paso.sh python3 tools/test_login_cookie.py
@@ -201,9 +211,12 @@ jobs:
             # Publica la causa como anotaciones (visibles en el resumen del CI sin
             # abrir los registros): errores de Kotlin/Java, pruebas fallidas y el
             # bloque «What went wrong» de Gradle.
+            # Además del resumen, se publican las líneas de R8 (clase o miembro que
+            # falta), que son la causa real cuando falla minifyReleaseWithR8.
             resumen="$({
               grep -E '^e: |error:|FAILED' gradle.log | head -40
               grep -A 45 'What went wrong' gradle.log | grep -v '^\s*at ' | head -60
+              grep -iE 'r8|missing class|missing class member|program class|Caused by' gradle.log | head -25
             } | sed -e 's/%/%25/g' -e 's/\r//g' | awk 'BEGIN { ORS = "%0A" } { print }')"
             echo "::error::Gradle falló:%0A${resumen}"
             exit 1

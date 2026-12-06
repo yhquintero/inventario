@@ -77,6 +77,7 @@ enum class Permission {
     LICENSE_MANAGE, LICENSE_DELETE,
     EXCHANGE_EDIT,
     IPV_VIEW, IPV_EDIT,
+    INTEGRITY_VIEW,
     WAREHOUSE_VIEW, WAREHOUSE_EDIT, WAREHOUSE_CLEAR, VALUES_IMPORT,
     HISTORY_VIEW, TRASH_VIEW,
     WEEKLY_VIEW, WEEKLY_EDIT
@@ -131,7 +132,8 @@ object RolePermissions {
             Permission.INVENTORY_VIEW, Permission.MOVEMENT_VIEW, Permission.CUADRE_VIEW,
             Permission.REPORTS_VIEW, Permission.REPORTS_EXPORT, Permission.REPORTS_FINANCIAL,
             Permission.AUDIT_VIEW, Permission.SECURITY_LOG_VIEW, Permission.PRINTS_VIEW, Permission.HEALTH_VIEW,
-            Permission.HISTORY_VIEW, Permission.WEEKLY_VIEW, Permission.WAREHOUSE_VIEW, Permission.IPV_VIEW
+            Permission.HISTORY_VIEW, Permission.WEEKLY_VIEW, Permission.WAREHOUSE_VIEW, Permission.IPV_VIEW,
+            Permission.INTEGRITY_VIEW
         )
         Role.ALMACENERO -> setOf(
             Permission.INVENTORY_VIEW, Permission.INVENTORY_EDIT, Permission.INVENTORY_DELETE,
