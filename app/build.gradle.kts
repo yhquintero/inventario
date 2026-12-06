@@ -14,12 +14,39 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
-// Firma de la versión release: las credenciales viven en keystore.properties
-// (ignorado por git). Si el archivo no existe, la release se genera sin firmar
-// y el proyecto sigue compilando en cualquier máquina.
+// Firma release: variables de entorno (CI/secret store) tienen prioridad; para
+// desarrollo local se acepta keystore.properties, que está excluido de Git.
+// Una configuración parcial falla; el modo Play puede exigir firma incluso cuando falten secretos.
 val keystorePropsFile = rootProject.file("keystore.properties")
 val keystoreProps = Properties().apply {
     if (keystorePropsFile.exists()) FileInputStream(keystorePropsFile).use { load(it) }
+}
+val uploadEnvNames = listOf(
+    "NOVAGEST_UPLOAD_STORE_FILE",
+    "NOVAGEST_UPLOAD_STORE_PASSWORD",
+    "NOVAGEST_UPLOAD_KEY_ALIAS",
+    "NOVAGEST_UPLOAD_KEY_PASSWORD"
+)
+val signingEnvironmentSelected = uploadEnvNames.any { !System.getenv(it).isNullOrBlank() }
+fun uploadSigningValue(envName: String, propertyName: String): String? = if (signingEnvironmentSelected) {
+    System.getenv(envName)?.takeIf { it.isNotBlank() }
+} else {
+    keystoreProps.getProperty(propertyName)?.takeIf { it.isNotBlank() }
+}
+
+val uploadStoreFile = uploadSigningValue("NOVAGEST_UPLOAD_STORE_FILE", "storeFile")
+val uploadStorePassword = uploadSigningValue("NOVAGEST_UPLOAD_STORE_PASSWORD", "storePassword")
+val uploadKeyAlias = uploadSigningValue("NOVAGEST_UPLOAD_KEY_ALIAS", "keyAlias")
+val uploadKeyPassword = uploadSigningValue("NOVAGEST_UPLOAD_KEY_PASSWORD", "keyPassword")
+val uploadStoreType = uploadSigningValue("NOVAGEST_UPLOAD_STORE_TYPE", "storeType") ?: "PKCS12"
+val uploadSigningValues = listOf(uploadStoreFile, uploadStorePassword, uploadKeyAlias, uploadKeyPassword)
+val uploadSigningConfigured = uploadSigningValues.any { !it.isNullOrBlank() }
+require(!uploadSigningConfigured || uploadSigningValues.all { !it.isNullOrBlank() }) {
+    "Firma release incompleta: configura el keystore y las cuatro variables NOVAGEST_UPLOAD_* requeridas."
+}
+val requireSignedRelease = System.getenv("NOVAGEST_REQUIRE_RELEASE_SIGNING") == "1"
+require(!requireSignedRelease || uploadSigningConfigured) {
+    "Este build exige firma release: falta la configuración NOVAGEST_UPLOAD_* del keystore."
 }
 
 android {
@@ -37,12 +64,15 @@ android {
     }
 
     signingConfigs {
-        if (keystorePropsFile.exists()) {
+        if (uploadSigningConfigured) {
             create("release") {
-                storeFile = file(keystoreProps.getProperty("storeFile"))
-                storePassword = keystoreProps.getProperty("storePassword")
-                keyAlias = keystoreProps.getProperty("keyAlias")
-                keyPassword = keystoreProps.getProperty("keyPassword")
+                val configuredStore = file(uploadStoreFile!!)
+                require(configuredStore.isFile) { "No se encontró el keystore de release en la ruta configurada." }
+                storeFile = configuredStore
+                storeType = uploadStoreType
+                storePassword = uploadStorePassword
+                keyAlias = uploadKeyAlias
+                keyPassword = uploadKeyPassword
             }
         }
     }

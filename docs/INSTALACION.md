@@ -104,9 +104,9 @@ NovaGest admite dos escenarios relacionados, pero no equivalentes:
 
 1. Conecta la laptop/PC y los teléfonos a la misma Wi-Fi o hotspot. Ejecuta `powershell -ExecutionPolicy Bypass -File .\\server\\iniciar-https.ps1`.
 2. El script abre el puerto 8443 en el Firewall, crea certificado HTTPS con los nombres/IP disponibles y muestra las URL del equipo. Desde otro equipo **usa la URL HTTPS con IP que imprime**, por ejemplo `https://192.168.1.20:8443`; no uses `localhost` (en el teléfono, `localhost` significa el propio teléfono).
-3. El script indica la ubicación de la CA raíz pública de mkcert. Para Android/iOS que necesiten confiar en ese certificado local, instala **solo el certificado público de CA** siguiendo el menú que muestra el script. **Nunca copies ni compartas `rootCA-key.pem`**. NovaGest Android confía en certificados de usuario para este flujo.
+3. El script indica la ubicación de la CA raíz pública de mkcert. Para desarrollo Android instala **solo el certificado público de CA** y usa una compilación `debug`; esa variante acepta la CA de usuario y HTTP de laboratorio. **Nunca copies ni compartas `rootCA-key.pem`**. La compilación `release` solo confía en CA del sistema y bloquea HTTP: para distribuirla, usa un certificado TLS de una CA reconocida, no una CA local instalada por el usuario.
 4. Abre `https://<IP-impresa>:8443/api/health` desde el móvil. Debe responder el estado de NovaGest; luego abre la raíz de esa misma IP e inicia sesión con tu usuario.
-5. En Android, escribe exactamente esa URL HTTPS en **Servidor**. La app bloquea HTTP sin cifrar. La Web PWA debe abrirse al menos una vez desde esa URL para instalarse/guardar su shell offline.
+5. En Android, escribe exactamente esa URL HTTPS en **Servidor**. La app bloquea HTTP en `release`; la Web PWA debe abrirse al menos una vez desde esa URL para instalarse/guardar su shell offline.
 
 Si la IP cambia por DHCP, vuelve a ejecutar el script y usa la URL/certificado actualizados. Para servidor Linux/macOS, usa un reverse proxy HTTPS confiable (por ejemplo, Caddy con DNS/certificado apropiados para la red); no publiques el puerto HTTP 8080 como sustituto de HTTPS.
 

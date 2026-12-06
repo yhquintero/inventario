@@ -106,16 +106,18 @@ Tiendas, almacenes, agromercados, ferreterías, paladares, negocios de Cuba y La
 · Widget renovado y botón «Califica NovaGest» en Ajustes.
 ```
 
-## 4. Seguridad de los datos (Data safety — Play Console)
+## 4. Seguridad de los datos (Data safety — borrador, no enviar aún)
 
-| Pregunta | Respuesta |
+**Pendiente de confirmación por el titular antes de enviar a Play.** La declaración final debe contrastarse con cada flujo de datos de la versión que se publique, SDKs/dependencias, sincronización con servidores administrados por el negocio, logs, copias, diagnósticos y la política de privacidad vigente. Esta tabla es una hipótesis de trabajo, no una declaración legal ni evidencia de cumplimiento.
+
+| Pregunta | Respuesta candidata; confirmar con datos reales |
 |---|---|
 | ¿La app recopila datos del usuario? | **No** recopila datos para el desarrollador. Todo vive en el dispositivo o en el servidor propio del negocio. |
 | ¿La app comparte datos con terceros? | No. No hay SDKs de analítica ni publicidad. |
 | Transmisión de datos | Cifrada en tránsito (HTTPS/TLS con certificate pinning opcional, ver `security/CertificatePinning.kt`). |
 | Almacenamiento en el dispositivo | Cifrado en reposo con SQLCipher (`data/local/AppDatabase.kt`). |
 | Datos en el servidor | Solo el servidor propio del negocio; autenticación por sesión + roles (Administrador/Jefe/Vendedor/Económico) y auditoría encadenada. |
-| Eliminación de datos | Desinstalar la app; en la Web, borrar negocio/empresa desde el panel del titular. Solicitudes a `privacidad@<el dominio del titular>`. |
+| Eliminación de datos | Desinstalar no elimina necesariamente los datos ya sincronizados al servidor del negocio; confirmar cómo se elimina allí la información y qué conserva cada copia. Si el producto ofrece cuentas creadas por usuarios, implementar solicitud de eliminación in-app y recurso web antes del lanzamiento. `privacidad@<el dominio del titular>` es solo un marcador: reemplazarlo por un contacto real y probado o quitarlo. |
 | Permisos y por qué | Ver tabla §5. |
 
 Permisos declarados en `AndroidManifest.xml`:
@@ -135,9 +137,9 @@ servidor, los datos van al equipo del negocio — nunca a servidores del desarro
 
 ## 5. Configuración previa al envío
 
-1. **Keystore**: `keystore.properties` en la raíz (ignorado por git) con `storeFile`, `storePassword`, `keyAlias`, `keyPassword`.
+1. **Upload key**: se generó `novagest-upload.jks` (PKCS#12, RSA 4096, SHA256withRSA, alias `novagest-upload`, validez 10 000 días) con el sujeto `CN=Ing. Yosvany Hernández Quintero`. `keystore.properties` contiene una contraseña aleatoria y está ignorado por Git junto al keystore. El certificado público para Play Console está en `app/build/outputs/novagest-upload-certificate.pem`. **No subir ni compartir el keystore ni `keystore.properties`**; guardar dos copias cifradas fuera del equipo. Para CI, Gradle permite sustituir los valores locales por `NOVAGEST_UPLOAD_STORE_FILE`, `NOVAGEST_UPLOAD_STORE_PASSWORD`, `NOVAGEST_UPLOAD_KEY_ALIAS` y `NOVAGEST_UPLOAD_KEY_PASSWORD` como secretos del entorno; si se proporciona solo parte, la configuración falla cerrada. Para impedir por completo un AAB release sin firmar, ejecutar con `NOVAGEST_REQUIRE_RELEASE_SIGNING=1`. El flujo manual `.github/workflows/android-play-release.yml` también exige escribir `BUILD`, utiliza el environment `google-play-release`, fija las Actions de terceros a SHA de commit inmutables, genera atestación de procedencia y entrega el AAB como artefacto (no lo sube automáticamente a Play). El environment debe configurarse como protegido en GitHub (aprobadores requeridos y ramas permitidas) antes de usarlo. Antes de ejecutarlo, el titular debe crear/proteger ese environment y configurar allí `NOVAGEST_UPLOAD_KEYSTORE_BASE64`, `NOVAGEST_UPLOAD_STORE_PASSWORD` y `NOVAGEST_UPLOAD_KEY_PASSWORD`; nunca pegar esos valores en YAML, logs o el repositorio. Usar Google Play App Signing para que Google custodie la llave de firma de distribución; esta llave local es solo la upload key.
 2. **Bundle**: `./gradlew :app:bundleRelease` → `app/build/outputs/bundle/release/app-release.aab`.
-   En este entorno no hay Android SDK; la CI ejecuta `testDebugUnitTest`, `compileDebugAndroidTestKotlin` y `androidTest` en emulador (`tools/ci_androidtest.sh`). El release lint corre con `abortOnError = false`.
+   Este entorno no tiene Android SDK. Se instaló temporalmente Eclipse Temurin JDK 21.0.13.1 LTS desde PyPI, pero el wrapper no pudo descargar Gradle por el bloqueo de red a `services.gradle.org`; por eso aún no se ha construido/verificado un AAB firmado aquí. La CI usa JDK 17.
 3. **Play Console**: crear app → subir AAB → completar ficha (§2–4) → **Pruebas internas** → **Pruebas cerradas** → **Producción**.
 4. **Pre-launch report**: revisar los resultados del robot en Google Play (capturas + crashes en 0).
 5. **In-app rating**: ya integrado como enlace a la ficha desde Ajustes (sin SDK); si se quiere el diálogo nativo, añadir `com.google.android.play:review` en una próxima iteración.
@@ -147,7 +149,8 @@ servidor, los datos van al equipo del negocio — nunca a servidores del desarro
 ## 6. Checklist de lanzamiento
 
 - [x] Icono 512 y feature graphic Nebula generados.
-- [x] Descripción corta/larga, novedades y data safety redactados.
+- [x] Descripción corta/larga y novedades redactadas.
+- [ ] Confirmar Data safety contra flujos/SDKs del AAB final; reemplazar marcadores de contacto, política y eliminación antes de enviar.
 - [x] Versión bump `versionCode 7` / `versionName 1.1.0`; CHANGELOG actualizado.
 - [x] CI verde (unit + UI) — vigilar la ejecución de `ci.yml` tras el push.
 - [ ] Capturas reales de la build release (8 pantallas, §2).

@@ -1,0 +1,73 @@
+name: Android · bundle de subida Play
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Escribe BUILD para autorizar la compilación firmada (no publica automáticamente).
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-play-upload-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-signed-aab:
+    if: ${{ inputs.confirm == 'BUILD' }}
+    runs-on: ubuntu-latest
+    environment: google-play-release
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      NOVAGEST_UPLOAD_STORE_FILE: ${{ runner.temp }}/novagest-upload.jks
+      NOVAGEST_UPLOAD_STORE_PASSWORD: ${{ secrets.NOVAGEST_UPLOAD_STORE_PASSWORD }}
+      NOVAGEST_UPLOAD_KEY_ALIAS: novagest-upload
+      NOVAGEST_UPLOAD_KEY_PASSWORD: ${{ secrets.NOVAGEST_UPLOAD_KEY_PASSWORD }}
+      NOVAGEST_UPLOAD_STORE_TYPE: PKCS12
+      NOVAGEST_REQUIRE_RELEASE_SIGNING: "1"
+      AAB_PATH: app/build/outputs/bundle/release/app-release.aab
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+      - name: Instalar SDK de Android requerido
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platforms;android-37" "build-tools;36.0.0" "platform-tools"
+      - name: Restaurar upload key solo en el runner efímero
+        env:
+          KEYSTORE_B64: ${{ secrets.NOVAGEST_UPLOAD_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_B64" || { echo "Falta NOVAGEST_UPLOAD_KEYSTORE_BASE64" >&2; exit 1; }
+          test -n "$NOVAGEST_UPLOAD_STORE_PASSWORD" || { echo "Falta NOVAGEST_UPLOAD_STORE_PASSWORD" >&2; exit 1; }
+          test -n "$NOVAGEST_UPLOAD_KEY_PASSWORD" || { echo "Falta NOVAGEST_UPLOAD_KEY_PASSWORD" >&2; exit 1; }
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$NOVAGEST_UPLOAD_STORE_FILE"
+          chmod 600 "$NOVAGEST_UPLOAD_STORE_FILE"
+          unset KEYSTORE_B64
+      - name: Pruebas y generar AAB firmado
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon :app:testDebugUnitTest :app:lintRelease :app:bundleRelease
+          test -s "$AAB_PATH"
+          jarsigner -verify "$AAB_PATH"
+      - name: Atestar procedencia del AAB
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: ${{ env.AAB_PATH }}
+      - name: Publicar AAB firmado
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: novagest-play-upload-${{ github.sha }}
+          path: app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 30

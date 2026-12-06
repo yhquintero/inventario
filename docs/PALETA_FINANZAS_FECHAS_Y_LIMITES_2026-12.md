@@ -1,6 +1,6 @@
 # Ajustes de apariencia financiera, rangos y límites de integración
 
-**Fecha:** 2026-12-06  
+**Fecha:** 2026-12-06
 **Estado:** apariencia y límites de fechas ajustados; integraciones bancarias/modelos oficiales todavía requieren especificaciones autorizadas.
 
 ## Apariencia

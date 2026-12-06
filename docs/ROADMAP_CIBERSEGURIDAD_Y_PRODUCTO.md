@@ -8,6 +8,19 @@ NovaGest ya dispone de permisos comprobados en el servidor, sesiones con expirac
 
 **Añadido en esta iteración:** el servidor limita el tiempo de inactividad por conexión (`REQUEST_TIMEOUT_SECONDS`, por defecto 60 s) y el número de conexiones/hilos que procesa simultáneamente (`MAX_CONCURRENT_REQUESTS`, por defecto 64). El exceso recibe HTTP 503 y `Retry-After: 5`; la prueba `tools/test_request_hardening.py` cubre el timeout y la saturación. Estos controles mitigan agotamiento básico de recursos, pero no reemplazan un proxy inverso endurecido, firewall ni protección anti-DDoS.
 
+## Registro de comparación — ciclo Play/Android y cadena de suministro (2026-12-06)
+
+| Área comparada | Estado previo / brecha | Cambio de este ciclo | Evidencia y límite residual |
+|---|---|---|---|
+| Custodia de upload key | Había keystore local excluida de Git; no había camino CI descrito | Gradle acepta secretos de entorno como fuente exclusiva (sin mezclar silenciosamente con propiedades locales), rechaza configuración incompleta y permite exigir firma; flujo manual crea AAB firmado desde environment GitHub | Pruebas estáticas del workflow y del guard Gradle. No se provisionaron secretos ni se ejecutó en GitHub; titular aún debe proteger environment y cargar secretos |
+| Procedencia de release Android | CI ya generaba SBOM CycloneDX npm/Python, no AAB Android | Flujo de subida atesta el AAB y fija Actions a SHA inmutables; no publica automáticamente a Play | Verificación estructural local solamente. Atestación real depende de GitHub Actions/plan/permissions y debe verificarse después |
+| Credenciales demo Android | La pantalla de acceso mostraba cuentas demo también en release | Tarjeta completa queda dentro de `BuildConfig.DEBUG`; test estático nuevo incluido en CI | Revisado por guard estático; build Android no se pudo ejecutar en este entorno |
+| Play App Signing / ficha / Data safety | Documentación existente, pero no evidencia de carga en consola ni validación de declaraciones | Se aclara flujo de AAB, firma y secrets, sin completar formularios ni publicar | Pendiente al titular: Play Console, inventario real de SDK/recopilación, Data safety, revisión legal y pre-launch report |
+| Usuarios y privacidad | App es de acceso local/servidor; no existe flujo de creación/cuenta cloud confirmado | No se implementó eliminación de cuenta ni passkeys sin modelo de identidad y requisitos validados | Bloqueado por falta de backend de cuentas producto y por no inventar una eliminación destructiva |
+| TLS / dominio | Política release/debug y guía mkcert existentes | Sin cambio de CA: aclarada la limitación de certificado público y dominio en la guía previa | Certificado público, ACME, renovación/alertas y ejercicio de rotación requieren dominio/operación externos |
+
+La guía `PLAY_STORE_FICHA.md` contiene las instrucciones operativas y los requisitos externos. Este registro no equivale a publicación, certificación ni auditoría. Las referencias consultadas incluyen [Play Data safety](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en), [Play account deletion](https://support.google.com/googleplay/android-developer/answer/13327111?hl=en), [pruebas AAB](https://developer.android.com/guide/app-bundle/test), [firma Android](https://developer.android.com/studio/publish/app-signing), [OWASP ASVS](https://github.com/OWASP/ASVS), [OWASP MASVS](https://mas.owasp.org/MASVS/), [NIST CSF 2.0](https://nvlpubs.nist.gov/nistpubs/CSWP/NIST.CSWP.29.pdf) y [GitHub artifact attestations](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds).
+
 ## Backlog priorizado
 
 ### P0 — Operación segura y reducción inmediata de impacto

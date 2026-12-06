@@ -10,6 +10,7 @@
 .cxx
 local.properties
 keystore.properties
+/novagest-upload.jks
 *.apk
 *.aab
 *.ap_

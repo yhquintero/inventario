@@ -233,14 +233,14 @@ fun LoginScreen(vm: AuthViewModel = hiltViewModel(), onLogged: (UserAccount) -> 
             Text(it, color = MaterialTheme.colorScheme.error)
         }
         Spacer(Modifier.height(24.dp))
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp)) {
-                Text("Cuentas de demostración · solo servidor local con NOVAGEST_DEMO_USERS=1", style = MaterialTheme.typography.titleMedium)
-                Text("admin / Admin123!  ·  Administrador", style = MaterialTheme.typography.bodyMedium)
-                Text("jefe / Jefe123!  ·  Jefe", style = MaterialTheme.typography.bodyMedium)
-                Text("economico / Eco123!  ·  Económico", style = MaterialTheme.typography.bodyMedium)
-                Text("almacenero / Alma123!  ·  Almacenero", style = MaterialTheme.typography.bodyMedium)
-                if (BuildConfig.DEBUG) {
+        if (BuildConfig.DEBUG) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Cuentas de demostración · solo servidor local con NOVAGEST_DEMO_USERS=1", style = MaterialTheme.typography.titleMedium)
+                    Text("admin / Admin123!  ·  Administrador", style = MaterialTheme.typography.bodyMedium)
+                    Text("jefe / Jefe123!  ·  Jefe", style = MaterialTheme.typography.bodyMedium)
+                    Text("economico / Eco123!  ·  Económico", style = MaterialTheme.typography.bodyMedium)
+                    Text("almacenero / Alma123!  ·  Almacenero", style = MaterialTheme.typography.bodyMedium)
                     Text("supervisor / Super123!!  ·  Supervisor", style = MaterialTheme.typography.bodyMedium)
                     Text("contador / Contador123!  ·  Contador", style = MaterialTheme.typography.bodyMedium)
                     Text("auditor / Auditor123!  ·  Auditor", style = MaterialTheme.typography.bodyMedium)
