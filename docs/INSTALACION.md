@@ -336,3 +336,13 @@ anteriores o mover las fotos a un almacén externo.
 ## Producción
 
 En la primera ejecución configura `NOVAGEST_DEMO_USERS=0` y `NOVAGEST_ADMIN_PASSWORD` con una contraseña propia (mínimo 10 caracteres); el servidor no crea cuentas demo por defecto. Para pruebas locales, habilita las cuentas conocidas solo de forma explícita con `NOVAGEST_DEMO_USERS=1`. Antes de usar datos reales, sigue la lista de endurecimiento de [SECURITY.md](../SECURITY.md#-recomendaciones-para-producción): verificación en dos pasos para el Administrador, solo HTTPS, claves de cifrado fuera del servidor y copias replicadas fuera del equipo.
+
+Antes de producción, ejecuta el pre-vuelo **local y de solo lectura**:
+
+```bash
+python3 tools/preflight_produccion.py --data-dir "${DATA_DIR:-data}"
+# Si TLS termina en un proxy inverso, valida además su CIDR de confianza:
+python3 tools/preflight_produccion.py --data-dir "${DATA_DIR:-data}" --behind-proxy
+```
+
+El comando no modifica la base ni imprime los secretos. Un resultado exitoso no certifica el TLS público, firewall/WAF, permisos del sistema operativo fuera de `DATA_DIR` ni configuración del proveedor; esos puntos requieren verificación operativa aparte.

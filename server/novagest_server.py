@@ -2096,6 +2096,14 @@ def route(method, path, need=True, roles=None):
                         return h.send_json(423, {"error": "Mantenimiento activo: no se admiten cambios. Conserva tus cambios pendientes y avisa al administrador.", "maintenance": True})
                     return fn(h, u, ident)
             return fn(h, u, ident)
+        # Metadatos de política para pruebas automáticas de autorización; no exponen
+        # secretos y mantienen visible la decisión junto al registro de cada ruta.
+        wrap._nova_route_policy = {
+            "method": method,
+            "path": path,
+            "authenticated": bool(need),
+            "roles": frozenset(roles) if roles is not None else None,
+        }
         ROUTES[(method, path)] = wrap
         return fn
     return deco

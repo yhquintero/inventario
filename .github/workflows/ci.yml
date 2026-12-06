@@ -126,9 +126,11 @@ jobs:
           bash tools/ci_paso.sh node tools/test_license_recovery.mjs
           bash tools/ci_paso.sh node tools/test_fpa.mjs
           bash tools/ci_paso.sh python3 tools/test_user_admin_boundary.py
+          bash tools/ci_paso.sh python3 tools/test_authorization_matrix.py
           bash tools/ci_paso.sh python3 tools/test_login_challenge.py
           bash tools/ci_paso.sh python3 tools/test_security_review.py
           bash tools/ci_paso.sh python3 tools/test_private_deployment.py
+          bash tools/ci_paso.sh python3 tools/test_preflight_produccion.py
           bash tools/ci_paso.sh python3 tools/test_managed_update.py
           bash tools/ci_paso.sh python3 tools/test_monitor_external.py
           bash tools/ci_paso.sh python3 tools/test_operational_readiness.py

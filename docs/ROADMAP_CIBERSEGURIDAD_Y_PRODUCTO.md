@@ -12,7 +12,7 @@ NovaGest ya dispone de permisos comprobados en el servidor, sesiones con expirac
 
 ### P0 — Operación segura y reducción inmediata de impacto
 
-1. **Perfil de despliegue validado:** comando de pre-vuelo que compruebe HTTPS, `NOVAGEST_DEMO_USERS=0`, secretos no predeterminados, TOTP de administradores, permisos de archivos, disco para copias y proxy confiable; falla de forma explícita ante valores inseguros.
+1. **Parcialmente implementado:** `tools/preflight_produccion.py` comprueba TLS/capa proxy declarada, demos desactivadas, TOTP, material de claves sin imprimirlo, permisos de `DATA_DIR`, espacio y estado de SQLite/administradores en modo solo lectura. No puede probar el HTTPS público, firewall, WAF ni salud de terceros; operador debe validarlos por separado.
 2. **Secretos y rotación:** inventario sin valores secretos, versiones de claves para cifrado/licencias/copias y procedimiento de rotación sin pérdida; alertas por secreto débil o ausente.
 3. **Despliegue en capas:** reverse proxy con límites de cuerpo/tiempo, rate-limit distribuido, WAF administrado cuando proceda, firewall de red y servicio sin privilegios. Mantener la aplicación no expuesta directamente a Internet si no es necesario.
 4. **Recuperación ante incidentes:** guías para revocar sesiones, rotar credenciales, contener un equipo, preservar evidencia sin copiar datos de negocio y restaurar desde copia limpia.
@@ -21,7 +21,7 @@ NovaGest ya dispone de permisos comprobados en el servidor, sesiones con expirac
 
 5. **MFA escalonada:** exigir reautenticación reciente y segundo factor al cambiar administradores, resetear MFA, exportar copias o alterar licencias; validar y auditar cada transición.
 6. **Passkeys/WebAuthn:** ofrecer autenticación resistente al phishing como alternativa TOTP, con recuperación segura, revocación y pruebas de compatibilidad; no retirar TOTP hasta demostrar paridad.
-7. **Matriz de autorización sistemática:** pruebas de acceso horizontal y vertical para cada ruta (rol, propietario, almacén, tenant, estado), incluyendo operaciones por lote y rutas antiguas.
+7. **Parcialmente implementado:** `tools/test_authorization_matrix.py` recorre las 119 rutas registradas y comprueba que las rutas con roles explícitos rechacen un rol no autorizado; también protege una lista de mutaciones públicas esperadas. Aún falta cobertura de autorización por objeto/propietario/almacén/tenant, pruebas permitidas por cada rol, lotes e integraciones heredadas.
 8. **Sesiones y dispositivos:** panel de sesiones con fecha aproximada, agente reducido y revocación individual; no exponer IP completa ni tokens. Rotar identificador de sesión tras login y cambios de privilegio.
 9. **Minimización de datos:** clasificación por sensibilidad, retención y eliminación configurable; no guardar PIN, códigos SMS ni credenciales bancarias. Revisar exportaciones y logs para evitar PII y secretos.
 
@@ -59,4 +59,4 @@ NovaGest ya dispone de permisos comprobados en el servidor, sesiones con expirac
 
 ## Siguiente lote recomendado
 
-Priorizar el pre-vuelo de producción, MFA escalonada para operaciones críticas, matriz automática de autorización para todas las rutas y SBOM/provenance de releases. Después abordar passkeys y una CSP estricta por etapas. Mantener esta lista como backlog sujeto a análisis de impacto, no como promesa de invulnerabilidad.
+El pre-vuelo de producción y la matriz negativa por rol ya tienen una primera implementación y pruebas; no cubren la verificación pública del borde ni permisos por objeto. Siguientes: completar matriz por objeto/rol, MFA escalonada con interfaz y recuperación segura, y SBOM/provenance de releases. Después abordar passkeys y una CSP estricta por etapas. Mantener esta lista como backlog sujeto a análisis de impacto, no como promesa de invulnerabilidad.
