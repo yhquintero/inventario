@@ -88,7 +88,7 @@ export async function fetchLicenseStatus() {
       }
       return data;
     }
-    return { valid: false, hasLicense: false, reason: data.error || `Error ${r.status}` };
+    return { valid: false, unavailable: true, hasLicense: false, reason: data.error || `Error ${r.status}` };
   } catch (e) {
     // Sin conexión: intenta usar caché local si no expiró
     const cached = getStored();
@@ -98,7 +98,7 @@ export async function fetchLicenseStatus() {
         return { ...cached, offline: true, hasLicense: true };
       }
     }
-    return { valid: false, hasLicense: !!cached, offline: true, reason: "Sin conexión con el servidor. Se requiere conexión para validar la licencia." };
+    return { valid: false, hasLicense: !!cached, offline: true, unavailable: true, reason: "Sin conexión con el servidor. Se requiere conexión para validar la licencia." };
   }
 }
 
@@ -139,6 +139,9 @@ export async function activateLicense(licenseKey) {
       checkedAt: Date.now(),
     });
     return { ok: true, ...data };
+  }
+  if (res.status === 423 && data.maintenance) {
+    return { ok: false, error: "El servidor está bloqueando la activación por mantenimiento. Esto NO indica una clave incorrecta. Actualiza y reinicia el servidor que atiende esta dirección (no solo la Web), conservando datos y llaves. Después activa la licencia y entra como Administrador.", reason: "MAINTENANCE_ACTIVATION_BLOCKED" };
   }
   return { ok: false, error: data.error || `Error ${res.status}`, reason: data.reason };
 }

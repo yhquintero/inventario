@@ -394,7 +394,7 @@ function shell(body) {
           <button class="btn ghost small" data-act="tour" aria-label="Ver la guía de uso">?</button>
           <button class="btn ghost small" data-act="theme" title="Tema: ${esc(themeLabel(store.state.settings.theme))}" aria-label="Cambiar tema (ahora: ${esc(themeLabel(store.state.settings.theme))})">${themeIcon(store.state.settings.theme)}</button>
         </div>
-        <main class="content dashboard-page" id="contenido">${kioskBarMarkup()}${maintenanceNoticeMarkup()}${hasSimulatedData() ? `<div class="banner info" role="status"><b>Datos SIMULADOS presentes.</b> Productos y movimientos marcados son ficticios, afectan existencias e informes y no representan mercancía real.</div>` : ""}${u.role === "ADMINISTRADOR" && !u.totpEnabled ? `<div class="banner" role="alert">🔐 Tu cuenta es Administrador y aún no tiene verificación en dos pasos. Actívala en <a href="#settings" data-nav="settings">Ajustes → Seguridad</a>; el servidor puede exigirla (REQUIRE_ADMIN_TOTP) y bloquear el resto de acciones hasta activarla.</div>` : ""}${store.maintenance?.enabled ? `<div class="banner" role="status">Mantenimiento activo: ${esc(store.maintenance.reason || "Operaciones pausadas")}. No registres nuevas operaciones; tus cambios pendientes permanecen en este dispositivo.</div>` : ""}${body}${legalFooter(ui.legalData || {})}</main>
+        <main class="content dashboard-page" id="contenido">${kioskBarMarkup()}${LicenseManager.isExpiringSoon(ui.license.status, 30) ? `<div class="banner" role="status">Licencia: vence en ${esc(ui.license.status.daysLeft)} días. Planifica la renovación; este aviso no cierra tu sesión. <button type="button" class="btn ghost small" data-act="license-manage">Revisar licencia</button></div>` : ""}${maintenanceNoticeMarkup()}${hasSimulatedData() ? `<div class="banner info" role="status"><b>Datos SIMULADOS presentes.</b> Productos y movimientos marcados son ficticios, afectan existencias e informes y no representan mercancía real.</div>` : ""}${u.role === "ADMINISTRADOR" && !u.totpEnabled ? `<div class="banner" role="alert">🔐 Tu cuenta es Administrador y aún no tiene verificación en dos pasos. Actívala en <a href="#settings" data-nav="settings">Ajustes → Seguridad</a>; el servidor puede exigirla (REQUIRE_ADMIN_TOTP) y bloquear el resto de acciones hasta activarla.</div>` : ""}${store.maintenance?.enabled ? `<div class="banner" role="status">Mantenimiento activo: ${esc(store.maintenance.reason || "Operaciones pausadas")}. No registres nuevas operaciones; tus cambios pendientes permanecen en este dispositivo.</div>` : ""}${body}${legalFooter(ui.legalData || {})}</main>
         <button type="button" class="scroll-top-btn" id="scrollTopBtn" data-act="scroll-top" title="Volver arriba" aria-label="Volver arriba" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
       </section>
     </div>
@@ -740,6 +740,7 @@ function licenseView() {
       <div class="login-hero">
         <div class="eyebrow">🔐 Licencia de Uso · NovaGest v${APP_VERSION}</div>
         <h1>Acceso protegido<br>por licencia</h1>
+        <p>Licencia: ${st?.valid ? "válida" : st?.unavailable ? "sin verificar por conexión" : "requiere verificación"}. Sesión: ${store.state.session ? "identificada" : "sin iniciar"}. Mantenimiento: se consulta por separado; renovar no reabre operaciones.</p>
         <p>Para garantizar el uso legítimo de <strong>NovaGest</strong>, el acceso a todas las Apps se verifica <b>siempre primero</b> por la licencia de uso. Sin una licencia válida no se puede entrar al sistema.</p>
         <div class="license-features">
           <div>✔ Licencia por término (día, semana, mes, año o permanente)</div>
@@ -6237,6 +6238,10 @@ setInterval(() => {
 setInterval(async () => {
   if (!ui.license.status?.valid) return;
   const st = await LicenseManager.fetchStatus();
+  if (st.unavailable) {
+    toast("No se pudo comprobar la licencia. No equivale a caducidad; conserva tus pendientes y revisa la conexión.", "err");
+    return; // No cerrar la sesión por un fallo transitorio; el servidor sigue autorizando cada petición.
+  }
   if (!st.valid) {
     ui.license.status = st;
     ui.license.loading = false;

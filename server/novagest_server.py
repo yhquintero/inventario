@@ -2386,7 +2386,7 @@ def health(h, u, _):
     respuesta = {"ok": True, "app": "NovaGest", "version": APP_VERSION, "https": h.secure(),
                  "apiRevision": 2, "codeFingerprint": LOADED_CODE_FINGERPRINT,
                  "restartRequired": server_code_fingerprint() != LOADED_CODE_FINGERPRINT,
-                 "capabilities": ["reset-preview", "reset-totp", "operations", "rehearsal", "critical-approvals"],
+                 "capabilities": ["reset-preview", "reset-totp", "operations", "rehearsal", "critical-approvals", "license-maintenance-recovery"],
                  "instanceId": SERVER_INSTANCE_ID, "time": now(), "salud": {"estado": "ok", "uptimeSegundos": int(time.time() - STARTED_AT),
                                              "latenciaMs": latencia}}
     sesion = h.auth()

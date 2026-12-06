@@ -32,3 +32,23 @@ No se accedió a la instalación del usuario ni se apagó su mantenimiento desde
 - Alertas de expiración anticipadas, sin cerrar operaciones por un error transitorio de conexión.
 - Prueba integral por navegador del ciclo licencia expirada → renovación → login con 2FA → reapertura.
 - Procedimiento de recuperación local autorizado y auditado; nunca una contraseña maestra o un desbloqueo público.
+
+## Herramientas de asistencia añadidas
+
+Desde la carpeta actualizada de NovaGest, en el mismo equipo servidor:
+
+- `python tools/diagnose_runtime.py --url ORIGEN_REAL`: consulta revisión/instancia/reinicio pendiente, capacidad de renovación durante mantenimiento, reloj, licencia y mantenimiento. No imprime la clave de licencia. Sustituir ORIGEN_REAL por la dirección efectiva; para HTTP solo admite loopback. Para HTTPS privado utilizar `--ca ruta-al-certificado-CA.pem` cuando corresponda, sin desactivar TLS.
+- `python tools/recover_local_access.py --url ORIGEN_LOOPBACK_REAL`: exige una dirección local explícita. Confirma licencia con el servidor, pide clave oculta solo si hace falta, verifica activación, autentica Administrador con contraseña y 2FA/código de recuperación, pide motivo y confirmación REABRIR. La reapertura se audita en el servidor. No modifica SQLite, no omite autenticación, no escribe secretos en archivos ni los admite por argumentos. Cierra su sesión al terminar.
+
+La segunda herramienta también puede ayudar cuando la licencia ya es válida pero la interfaz antigua está atrapada: usa directamente la autenticación normal. Si necesita activar y el servidor antiguo devuelve 423, sigue siendo imprescindible actualizar/reiniciar el servidor. No garantiza acceso si las credenciales, licencia, segundo factor o configuración TLS no son válidos.
+
+### Mejoras de interfaz y estado
+
+- Un 423 de mantenimiento al activar tiene una explicación específica, no un diagnóstico falso de licencia inválida.
+- Pantalla de licencia distingue sesión y licencia; mantenimiento se presenta como condición separada.
+- Aviso de renovación hasta 30 días antes en el área autenticada, sin cerrar sesión por el aviso.
+- El chequeo periódico no cierra sesión por respuesta transitoria no concluyente; el servidor sigue aplicando licencia y permisos en cada petición. Un resultado explícito de licencia inválida sí mantiene el bloqueo.
+
+### Evidencia y límites
+
+Pruebas del módulo Web para 423, indisponibilidad frente a licencia inválida y avisos; regresiones de operaciones/activación y desafíos 2FA; smoke Web 93/93 y diagnóstico de instancia. La herramienta local requiere validación en la instalación real. La prueba integral **en navegador con servidor real**, renovación, 2FA y reapertura en un solo recorrido todavía está pendiente; no sustituirla por pruebas de funciones. Tampoco se ha verificado la clave concreta del usuario ni accedido a su equipo.

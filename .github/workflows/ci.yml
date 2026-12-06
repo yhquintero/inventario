@@ -111,6 +111,7 @@ jobs:
           bash tools/ci_paso.sh python3 tools/test_release_manifest.py
           bash tools/ci_paso.sh python3 tools/test_safety_controls.py
           bash tools/ci_paso.sh python3 tools/test_runtime_diagnosis.py
+          bash tools/ci_paso.sh node tools/test_license_recovery.mjs
           bash tools/ci_paso.sh python3 tools/test_user_admin_boundary.py
           bash tools/ci_paso.sh python3 tools/test_login_challenge.py
           bash tools/ci_paso.sh python3 tools/test_security_review.py
