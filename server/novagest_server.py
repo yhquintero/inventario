@@ -2363,6 +2363,20 @@ def public_maintenance_plan():
     if not row: return None
     plan = {"startsAt": row["starts"], "endsAt": row["ends"], "message": row["message"]}
     plan["noticeId"] = hashlib.sha256(json.dumps(plan,sort_keys=True).encode()).hexdigest()
+    # Un anuncio ya iniciado queda retirado al finalizar el mantenimiento, incluso
+    # en instalaciones anteriores que conservaron la fila. Solo inferimos esto
+    # cuando la auditoría identifica exactamente este anuncio y la finalización
+    # ocurrió después de su publicación. Un aviso futuro o republicado se conserva.
+    if not maintenance_enabled():
+        last_plan = q("SELECT id,details FROM audit WHERE action='MAINTENANCE_PLAN' ORDER BY id DESC LIMIT 1", one=True)
+        last_change = q("SELECT id,ts,details FROM audit WHERE action='MAINTENANCE' ORDER BY id DESC LIMIT 1", one=True)
+        if last_plan and last_change and last_change["id"] > last_plan["id"] and last_change["details"].startswith("Finalizado:") and plan["startsAt"] <= last_change["ts"]:
+            try:
+                published = json.loads(last_plan["details"])
+            except (ValueError, TypeError):
+                published = None
+            if isinstance(published, dict) and published.get("noticeId") == plan["noticeId"]:
+                return None
     return plan
 
 
@@ -2692,7 +2706,14 @@ def maintenance_plan_set(h, u, _):
         if type(start) is not int or type(end) is not int or not now()-86400 <= start <= now()+90*86400 or not max(start,now()) < end <= start+7*86400 or not isinstance(message,str) or not 1 <= len(message.strip()) <= 300:
             return h.err(400, "Indique inicio y fin estimados válidos (máximo siete días) y un aviso público de 1–300 caracteres.")
         q("INSERT OR REPLACE INTO maintenance_plan VALUES(1,?,?,?)", (start,end,message.strip()))
-    audit(u["username"], "MAINTENANCE_PLAN", json.dumps(public_maintenance_plan(),ensure_ascii=False), h.ip())
+    # Registrar el aviso explícitamente publicado, no el resultado filtrado por
+    # una finalización anterior (podría ser una republicación idéntica).
+    row = q("SELECT starts,ends,message FROM maintenance_plan WHERE id=1", one=True)
+    published = None
+    if row:
+        published = {"startsAt": row["starts"], "endsAt": row["ends"], "message": row["message"]}
+        published["noticeId"] = hashlib.sha256(json.dumps(published, sort_keys=True).encode()).hexdigest()
+    audit(u["username"], "MAINTENANCE_PLAN", json.dumps(published,ensure_ascii=False), h.ip())
     h.send_json(200, {"ok": True, "plan": public_maintenance_plan()})
 
 

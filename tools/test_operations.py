@@ -81,7 +81,25 @@ with tempfile.TemporaryDirectory(prefix='ng-operations-') as tmp:
         assert call('POST','/api/backups/rehearse', {'name':backup}).status == 400
     assert snapshot() == before
     assert call('POST','/api/backups/rehearse', {'name':backup}, 'JEFE').status == 403
+    # Reopening before the estimated end must retire the started notice.
+    plan = {'startsAt':s.now()-60,'endsAt':s.now()+3600,'message':'Aviso de prueba'}
+    assert call('POST','/api/operations/maintenance-plan',plan).status == 200
+    assert call('GET','/api/maintenance/status').result['plan']['message'] == plan['message']
     assert call('POST','/api/operations/maintenance', {'enabled':False,'reason':'finished'}).status == 200
+    assert call('GET','/api/maintenance/status').result['plan'] is None
+    assert call('GET','/api/operations/status').result['maintenance']['plan'] is None
+    # The old stored row is still present: legacy installs are handled too.
+    assert s.q('SELECT 1 FROM maintenance_plan WHERE id=1',one=True)
+    # Republishing an identical notice is an explicit new decision.
+    assert call('POST','/api/operations/maintenance-plan',plan).result['plan']['message'] == plan['message']
+    # A future announcement is not removed by a previous or early reopening.
+    future = {'startsAt':s.now()+3600,'endsAt':s.now()+7200,'message':'Próxima revisión'}
+    assert call('POST','/api/operations/maintenance-plan',future).status == 200
+    assert call('POST','/api/operations/maintenance', {'enabled':True,'reason':'test future'}).status == 200
+    assert call('POST','/api/operations/maintenance', {'enabled':False,'reason':'finished early'}).status == 200
+    assert call('GET','/api/maintenance/status').result['plan']['message'] == future['message']
+    assert call('POST','/api/operations/maintenance-plan',{'clear':True}).status == 200
+    assert call('GET','/api/maintenance/status').result['plan'] is None
     assert s.q("SELECT 1 FROM audit WHERE action='MAINTENANCE_PREFLIGHT'",one=True), 'Reopening must record server-side preflight'
     assert not s.maintenance_blocks('PUT','/api/state',user)
     # Exercise the same extracted restore path on this disposable DB, not production.

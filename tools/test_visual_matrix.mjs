@@ -50,6 +50,29 @@ try {
         throw error;
       }
       await page.locator('.ng-coach summary img').waitFor();
+      if (role === 'ADMINISTRADOR' && theme === 'dark' && section === 'home') {
+        const icon = page.locator('.ng-coach > summary');
+        assert.equal(await icon.getAttribute('aria-label'), 'Nova, tutor guiado. Abrir ayuda');
+        assert.equal(await icon.locator('.coach-tooltip').isVisible(), false);
+        await icon.focus();
+        assert.equal(await icon.locator('.coach-tooltip').isVisible(), true);
+        await page.keyboard.press('Enter');
+        await page.locator('.ng-coach > section').waitFor();
+        await page.locator('.ng-coach > section details summary').click();
+        await page.getByRole('button',{name:'Arriba izquierda'}).click();
+        const moved = await page.locator('.ng-coach').boundingBox();
+        assert.ok(moved.x < 12 && moved.y < 12, 'Keyboard-accessible positioning');
+        await page.keyboard.press('Escape');
+        const start = await icon.boundingBox();
+        await page.mouse.move(start.x+28,start.y+28); await page.mouse.down();
+        await page.mouse.move(Math.min(width-35, start.x+110),start.y+110,{steps:4}); await page.mouse.up();
+        const dragged = await page.locator('.ng-coach').boundingBox();
+        assert.ok(dragged.y > start.y+40, 'Pointer drag moves Nova');
+        assert.equal(await page.locator('.ng-coach').evaluate(el=>el.open),false, 'Dragging must not open the panel');
+        await page.reload(); await page.locator('.shell').waitFor();
+        const restored = await page.locator('.ng-coach').boundingBox();
+        assert.ok(Math.abs(restored.y-dragged.y)<2, 'Position survives reload');
+      }
       await page.evaluate(() => document.fonts.ready);
       const tag = `${role}-${theme}-${width}-${section}`;
       const heading = await page.locator('.tb-title').boundingBox();
@@ -167,6 +190,13 @@ try {
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     await page.locator('.maintenance-gate').waitFor();
     assert.equal(await page.locator('.shell').count(),0);
+    assert.deepEqual(await page.locator('.maintenance-actions button').evaluateAll(buttons => buttons.map(b => b.dataset.act)), ['maintenance-enter','logout','maintenance-refresh']);
+    for (const width of [1280, 390, 320]) {
+      await page.setViewportSize({width,height:900});
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, `maintenance gate overflow at ${width}`);
+      for (const button of await page.locator('.maintenance-actions button').all()) assert.equal(await button.isVisible(), true);
+    }
+    await page.setViewportSize({width:1280,height:900});
     assert.equal(await page.locator('.maintenance-plan img').count(),0,'Public notice must be escaped');
     assert.ok((await page.locator('.maintenance-plan').innerText()).includes('<img src=x onerror=alert(1)>'));
     await page.locator('[data-act="maintenance-refresh"]').click();
@@ -185,6 +215,13 @@ try {
     availability = false;
     await page.locator('[data-act="maintenance-refresh"]').click();
     await page.locator('.shell').waitFor();
+    assert.equal(await page.locator('.maintenance-gate').count(),0);
+    // Re-open the gate and ensure the middle action actually signs out.
+    availability = true;
+    await page.reload();
+    await page.locator('.maintenance-gate').waitFor();
+    await page.locator('.maintenance-actions [data-act="logout"]').click();
+    await page.locator('#loginForm').waitFor();
     assert.equal(await page.locator('.maintenance-gate').count(),0);
     await context.close();
   }

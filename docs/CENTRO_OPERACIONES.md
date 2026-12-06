@@ -145,3 +145,15 @@ Si usa `TRUST_PROXY=1`, configure `TRUSTED_PROXY_CIDRS` con las IP/redes reales 
 Activar 2FA solicita la contraseña actual. Un autenticador activo no puede reemplazarse mediante una sesión: primero debe desactivarse con contraseña y código válido. El alta caduca en diez minutos, está ligada a la sesión que la inició y permite cinco intentos. Reiniciar el servidor obliga a generar un QR nuevo. Habilitar/deshabilitar revoca las otras sesiones. La recuperación de contraseña consume el TOTP utilizado.
 
 Informe y trabajo pendiente, incluidas passkeys: [Revisión de seguridad y mejora continua](INFORME_SEGURIDAD_Y_MEJORA_CONTINUA.md).
+
+### Aviso después de finalizar
+
+Finalizar mantenimiento deja de mostrar el aviso publicado que ya había comenzado para esa fecha, aunque la hora estimada de fin todavía no haya llegado. Se conserva la bitácora; esto también oculta avisos anteriores identificables por la auditoría sin borrar datos. Un aviso de inicio futuro se conserva porque puede anunciar otra intervención. Para cancelarlo, use **Horario estimado y aviso previo → Retirar aviso**; retirar el aviso no activa ni desactiva mantenimiento. Si vuelve a publicarlo, se considera una decisión nueva. Equipos desconectados pueden seguir viendo el último estado conocido hasta volver a consultar el servidor.
+
+Si la Web muestra un aviso tras la reapertura, actualice y reinicie Web y servidor juntos y recargue; compruebe que el aviso no tenga inicio futuro. En una instalación antigua cuya bitácora no permita identificar con seguridad la publicación, retírelo explícitamente desde el Centro de operaciones.
+
+### Nova · tutor guiado
+
+Nova aparece como un icono compacto. Al situar el puntero o enfocarlo con teclado muestra su nombre; pulsa el icono para abrir las guías. Arrástralo con ratón o pantalla táctil para moverlo. Si no puedes arrastrar, abre **Mover Nova** y elige una de las cuatro esquinas con el teclado o el puntero. La posición se guarda en este navegador; al cambiar el tamaño de la ventana se mantiene dentro de ella.
+
+Las guías se filtran por permisos e incluyen clientes, almacenes, seguridad, mantenimiento y vaciado para quien corresponda. Nova muestra instrucciones y puede señalar elementos, pero no confirma operaciones. No escribas contraseñas, códigos ni datos sensibles en la búsqueda. La voz, si se usa, requiere una voz local disponible. Si un elemento no está disponible, usa la instrucción escrita; una guía no sustituye la revisión de la operación.
