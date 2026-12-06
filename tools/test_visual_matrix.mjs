@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { resolve, extname, sep } from 'node:path';
 import { chromium } from 'playwright';
+import { reference } from './visual_reference.mjs';
 import { ROLE_ORDER, can } from '../web/js/calc.js';
 
 const root = resolve('web'), output = resolve('artifacts/visual');
@@ -24,6 +25,7 @@ try {
     const context = await browser.newContext({viewport:{width,height:900}, serviceWorkers:'block', reducedMotion:'reduce'});
     await context.addInitScript(() => localStorage.setItem('novagest.tour','1'));
     const page = await context.newPage();
+    await page.clock.setFixedTime(new Date('2026-12-04T12:00:00Z'));
     const errors = []; page.on('pageerror', e => errors.push(e.message));
     const state = {
       products:[{id:'fixture',name:'ARTÍCULO FICTICIO PARA PRUEBAS',category:'General',stockInicial:12,stockActual:12,stocks:{w_principal:12},stocksInicial:{w_principal:12},precioVentaUsd:10,precioCostoUsd:5,minStock:1,comisionCup:0,observaciones:'Datos ficticios',createdAt:1}], movements:[], cuadres:[], rates:[], priceHistory:[], audit:[], customers:[], credits:[], fichas:[], ipvControls:[], surveys:[], warehouseEntries:[], weekly:{},
@@ -56,13 +58,24 @@ try {
       });
       assert.ok(geometry.overflow <= 2, `${tag}: page overflow ${geometry.overflow}`);
       assert.ok(geometry.coach.left >= 0 && geometry.coach.right <= width + 1 && geometry.coach.bottom <= 901, `${tag}: tutor clipped`);
-      await page.screenshot({path:resolve(output,tag+'.png')});
+      const image = await page.screenshot({path:resolve(output,tag+'.png'),animations:'disabled',caret:'hide'});
+      const baseline = await reference(tag,image,{browser:browser.version(),platform:process.platform,fixture:1},process.env.VISUAL_REFERENCE_DIR,process.env.CAPTURE_VISUAL_REFERENCE === '1');
       if (section === 'inventory') {
         await page.locator('[data-act="reorder-open"]').click();
         const box = await page.locator('.reorder-modal').boundingBox();
         assert.ok(box.x >= 0 && box.y >= 0 && box.x+box.width <= width+1 && box.y+box.height <= 901, `${tag}: modal clipped`);
         await page.screenshot({path:resolve(output,tag+'-modal.png')});
-        await page.locator('.reorder-modal [data-act="close-modal"]').first().click();
+        const dialog = page.getByRole('dialog', {name:'Reposición sugerida'});
+        await dialog.waitFor();
+        const buttons = dialog.locator('button:visible:not([disabled])');
+        await buttons.last().focus();
+        await page.keyboard.press('Tab');
+        assert.ok(await dialog.evaluate(el => el.contains(document.activeElement)), `${tag}: Tab escaped dialog`);
+        await buttons.first().focus();
+        await page.keyboard.press('Shift+Tab');
+        assert.ok(await dialog.evaluate(el => el.contains(document.activeElement)), `${tag}: Shift+Tab escaped dialog`);
+        await page.keyboard.press('Escape');
+        assert.equal(await page.getByRole('dialog').count(),0,`${tag}: Escape did not close dialog`);
       }
       if (width > 860) {
         await page.locator('[data-act="drawer"]').click();
@@ -74,7 +87,7 @@ try {
         const result = await window.axe.run(document, {runOnly:{type:'rule',values:['color-contrast']}});
         return result.violations.map(v => ({id:v.id,impact:v.impact,targets:v.nodes.map(n=>n.target)}));
       });
-      reports.push({tag,geometry,contrast,errors:[...errors]});
+      reports.push({tag,geometry,contrast,baseline,errors:[...errors]});
       assert.deepEqual(errors,[],`${tag}: JS errors`);
       assert.deepEqual(contrast,[],`${tag}: insufficient text contrast`);
     }

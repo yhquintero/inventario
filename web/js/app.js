@@ -2570,6 +2570,8 @@ function legalCard() {
   </form>`;
 }
 
+const resetLabels = { products:"Productos", movements:"Movimientos", cuadres:"Cuadres", rates:"Tasas", priceHistory:"Historial de precios", warehouses:"Almacenes", warehouseEntries:"Entradas", customers:"Clientes", credits:"Créditos", fichas:"Fichas", ipvControls:"Controles IPV", surveys:"Encuestas", weekly:"Resúmenes semanales", audit:"Historial operativo", closedDays:"Cierres", finEntries:"Asientos", finLines:"Líneas contables", finMetrics:"Métricas", finRecurring:"Gastos recurrentes", finBudgets:"Presupuestos" };
+
 function operationsView() {
   const data = ui.operationsData;
   const maintenance = data?.maintenance || store.maintenance;
@@ -2585,7 +2587,7 @@ function operationsView() {
     ${data?.checklist ? `<ul><li>Copia de menos de 24 horas: ${data.checklist.backupRecent ? "Sí" : "NO"}</li><li>Última copia ensayada, con misma huella: ${data.checklist.rehearsed ? "Sí" : "NO"}</li><li>Sesiones con pendientes: ${data.checklist.pendingSessions}; sin reporte reciente: ${data.checklist.unknownSessions}</li></ul><p class="hint">${esc(data.checklist.note)}</p>` : `<p>Actualiza el centro para revisar la preparación antes de operar.</p>`}
     <details><summary>Historial persistente de alertas de salud</summary><p class="hint">Se toma una muestra cada diez minutos mientras el servidor está activo y al actualizar este centro. No envía notificaciones externas. Solo se inspecciona HTTPS local, no el certificado del proxy.</p>${(data?.events || []).map(event => `<p>${esc(timestamp(event.observed_at))} · ${event.active ? "⚠ Activa" : "✓ Sin alerta"} · ${esc(event.message)}</p>`).join("")}</details>
     <h3>Doble aprobación de operaciones críticas</h3><p class="hint">Solicita desde Inventario o Copias. Otro Administrador debe aprobar aquí en 30 minutos. La aprobación solo sirve una vez y para los datos revisados. Con una sola cuenta administrativa no se pueden ejecutar estas operaciones.</p>
-    ${(data?.requests || []).map(request => `<div class="card"><p><b>${esc(request.label)}</b> · solicita ${esc(request.requester)} · vence ${esc(timestamp(request.expires))}</p><code>${esc(request.id)}</code><p>${request.approver ? `Aprobada por ${esc(request.approver)}` : "Pendiente de aprobación"}</p>${request.requester !== store.state.session?.username && !request.approver ? `<button class="btn" data-act="critical-approve" data-id="${esc(request.id)}">Revisado: aprobar solicitud</button>` : ""}</div>`).join("")}
+    ${(data?.requests || []).map(request => `<div class="card"><p><b>${esc(request.label)}</b> · solicita ${esc(request.requester)} · vence ${esc(timestamp(request.expires))}</p><code>${esc(request.id)}</code>${request.kind === "reset" ? `<p class="hint">${request.matchesCurrent === false ? "Los datos cambiaron: solicita otra revisión." : `Datos de la vista previa: ${Object.entries(request.counts || {}).map(([key,count]) => `${esc(resetLabels[key] || key)}: ${esc(count)}`).join(" · ")}`}</p>` : ""}<p>${request.approver ? `Aprobada por ${esc(request.approver)}` : "Pendiente de aprobación"}</p>${request.requester !== store.state.session?.username && !request.approver && request.matchesCurrent !== false ? `<button class="btn" data-act="critical-approve" data-id="${esc(request.id)}">Revisado: aprobar solicitud</button>` : ""}</div>`).join("")}
     <h3>Centro de dispositivos y sesiones</h3><p class="hint">Cada fila es una sesión, no necesariamente un equipo físico distinto. Versiones y pendientes son reportados por el cliente. Sin reporte reciente significa desconocido, no sincronizado. Actualiza para revisar.</p>
     <div class="table-wrap"><table><thead><tr><th>Usuario / rol</th><th>Cliente</th><th>Versión de datos</th><th>Pendientes</th><th>Último reporte</th><th>Última actividad</th></tr></thead><tbody>${(data?.devices || []).map(d => {
       const recent = d.reported_at && data.observedAt - d.reported_at < 90;
@@ -3980,7 +3982,7 @@ function confetti(msg) {
 
 /* ============================ MODALES ============================ */
 function modal(title, body, id, extra = "") {
-  ui.modal = `<div class="modal-back" data-act="close-modal"><form class="modal" id="${id}" role="dialog" aria-modal="true" ${extra}><div class="modal-h"><div class="h2">${title}</div><button type="button" class="icon-btn" data-act="close-modal" aria-label="Cerrar">✕</button></div>${body}</form></div>`;
+  ui.modal = `<div class="modal-back" data-act="close-modal"><form class="modal" id="${id}" role="dialog" aria-modal="true" aria-labelledby="${id}Title" ${extra}><div class="modal-h"><div class="h2" id="${id}Title">${title}</div><button type="button" class="icon-btn" data-act="close-modal" aria-label="Cerrar">✕</button></div>${body}</form></div>`;
 }
 
 /**
@@ -5674,6 +5676,14 @@ function onClick(e) {
   else if (act === "critical-approve") {
     confirmModal("¿Confirmas que revisaste la solicitud? Autoriza a otro Administrador a ejecutar esa operación crítica una sola vez.", () => api("/operations/approve", { method:"POST", body:{id:d.id} }).then(r => { toast(r.ok ? "Solicitud aprobada. El solicitante puede continuar." : r.error, r.ok ? "ok" : "err"); ui.operationsData = null; render(); }));
   }
+  else if (act === "reset-check") {
+    const id = $("#resetApproval")?.value.trim();
+    if (!id) return toast("Primero solicita aprobación; el ID se completa automáticamente.", "err");
+    api("/operations/check-approval", {method:"POST", body:{id, previewId:ui.resetPreview?.previewId}}).then(r => {
+      const status = $("#resetApprovalStatus");
+      if (status) status.textContent = r.message || r.error || "No se pudo comprobar la aprobación.";
+    }).catch(() => toast("No se pudo consultar. No se ha ejecutado el vaciado.", "err"));
+  }
   else if (act === "reset-request") {
     api("/operations/requests", {method:"POST", body:{kind:"reset"}}).then(r => {
       if (!r.ok) return toast(r.status === 404 ? "El servidor no admite aprobaciones. Actualiza la carpeta completa, reinicia el servidor y recarga la Web." : r.error, "err");
@@ -5754,13 +5764,14 @@ function onClick(e) {
         return toast(preview.error || "No se pudo revisar el proyecto.", "err");
       }
       ui.resetPreview = { version: preview.version, previewId: preview.previewId };
-      const resetLabels = { products:"Productos", movements:"Movimientos", cuadres:"Cuadres", rates:"Tasas", priceHistory:"Historial de precios", warehouses:"Almacenes", warehouseEntries:"Entradas", customers:"Clientes", credits:"Créditos", fichas:"Fichas", ipvControls:"Controles IPV", surveys:"Encuestas", weekly:"Resúmenes semanales", audit:"Historial operativo", closedDays:"Cierres", finEntries:"Asientos", finLines:"Líneas contables", finMetrics:"Métricas", finRecurring:"Gastos recurrentes", finBudgets:"Presupuestos" };
-    modal("Vaciar datos del proyecto", `<p>Se eliminarán productos, almacenes, movimientos, clientes, créditos, tasas, historiales, cuadres, fichas y operaciones financieras. Se conservan usuarios, licencias, configuración, catálogo contable y auditoría de seguridad. Se crea una copia previa verificada y se cierran todas las sesiones.</p><p>Los dispositivos con cambios offline deberán revisarlos: no se fusionarán automáticamente.</p><div class="table-wrap"><table><thead><tr><th>Datos que se vaciarán</th><th>Cantidad</th></tr></thead><tbody>${Object.entries(preview.counts).map(([key, count]) => `<tr><td>${esc(resetLabels[key] || key)}</td><td>${esc(count)}</td></tr>`).join("")}</tbody></table></div><p><button type="button" class="btn ghost" data-act="reset-request">Solicitar aprobación de otro Administrador</button></p><label>ID de solicitud aprobada<input id="resetApproval" name="approvalId" autocomplete="off"></label><label>Contraseña actual<input id="resetPassword" type="password" autocomplete="current-password" required></label><label>Código 2FA de seis dígitos<input id="resetCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label><p class="hint">Es obligatorio tener 2FA activado. Si acabas de entrar con un código, espera al siguiente.</p><label>Escribe VACIAR PROYECTO<input id="resetConfirmation" autocomplete="off"></label><div class="row mt14"><button type="button" class="btn danger" data-act="project-reset-confirm">Crear copia y vaciar</button><button type="button" class="btn ghost" data-act="close-modal">Cancelar</button></div>`, "resetProjectForm"); render();
+    modal("Vaciar datos del proyecto", `<p>Se eliminarán productos, almacenes, movimientos, clientes, créditos, tasas, historiales, cuadres, fichas y operaciones financieras. Se conservan usuarios, licencias, configuración, catálogo contable y auditoría de seguridad. Se crea una copia previa verificada y se cierran todas las sesiones.</p><p>Los dispositivos con cambios offline deberán revisarlos: no se fusionarán automáticamente.</p><div class="table-wrap"><table><thead><tr><th>Datos que se vaciarán</th><th>Cantidad</th></tr></thead><tbody>${Object.entries(preview.counts).map(([key, count]) => `<tr><td>${esc(resetLabels[key] || key)}</td><td>${esc(count)}</td></tr>`).join("")}</tbody></table></div><p><button type="button" class="btn ghost" data-act="reset-request">Solicitar aprobación de otro Administrador</button></p><p class="hint">1. Solicita el ID. 2. Otra persona con cuenta Administrador entra en Centro de operaciones, actualiza y aprueba ese ID. 3. Comprueba aquí la aprobación antes de escribir tus credenciales. Caduca a los 30 minutos; si cambian los datos, hay que repetirla. No compartas contraseñas ni códigos.</p><label>ID de solicitud aprobada<input id="resetApproval" name="approvalId" autocomplete="off"></label><button type="button" class="btn ghost" data-act="reset-check">Comprobar aprobación</button><p id="resetApprovalStatus" role="status" aria-live="polite"></p><label>Contraseña actual<input id="resetPassword" type="password" autocomplete="current-password" required></label><label>Código 2FA de seis dígitos<input id="resetCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label><p class="hint">Es obligatorio tener 2FA activado. Si acabas de entrar con un código, espera al siguiente.</p><label>Escribe VACIAR PROYECTO<input id="resetConfirmation" autocomplete="off"></label><div class="row mt14"><button type="button" class="btn danger" data-act="project-reset-confirm">Crear copia y vaciar</button><button type="button" class="btn ghost" data-act="close-modal">Cancelar</button></div>`, "resetProjectForm"); render();
     }).catch(() => toast("No se pudo obtener la vista previa.", "err"));
   }
   else if (act === "project-reset-confirm") {
     if (!allowed("WAREHOUSE_CLEAR") || ui.resetBusy) return;
     if ($("#resetConfirmation")?.value !== "VACIAR PROYECTO") return toast("Escribe exactamente VACIAR PROYECTO.", "err");
+    if (!$("#resetApproval")?.value.trim()) return toast("Solicita y comprueba primero la aprobación de otro Administrador.", "err");
+    if (!$("#resetPassword")?.value || !/^\d{6}$/.test($("#resetCode")?.value.trim() || "")) return toast("Escribe tu contraseña y un código 2FA nuevo de seis dígitos.", "err");
     ui.resetBusy = true; t.disabled = true;
     const credentials = { approvalId: $("#resetApproval")?.value.trim() || "", password: $("#resetPassword")?.value || "", code: $("#resetCode")?.value || "" };
     $("#resetPassword").value = ""; $("#resetCode").value = "";

@@ -2464,8 +2464,16 @@ def backup_digest(data):
 
 def require_critical_approval(request_id, kind, target, username):
     row = q("SELECT * FROM critical_requests WHERE id=?", (str(request_id or ""),), one=True)
-    if not row or row["kind"] != kind or row["target"] != target or row["requester"] != username or row["consumed"] or row["expires"] <= now() or not row["approver"] or row["approver"] == username:
-        raise ValueError("Se requiere una solicitud aprobada por otro Administrador, vigente y para estos datos exactos.")
+    if not row or row["kind"] != kind or row["requester"] != username:
+        raise ValueError("Solicite aprobación desde esta cuenta y use el ID de esa solicitud.")
+    if row["consumed"]:
+        raise ValueError("Esta aprobación ya se utilizó. Revise el resultado antes de solicitar otra.")
+    if row["expires"] <= now():
+        raise ValueError("La solicitud caducó (30 minutos). Cree otra y solicite aprobación nuevamente.")
+    if row["target"] != target:
+        raise ValueError("Los datos cambiaron desde la solicitud. Abra una vista previa nueva y solicite otra aprobación.")
+    if not row["approver"] or row["approver"] == username:
+        raise ValueError("Pendiente: otro Administrador debe aprobar el ID en Centro de operaciones, desde su propia cuenta.")
     approver = q("SELECT 1 FROM users WHERE username=? AND role='ADMINISTRADOR' AND active=1", (row["approver"],), one=True)
     if not approver:
         raise ValueError("El aprobador ya no es un Administrador activo.")
@@ -2473,8 +2481,16 @@ def require_critical_approval(request_id, kind, target, username):
 
 @route("GET", "/api/operations/requests", roles={"ADMINISTRADOR"})
 def critical_list(h, u, _):
-    rows = q("SELECT id,kind,label,requester,approver,expires,consumed FROM critical_requests WHERE expires>? AND consumed=0 ORDER BY expires DESC LIMIT 100", (now(),))
-    h.send_json(200, {"ok": True, "requests": [dict(r) for r in rows]})
+    rows = q("SELECT id,kind,target,label,requester,approver,expires,consumed FROM critical_requests WHERE expires>? AND consumed=0 ORDER BY expires DESC LIMIT 100", (now(),))
+    preview = reset_preview()
+    requests = []
+    for row in rows:
+        item = dict(row)
+        if item["kind"] == "reset":
+            item["matchesCurrent"] = item["target"] == preview["previewId"]
+            item["counts"] = preview["counts"] if item["matchesCurrent"] else None
+        requests.append(item)
+    h.send_json(200, {"ok": True, "requests": requests})
 
 
 @route("POST", "/api/operations/requests", roles={"ADMINISTRADOR"})
@@ -2495,12 +2511,28 @@ def critical_request(h, u, _):
     h.send_json(200, {"ok": True, "requestId": ident})
 
 
+@route("POST", "/api/operations/check-approval", roles={"ADMINISTRADOR"})
+def critical_check(h, u, _):
+    """Read-only preflight: never verifies or consumes passwords/TOTP."""
+    b = h.body()
+    preview = reset_preview()
+    if b.get("previewId") != preview["previewId"]:
+        return h.err(409, "La vista previa cambió. Cierre este diálogo y ábralo de nuevo.")
+    try:
+        require_critical_approval(b.get("id"), "reset", preview["previewId"], u["username"])
+    except ValueError as exc:
+        return h.err(403, str(exc))
+    h.send_json(200, {"ok": True, "message": "Aprobación vigente para estos datos. Use su contraseña y un código 2FA nuevo; se comprobará todo nuevamente al ejecutar."})
+
+
 @route("POST", "/api/operations/approve", roles={"ADMINISTRADOR"})
 def critical_approve(h, u, _):
     b = h.body()
     row = q("SELECT * FROM critical_requests WHERE id=?", (str(b.get("id", "")),), one=True)
     if not row or row["requester"] == u["username"] or row["consumed"] or row["expires"] <= now():
         return h.err(403, "Debe aprobar otro Administrador; la solicitud debe estar vigente y sin ejecutar.")
+    if row["kind"] == "reset" and row["target"] != reset_preview()["previewId"]:
+        return h.err(409, "Los datos cambiaron. El solicitante debe revisar una vista previa nueva y solicitar otra aprobación.")
     q("UPDATE critical_requests SET approver=? WHERE id=?", (u["username"], row["id"]))
     audit(u["username"], "CRITICAL_APPROVE", row["id"], h.ip())
     h.send_json(200, {"ok": True})
@@ -3003,7 +3035,7 @@ def reset_project(h, u, _):
         if not step:
             attempts = (failed["n"] if failed else 0) + 1
             q("INSERT OR REPLACE INTO fails(k,n,until) VALUES(?,?,?)", (key, 0 if attempts >= 5 else attempts, now() + 300 if attempts >= 5 else 0))
-            return h.err(403, "Contraseña o código de verificación incorrecto o ya utilizado.")
+            return h.err(403, "Contraseña o código de verificación incorrecto o ya utilizado. Use su contraseña (no la del aprobador) y espere un código 2FA nuevo. Compruebe la hora automática del teléfono y del servidor.")
         preview = reset_preview()
         if b.get("previewId") != preview["previewId"] or b["version"] != preview["version"]:
             return h.err(409, "La vista previa cambió. Ábrala de nuevo antes de confirmar.")

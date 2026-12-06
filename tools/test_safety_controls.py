@@ -32,7 +32,15 @@ with tempfile.TemporaryDirectory(prefix='ng-safety-') as directory:
     assert call('/api/operations/approve','POST',payload={'id':ident}).code == 403
     assert call('/api/operations/approve','POST',second,{'id':ident}).code == 200
     target=s.reset_preview()['previewId']
+    assert call('/api/operations/check-approval','POST',payload={'id':ident,'previewId':target}).code == 200
+    assert call('/api/operations/check-approval','POST',user={**first,'role':'JEFE'},payload={'id':ident,'previewId':target}).code == 403
+    assert call('/api/operations/check-approval','POST',payload={'id':ident,'previewId':'old'}).code == 409
     s.require_critical_approval(ident,'reset',target,first['username'])
+    listed=call('/api/operations/requests').result['requests'][0]
+    assert listed['matchesCurrent'] and listed['counts'] == s.reset_preview()['counts']
+    with patch.object(s,'reset_preview',return_value={'previewId':'changed','counts':{}}):
+        assert call('/api/operations/approve','POST',second,{'id':ident}).code == 409
+
     def rejects(*args):
         try: s.require_critical_approval(*args)
         except ValueError: return

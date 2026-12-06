@@ -177,14 +177,14 @@ def t_https_protegido():
     try:
         from cryptography import x509
         from cryptography.hazmat.primitives import hashes, serialization
-        from cryptography.hazmat.primitives.asymmetric import rsa
+        from cryptography.hazmat.primitives.asymmetric import ec
         from cryptography.x509.oid import NameOID
     except Exception:
         print("     (omitida: falta la librería cryptography para crear el certificado de prueba)")
         return
     carpeta = tempfile.mkdtemp(prefix="novagest-gen-cert-")
     cert_ruta, key_ruta = os.path.join(carpeta, "prueba.crt"), os.path.join(carpeta, "prueba.key")
-    clave = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    clave = ec.generate_private_key(ec.SECP256R1())
     nombre = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
     import datetime
     cer = (x509.CertificateBuilder()
