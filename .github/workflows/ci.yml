@@ -80,6 +80,7 @@ jobs:
           bash tools/ci_paso.sh node tools/test_boot_loop_e2e.mjs
           bash tools/ci_paso.sh node tools/test_access_browser.mjs
           bash tools/ci_paso.sh node tools/test_visual_matrix.mjs
+          bash tools/ci_paso.sh node tools/test_coach_arrastre.mjs
           bash tools/ci_paso.sh node tools/test_visual_reference.mjs
           bash tools/ci_paso.sh node tools/test_axe.mjs
           bash tools/ci_paso.sh node tools/test_generador_ui.mjs

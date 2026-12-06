@@ -189,6 +189,7 @@ volver atrás sin darse cuenta.
 | `node tools/cobertura.mjs --min 80` | OK · `analytics-ext.js` 100 % |
 | `node tools/test_accesibilidad.mjs` | 9/9 (sin `style=` en el HTML generado) |
 | `node tools/test_sw_precache.mjs` | OK (precaché v93) |
+| `tools/test_coach_arrastre.mjs` | OK (el arrastre de Nova mueve, guarda posición y no abre el panel) |
 | `PalettesTest.kt` (Android) | 6 casos: identificadores, iconos, fondos distintos y contraste ≥ 4,5:1 |
 | Resto de suites Web | 26 suites verdes |
 
