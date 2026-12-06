@@ -214,12 +214,15 @@ test("Directorio Transfermóvil queda bajo emisión QR y conserva revelado/copia
   const qrResult = finance.indexOf("${st.qrPago ?", qrForm);
   assert.ok(qrForm >= 0 && bankPanel > formEnd && qrResult > bankPanel, "el directorio debe ir inmediatamente después del formulario QR");
   assert.match(finance.slice(formEnd, bankPanel), /^\s*$/, "no debe intercalarse contenido entre el botón y el directorio");
-  for (const heading of ["ID", "Número de la cuenta", "Moneda", "Sucursal", "Móvil / contacto"]) assert.ok(finance.includes(`<th>${heading}</th>`));
+  for (const heading of ["No.", "ID", "Número de la cuenta", "Moneda", "Sucursal", "Móvil / contacto"]) assert.ok(finance.includes(`<th>${heading}</th>`));
   assert.match(finance, /Copiar bloque para factura/);
   assert.match(finance, /No crea ni certifica una factura fiscal/);
   assert.match(finance, /\["tm-reveal", "tm-invoice", "tm-copy-number"\]/, "cada acción debe pasar por el revelado auditado");
   assert.match(finance, /\.filter\(Boolean\)\.join\("\\n"\)/, "el bloque copiado debe usar saltos de línea reales");
   assert.match(finance, /Número completo revelado/);
+  const server = readFileSync(join(root, "server/novagest_server.py"), "utf8");
+  assert.match(server, /route_part\.startswith\(":"\)/, "el enrutador debe resolver parámetros dinámicos antes de sufijos fijos");
+  assert.match(server, /params\.get\("id", ident\)/, "el endpoint de revelado debe recibir el ID y no el sufijo reveal");
 });
 
 /* ----------------------------- arranque de la app ----------------------------- */

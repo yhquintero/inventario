@@ -1949,9 +1949,33 @@ class Api(BaseHTTPRequestHandler):
             hits.append(t)
             q("INSERT OR REPLACE INTO rate_hits(k,hits) VALUES(?,?)", (k, json.dumps(hits)))
         try:
-            h = ROUTES.get((effective_method, path)) or ROUTES.get((effective_method, re.sub(r"/[\w\-.]+$", "/:id", path)))
-            if not h: return self.err(404, "No encontrado")
+            h = ROUTES.get((effective_method, path))
             ident = path.rsplit("/", 1)[-1]
+            if not h:
+                # A path parameter may occur before a fixed suffix, e.g.
+                # /api/fin/bank-references/:id/reveal. Match route segments
+                # explicitly so the identifier passed to the handler is the
+                # actual :id value rather than the literal suffix.
+                parts = path.strip("/").split("/")
+                for (route_method, route_path), candidate in ROUTES.items():
+                    if route_method != effective_method:
+                        continue
+                    route_parts = route_path.strip("/").split("/")
+                    if len(parts) != len(route_parts):
+                        continue
+                    params = {}
+                    for route_part, actual_part in zip(route_parts, parts):
+                        if route_part.startswith(":"):
+                            if not actual_part:
+                                break
+                            params[route_part[1:]] = actual_part
+                        elif route_part != actual_part:
+                            break
+                    else:
+                        h = candidate
+                        ident = params.get("id", ident)
+                        break
+            if not h: return self.err(404, "No encontrado")
             h(self, ident)
         except PayloadTooLarge as e:
             self.err(413, str(e))
