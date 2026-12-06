@@ -66,6 +66,10 @@ MAXAGE = int(os.environ.get("SESSION_MAX_HOURS", "12")) * 3600
 # dan de sobra para una base con 168 municipios y cientos de productos.
 MAX_BODY = int(os.environ.get("MAX_BODY_MB", "48")) * 1024 * 1024
 MAX_STATE = int(os.environ.get("MAX_STATE_MB", "32")) * 1024 * 1024
+# Defensa frente a conexiones que retienen hilos dejando cabeceras/cuerpos abiertos.
+REQUEST_TIMEOUT_SECONDS = max(5, min(300, int(os.environ.get("REQUEST_TIMEOUT_SECONDS", "60"))))
+# Limita los hilos simultáneos por proceso; el resto recibe 503 y puede reintentar.
+MAX_CONCURRENT_REQUESTS = max(8, min(512, int(os.environ.get("MAX_CONCURRENT_REQUESTS", "64"))))
 GZIP_MIN = 1024  # por debajo de esto comprimir no compensa
 BACKUP_HOUR = int(os.environ.get("BACKUP_HOUR", "2"))
 BACKUP_KEEP = int(os.environ.get("BACKUP_KEEP", "30"))
@@ -1705,6 +1709,12 @@ class Api(BaseHTTPRequestHandler):
     server_version = "NovaGest"
     sys_version = ""
 
+    def setup(self):
+        # Timeout de inactividad por conexión: evita hilos ocupados indefinidamente
+        # por clientes que envían cabeceras o cuerpos a velocidad extremadamente baja.
+        self.request.settimeout(REQUEST_TIMEOUT_SECONDS)
+        super().setup()
+
     # ---------- utilidades
     def trusted_proxy(self):
         if not TRUST_PROXY: return False
@@ -1992,6 +2002,46 @@ class PayloadTooLarge(Exception):
     def __init__(self, limit):
         self.limit = limit
         super().__init__(f"La petición supera el máximo permitido ({limit // (1024 * 1024)} MB). Divídala o revise los datos.")
+
+
+class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    """Evita crear hilos ilimitados cuando llegan demasiadas conexiones simultáneas."""
+    request_queue_size = 64
+    daemon_threads = True
+
+    def __init__(self, server_address, handler_class, max_workers=MAX_CONCURRENT_REQUESTS):
+        self._request_slots = threading.BoundedSemaphore(max_workers)
+        super().__init__(server_address, handler_class)
+
+    def process_request(self, request, client_address):
+        if not self._request_slots.acquire(blocking=False):
+            body = b"Servicio temporalmente ocupado.\n"
+            response = (
+                b"HTTP/1.1 503 Service Unavailable\r\n"
+                b"Connection: close\r\nRetry-After: 5\r\n"
+                b"Content-Type: text/plain; charset=utf-8\r\nContent-Length: "
+                + str(len(body)).encode("ascii") + b"\r\n\r\n" + body
+            )
+            try:
+                request.sendall(response)
+            except OSError:
+                pass
+            finally:
+                self.shutdown_request(request)
+            return
+        try:
+            worker = threading.Thread(target=self.process_request_thread, args=(request, client_address), daemon=True)
+            worker.start()
+        except Exception:
+            self._request_slots.release()
+            self.handle_error(request, client_address)
+            self.shutdown_request(request)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._request_slots.release()
 
 
 ROUTES = {}
@@ -4385,7 +4435,7 @@ def main():
     migrate_state()
     threading.Thread(target=backup_loop, daemon=True).start()
     port = int(os.environ.get("PORT", "8080"))
-    httpd = ThreadingHTTPServer(("0.0.0.0", port), Api)
+    httpd = BoundedThreadingHTTPServer(("0.0.0.0", port), Api)
     if HTTPS:
         ctx = tls_ecc.create_ecc_ssl_context(CERT, KEY)
         httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
