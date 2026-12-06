@@ -30,6 +30,22 @@ import eltoque  # noqa: E402
 import financiero  # noqa: E402  · módulo económico-financiero (contabilidad)
 import tls_ecc  # noqa: E402     · TLS de curva elíptica (ECDHE/ECDSA P-256) y firmas digitales
 import warehouse_clear  # noqa: E402
+
+def server_code_fingerprint():
+    """Fingerprint executable sources, never data, credentials or filesystem paths."""
+    digest = hashlib.sha256()
+    folder = os.path.join(ROOT, "server")
+    for filename in sorted(os.listdir(folder)):
+        if filename.endswith(".py"):
+            digest.update(filename.encode())
+            with open(os.path.join(folder, filename), "rb") as stream:
+                digest.update(stream.read())
+    return digest.hexdigest()
+
+
+LOADED_CODE_FINGERPRINT = server_code_fingerprint()
+
+
 WEB = os.path.join(ROOT, "web")
 DATA = os.environ.get("DATA_DIR", os.path.join(ROOT, "data"))
 BACKUPS = os.path.join(DATA, "backups")
@@ -2322,6 +2338,8 @@ def health(h, u, _):
     q("SELECT 1", one=True)  # confirma que la conexión SQLite básica responde
     latencia = round((time.perf_counter() - t0) * 1000, 2)
     respuesta = {"ok": True, "app": "NovaGest", "version": APP_VERSION, "https": h.secure(),
+                 "apiRevision": 2, "codeFingerprint": LOADED_CODE_FINGERPRINT,
+                 "restartRequired": server_code_fingerprint() != LOADED_CODE_FINGERPRINT,
                  "capabilities": ["reset-preview", "reset-totp", "operations", "rehearsal", "critical-approvals"],
                  "instanceId": SERVER_INSTANCE_ID, "time": now(), "salud": {"estado": "ok", "uptimeSegundos": int(time.time() - STARTED_AT),
                                              "latenciaMs": latencia}}
@@ -2659,7 +2677,7 @@ def tfa_disable(h, u, _):
     if not check_pw(b.get("password", ""), usr["pw_hash"]): return h.err(400, "Contraseña incorrecta.")
     if usr["totp_enabled"] and not totp_verify(usr["totp_secret"], b.get("code"), usr["totp_last"]):
         return h.err(400, "Código incorrecto.")
-    q("UPDATE users SET totp_enabled=0, totp_secret=NULL, recovery='[]' WHERE id=?", (usr["id"],))
+    q("UPDATE users SET totp_enabled=0, totp_secret=NULL, totp_pending=NULL, totp_last=0, recovery='[]' WHERE id=?", (usr["id"],))
     audit(usr["username"], "2FA_OFF", "", h.ip())
     h.send_json(200, {"ok": True})
 
@@ -2677,6 +2695,8 @@ def users(h, u, _):
 def user_create(h, u, _):
     b = h.body()
     if b.get("role") not in ROLES: return h.err(400, "Rol inválido.")
+    if b["role"] == "ADMINISTRADOR" and u["role"] != "ADMINISTRADOR":
+        return h.err(403, "Solo Administrador puede crear otra cuenta Administrador.")
     if not re.fullmatch(r"[\w.\-]{3,32}", b.get("username", "")): return h.err(400, "Usuario inválido (3–32 letras/números).")
     e = pw_policy(b.get("password"))
     if e: return h.err(400, e)
@@ -2696,17 +2716,22 @@ def user_update(h, u, ident):
     role = b.get("role", usr["role"])
     active = int(b.get("active", usr["active"]))
     if role not in ROLES: return h.err(400, "Rol inválido.")
+    if u["role"] != "ADMINISTRADOR" and (usr["role"] == "ADMINISTRADOR" or role == "ADMINISTRADOR"):
+        return h.err(403, "Solo Administrador puede modificar cuentas Administrador o conceder ese rol.")
+    password_hash = None
+    if b.get("password"):
+        e = pw_policy(b["password"])
+        if e: return h.err(400, e)
+        password_hash = hash_pw(b["password"])
     if usr["role"] == "ADMINISTRADOR" and (role != "ADMINISTRADOR" or not active):
         if not q("SELECT 1 FROM users WHERE role='ADMINISTRADOR' AND active=1 AND id<>?", (usr["id"],), one=True):
             return h.err(400, "No se puede quitar al último administrador.")
     q("UPDATE users SET display_name=?, email=?, role=?, active=? WHERE id=?",
       (b.get("displayName", usr["display_name"]), b.get("email", usr["email"]), role, active, usr["id"]))
-    if b.get("password"):
-        e = pw_policy(b["password"])
-        if e: return h.err(400, e)
-        q("UPDATE users SET pw_hash=?, pw_changed=? WHERE id=?", (hash_pw(b["password"]), now(), usr["id"]))
-    if b.get("reset2fa"): q("UPDATE users SET totp_enabled=0, totp_secret=NULL, recovery='[]' WHERE id=?", (usr["id"],))
-    if not active or b.get("password") or role != usr["role"]:
+    if password_hash:
+        q("UPDATE users SET pw_hash=?, pw_changed=? WHERE id=?", (password_hash, now(), usr["id"]))
+    if b.get("reset2fa"): q("UPDATE users SET totp_enabled=0, totp_secret=NULL, totp_pending=NULL, totp_last=0, recovery='[]' WHERE id=?", (usr["id"],))
+    if not active or b.get("password") or b.get("reset2fa") or role != usr["role"]:
         q("DELETE FROM sessions WHERE user_id=?", (usr["id"],))
     audit(u["username"], "USER_UPDATE", f"{usr['username']} rol={role} activo={active}", h.ip())
     h.send_json(200, {"ok": True})

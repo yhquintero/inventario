@@ -613,7 +613,7 @@ $script:CodigoComun = {
             $linea = Get-LineaComandoProceso $idPuerto -PermitirLento
             if ($idPuerto -le 0 -or (Test-ComandoDelProyecto $linea)) {
                 $quien = if ($idPuerto -gt 0) { "PID $idPuerto" } else { 'PID desconocido' }
-                Add-MensajeTrabajador $C "$($Srv.Nombre) ya estaba en ejecución (iniciado fuera del panel, $quien): se usa ese. Para controlarlo desde aquí, pulsa Reiniciar." 'Aviso'
+                Add-MensajeTrabajador $C "$($Srv.Nombre) ya estaba en ejecución (iniciado fuera del panel, $quien): no se reutiliza ni se considera actualizado. Guarda el trabajo y pulsa Reiniciar para ejecutar el servidor de esta carpeta." 'Aviso'
             } else {
                 Add-MensajeTrabajador $C "El puerto $($Srv.Puerto) lo ocupa otro programa (PID $idPuerto): no se puede iniciar $($Srv.Nombre)." 'Error' 'NovaGest' 'Error'
             }
