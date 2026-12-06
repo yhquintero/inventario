@@ -39,6 +39,26 @@ try {
   await page.locator('[data-act="maintenance-toggle"]').click();
   await page.locator('[data-act="confirm-yes"]').click();
   await page.waitForFunction(()=>document.body.textContent.includes('Mantenimiento no activo'));
+  // Un refresco no debe borrar lo que el operador está escribiendo.
+  await page.locator('#maintenanceReason').fill('Motivo conservado');
+  await page.locator('[data-act="operations-refresh"]').click();
+  await page.waitForFunction(()=>document.querySelector('.content')?.textContent.includes('Sesiones con pendientes:'));
+  assert.equal(await page.locator('#maintenanceReason').inputValue(), 'Motivo conservado');
+  await page.goto(fixture.url+'/#inventory');
+  await page.locator('[data-act="project-reset"]').click();
+  await page.locator('[data-act="reset-request"]').click();
+  await page.waitForFunction(()=>document.querySelector('#resetApproval')?.value.length > 0);
+  const approval = await page.locator('#resetApproval').inputValue();
+  await page.locator('#resetPassword').fill('contraseña de prueba');
+  await page.locator('#resetCode').fill('123456');
+  await page.locator('#resetConfirmation').fill('VACIAR PROYECTO');
+  // El aviso de solicitud se oculta tras 3,2 s y dispara otro render.
+  await page.waitForTimeout(3700);
+  assert.equal(await page.locator('#resetApproval').inputValue(), approval);
+  assert.equal(await page.locator('#resetPassword').inputValue(), 'contraseña de prueba');
+  assert.equal(await page.locator('#resetCode').inputValue(), '123456');
+  assert.equal(await page.locator('#resetConfirmation').inputValue(), 'VACIAR PROYECTO');
+  await page.locator('#resetProjectForm [data-act="close-modal"]').click();
   const history=await page.evaluate(async()=>{const r=await fetch('/api/operations/maintenance-history',{headers:{'X-CP':'1'}});return r.json();});
   assert.ok(history.events.some(e=>e.action==='MAINTENANCE_PREFLIGHT'));
   await page.goto(fixture.url+'/access-diagnostics.html');

@@ -796,8 +796,11 @@ class Store {
     if (!this.state.session || this.saving) return;
     const operations = await api("/operations/status");
     if (operations.ok) {
-      const changed = JSON.stringify(this.maintenance) !== JSON.stringify(operations.maintenance);
-      this.maintenance = operations.maintenance;
+      // SQLite devuelve 0/1, mientras la consulta pública devuelve booleanos.
+      // Normalizar evita que las dos consultas provoquen redibujados alternos.
+      const maintenance = { ...operations.maintenance, enabled: !!operations.maintenance.enabled };
+      const changed = JSON.stringify(this.maintenance) !== JSON.stringify(maintenance);
+      this.maintenance = maintenance;
       if (changed) this.emit(false);
     }
     await api("/devices/report", { method: "POST", body: { clientVersion: "Web 1.1.0 / shell v80", stateVersion: this.version, pending: !!(this.dirty || this.clearConflictPending) } });
