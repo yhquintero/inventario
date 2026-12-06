@@ -52,6 +52,11 @@ try {
       await page.locator('.ng-coach summary img').waitFor();
       await page.evaluate(() => document.fonts.ready);
       const tag = `${role}-${theme}-${width}-${section}`;
+      const heading = await page.locator('.tb-title').boundingBox();
+      const bar = await page.locator('.topbar').boundingBox();
+      assert.ok(Math.abs(heading.x+heading.width/2-bar.x-bar.width/2)<3, 'Heading not centered');
+      assert.equal(await page.locator('.tb-title > .hint').evaluate(el => getComputedStyle(el).whiteSpace),'nowrap');
+
       const geometry = await page.evaluate(() => {
         const coach = document.querySelector('.ng-coach').getBoundingClientRect();
         return {width:innerWidth,overflow:document.documentElement.scrollWidth-innerWidth,coach:{left:coach.left,right:coach.right,bottom:coach.bottom},height:innerHeight};
@@ -91,6 +96,27 @@ try {
       assert.deepEqual(errors,[],`${tag}: JS errors`);
       assert.deepEqual(contrast,[],`${tag}: insufficient text contrast`);
     }
+    await context.close();
+  }
+  for (const maintenance of [false,true]) for (const width of [1280,390]) {
+    const context = await browser.newContext({viewport:{width,height:900},serviceWorkers:'block'});
+    const page = await context.newPage();
+    await page.route('**/api/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      const body = path === '/api/maintenance/status' ? {ok:true,enabled:maintenance} : path === '/api/license/status' ? {valid:true,hasLicense:true,clientName:'Prueba',type:'FULL',daysLeft:-1,features:['*']} : path === '/api/me' ? {user:null} : {ok:true};
+      return route.fulfill({json:body});
+    });
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    await page.locator('#loginForm').waitFor();
+    assert.equal(await page.getByText(maintenance ? 'Acceso de Administradores' : 'Entrar a la tienda',{exact:true}).count(),1);
+    await page.locator('[data-act="license-manage"]').click();
+    await page.locator('.license-management-open').waitFor();
+    assert.equal(await page.locator('#loginForm').count(),0,'License management must remove login form');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+2),'License management overflow');
+    await page.screenshot({path:resolve(output,`license-management-${maintenance}-${width}.png`)});
+    await page.locator('[data-act="license-close"]').click();
+    await page.locator('#loginForm').waitFor();
+    await page.screenshot({path:resolve(output,`${maintenance?'maintenance-login':'normal-login'}-${width}.png`)});
     await context.close();
   }
   console.log(`OK — ${reports.length} role/theme/viewport views captured and geometry checked.`);

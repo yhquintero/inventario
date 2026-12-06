@@ -34,6 +34,20 @@ with tempfile.TemporaryDirectory(prefix='ng-operations-') as tmp:
     assert call('PUT','/api/state', {'version':3,'state':state}).status == 423
     assert call('PUT','/api/state', {'version':3,'state':state}, 'VENDEDOR').status == 423
     assert not s.maintenance_blocks('GET','/api/state',user)
+    assert call('GET','/api/maintenance/status').result == {'ok':True,'enabled':True}
+    assert call('GET','/api/state',role='VENDEDOR').status == 423
+    assert call('GET','/api/state').status == 200
+    state = json.loads(s.q('SELECT data FROM app_state WHERE id=1',one=True)['data'])
+    staff=s.q("SELECT * FROM users WHERE role='JEFE' LIMIT 1",one=True)
+    s.q('UPDATE users SET pw_hash=? WHERE id=?',(s.hash_pw('Maintenance-test-2026!'),staff['id']))
+    count=s.q('SELECT COUNT(*) n FROM sessions',one=True)['n']
+    assert call('POST','/api/login',{'username':staff['username'],'password':'Maintenance-test-2026!'}).status == 423
+    assert s.q('SELECT COUNT(*) n FROM sessions',one=True)['n'] == count
+    s.q('UPDATE users SET pw_hash=?,totp_enabled=1 WHERE id=?',(s.hash_pw('Admin-maintenance-2026!'),admin['id']))
+    assert call('POST','/api/login',{'username':admin['username'],'password':'Admin-maintenance-2026!'}).result == {'need2fa':True}
+    assert call('GET','/api/operations/status',role='JEFE').result['maintenance'] == {'enabled':1}
+
+
     assert s.maintenance_blocks('POST','/api/fin/asientos',user)
     assert not s.maintenance_blocks('POST','/api/backups/rehearse',user)
     assert call('POST','/api/devices/report', {'clientVersion':'Web test','stateVersion':3,'pending':True}).status == 200

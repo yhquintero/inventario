@@ -76,7 +76,7 @@ APP_VERSION = "1.1.0"
 SERVER_INSTANCE_ID = secrets.token_hex(8)
 LICENSE_PRODUCT = os.environ.get("LICENSE_PRODUCT", "NovaGest")
 LICENSE_FILE = os.path.join(DATA, "license.key")
-LICENSE_EXEMPT = {"/api/health", "/api/license/status", "/api/license/activate", "/api/license/verify", "/api/license/request", "/api/legal"}
+LICENSE_EXEMPT = {"/api/maintenance/status", "/api/health", "/api/license/status", "/api/license/activate", "/api/license/verify", "/api/license/request", "/api/legal"}
 # Licencia por término (solicitud por WhatsApp, como en DrywallMaterialsCalculator):
 # el cliente elige un plazo, envía sus datos por WhatsApp y recibe la clave firmada.
 # Número destino configurable: LICENSE_WHATSAPP / NOVAGEST_WHATSAPP / WHATSAPP_NUMBER
@@ -1864,6 +1864,11 @@ ROUTES = {}
 _OPERATIONS_LOCK = threading.RLock()
 
 
+def maintenance_enabled():
+    row = q("SELECT enabled FROM operation_control WHERE id=1", one=True)
+    return bool(row and row["enabled"])
+
+
 def maintenance_blocks(method, path, user):
     if method in ("GET", "HEAD"):
         return False
@@ -1872,7 +1877,7 @@ def maintenance_blocks(method, path, user):
         return False
     if path in ("/api/login", "/api/logout", "/api/logout-all", "/api/devices/report"):
         return False
-    if user and user["role"] == "ADMINISTRADOR" and (path in ("/api/operations/maintenance", "/api/operations/requests", "/api/operations/approve", "/api/operations/checklist", "/api/project/reset", "/api/backups", "/api/backups/rehearse") or path == "/api/backups/:id"):
+    if user and user["role"] == "ADMINISTRADOR" and (path in TOTP_GRACE_PATHS or path in ("/api/operations/maintenance", "/api/operations/requests", "/api/operations/approve", "/api/operations/check-approval", "/api/operations/checklist", "/api/project/reset", "/api/backups", "/api/backups/rehearse") or path == "/api/backups/:id"):
         return False
     return True
 
@@ -1885,6 +1890,8 @@ def route(method, path, need=True, roles=None):
                 u = h.auth()
                 if not u: return h.err(401, "Sesión caducada. Vuelve a entrar.")
                 if roles and u["role"] not in roles: return h.err(403, "No tienes permiso.")
+                if u["role"] != "ADMINISTRADOR" and path not in ("/api/logout", "/api/logout-all", "/api/operations/status", "/api/devices/report") and maintenance_enabled():
+                    return h.send_json(423, {"error": "Web en mantenimiento activo. Solo los Administradores tienen acceso. Tus cambios pendientes se conservan.", "maintenance": True})
                 # 2FA obligatoria para ADMINISTRADOR: sin activarla solo puede
                 # entrar, ver sus datos, cambiar contraseña y activar el 2FA.
                 if REQUIRE_ADMIN_TOTP and u["role"] == "ADMINISTRADOR" and not u["totp_enabled"]:
@@ -2326,6 +2333,12 @@ def license_health(info=None):
     return {"tipo": payload.get("type"), "vence": int(exp), "diasRestantes": dias}
 
 
+@route("GET", "/api/maintenance/status", need=False)
+def maintenance_public_status(h, u, _):
+    # Public availability only: never expose the internal reason or operator.
+    h.send_json(200, {"ok": True, "enabled": maintenance_enabled()})
+
+
 @route("GET", "/api/health", need=False)
 def health(h, u, _):
     """Liveness pública y detalles operativos solo para Administrador/Jefe (S-09).
@@ -2344,7 +2357,7 @@ def health(h, u, _):
                  "instanceId": SERVER_INSTANCE_ID, "time": now(), "salud": {"estado": "ok", "uptimeSegundos": int(time.time() - STARTED_AT),
                                              "latenciaMs": latencia}}
     sesion = h.auth()
-    if sesion and sesion["role"] in ADMINS:
+    if sesion and sesion["role"] in ADMINS and (sesion["role"] == "ADMINISTRADOR" or not maintenance_enabled()):
         lic = get_active_license_info()
         copias = backup_health()
         cerrados = q("SELECT COUNT(*) n FROM closed_days", one=True)["n"] or 0
@@ -2407,6 +2420,8 @@ def login(h, _, __):
         q("INSERT OR REPLACE INTO fails(k,n,until) VALUES(?,?,?)", (k, 0 if n >= 5 else n, now() + 300 if n >= 5 else 0))
         audit(username, "LOGIN_FAIL", f"intento {n}/5", h.ip())
         return h.err(401, "Demasiados intentos. Cuenta bloqueada 5 minutos." if n >= 5 else f"Usuario o contraseña incorrectos. Intentos restantes: {5 - n}.")
+    if user["role"] != "ADMINISTRADOR" and maintenance_enabled():
+        return h.send_json(423, {"error": "Web en mantenimiento activo. Solo los Administradores pueden entrar.", "maintenance": True})
     # H2: si la contraseña es correcta pero el hash es antiguo, se rehasea con las iteraciones vigentes.
     if pw_needs_rehash(user["pw_hash"]):
         q("UPDATE users SET pw_hash=? WHERE id=?", (hash_pw(str(b.get("password", ""))), user["id"]))
@@ -2589,7 +2604,8 @@ def operations_checklist(h, u, _):
 
 @route("GET", "/api/operations/status")
 def operations_status(h, u, _):
-    h.send_json(200, {"ok": True, "maintenance": dict(q("SELECT * FROM operation_control WHERE id=1", one=True))})
+    control = dict(q("SELECT * FROM operation_control WHERE id=1", one=True))
+    h.send_json(200, {"ok": True, "maintenance": control if u["role"] == "ADMINISTRADOR" else {"enabled": control["enabled"]}})
 
 
 @route("POST", "/api/operations/maintenance", roles={"ADMINISTRADOR"})
