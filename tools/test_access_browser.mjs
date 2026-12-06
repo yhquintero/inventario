@@ -15,21 +15,33 @@ try {
   });
   browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.CHROMIUM_EXECUTABLE_PATH}:{})});
   const page=await browser.newPage();
+  await page.goto(fixture.url+'/');
+  await page.locator('#licenseKey').fill('invalid');
+  await page.locator('#licenseForm button[type="submit"], #licenseForm button.btn.full').click();
+  await page.locator('#licenseForm .error').waitFor();
+  await page.context().setOffline(true);
+  await page.locator('#licenseKey').fill(fixture.key);
+  await page.locator('#licenseForm button.btn.full').click();
+  await page.getByText('Sin conexión con el servidor.',{exact:true}).waitFor();
+  await page.context().setOffline(false);
+  await page.locator('#licenseForm button.btn.full').click();
+  await page.locator('#loginForm input[name="username"]').fill(fixture.username);
+  await page.locator('#loginPassword').fill(fixture.password);
+  await page.locator('#loginForm button.btn.full:not([type="button"])').click();
+  await page.locator('#code2fa').fill('invalid');
+  await page.locator('#loginForm button.btn.full:not([type="button"])').click();
+  await page.waitForFunction(()=>document.body.textContent.includes('Código de verificación incorrecto'));
+  await page.locator('#code2fa').fill(fixture.code);
+  await page.locator('#loginForm button.btn.full:not([type="button"])').click();
+  await page.locator('[data-act="maintenance-enter"]').click();
+  await page.goto(fixture.url+'/#operations');
+  await page.locator('#maintenanceReason').fill('Browser UI isolated regression');
+  await page.locator('[data-act="maintenance-toggle"]').click();
+  await page.locator('[data-act="confirm-yes"]').click();
+  await page.waitForFunction(()=>document.body.textContent.includes('Mantenimiento no activo'));
+  const history=await page.evaluate(async()=>{const r=await fetch('/api/operations/maintenance-history',{headers:{'X-CP':'1'}});return r.json();});
+  assert.ok(history.events.some(e=>e.action==='MAINTENANCE_PREFLIGHT'));
   await page.goto(fixture.url+'/access-diagnostics.html');
-  const result=await page.evaluate(async f=>{
-    async function api(path,body){const r=await fetch('/api'+path,{method:body?'POST':'GET',headers:{'X-CP':'1','Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});return {status:r.status,data:await r.json()};}
-    const before=await api('/license/status');
-    const invalid=await api('/license/activate',{key:'invalid'});
-    const activated=await api('/license/activate',{key:f.key});
-    const maintenance=await api('/maintenance/status');
-    const challenge=await api('/login',{username:f.username,password:f.password,useChallenge:true});
-    const login=await api('/login',{challengeId:challenge.data.challengeId,code:f.code});
-    const check=await api('/operations/checklist');
-    const reopen=await api('/operations/maintenance',{enabled:false,reason:'Browser isolated regression'});
-    const history=await api('/operations/maintenance-history');
-    return {before:before.data.valid,invalid:invalid.status,activated:activated.status,maintenance:maintenance.data.enabled,challenge:challenge.data.need2fa,login:login.status,check:check.status,reopen:reopen.data.maintenance?.enabled,audited:history.data.events?.some(e=>e.action==='MAINTENANCE_PREFLIGHT')};
-  },fixture);
-  assert.deepEqual(result,{before:false,invalid:400,activated:200,maintenance:true,challenge:true,login:200,check:200,reopen:0,audited:true});
   await page.locator('#refresh').click();
   await page.waitForFunction(()=>document.querySelector('#summary').textContent.includes('compatible'));
   await mkdir('artifacts/visual',{recursive:true});
@@ -38,5 +50,5 @@ try {
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     await page.screenshot({path:`artifacts/visual/access-diagnostics-${width}.png`,fullPage:true});
   }
-  console.log('OK — real browser/server: activation, 2FA cookie session, checklist, reopening and audit; diagnostics rendered');
+  console.log('OK — real UI clicks: invalid license, network loss, activation, wrong/correct 2FA, checklist confirmation and audited reopening');
 } finally {await browser?.close();child.stdin.end('\n');setTimeout(()=>child.kill(),2000).unref();}

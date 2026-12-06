@@ -70,7 +70,7 @@ assert h_budgets.status == 200 and budgets["presupuestos"][0]["monto"] == 350
 
 # Caja limita horizonte y devuelve períodos de duración semanal.
 h_cash, cash = call("GET", "/api/fin/pronostico-caja?semanas=99")
-assert h_cash.status == 200 and cash["semanas"] == 12 and len(cash["periodos"]) == 12
+assert h_cash.status == 200 and cash["semanas"] == 13 and len(cash["periodos"]) == 13
 assert "No predice ventas futuras" in cash["estimacion"]
 assert cash["periodos"][0]["gastos_recurrentes"] == 125
 assert cash["periodos"][0]["gastos_por_moneda"]["EUR"] == 10

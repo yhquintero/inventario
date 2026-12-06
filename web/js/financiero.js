@@ -14,6 +14,7 @@
  *   - CSP estricta sin atributos inline `style=""` y escapado sistemático `esc()`.
  */
 import { api } from "./api.js";
+import { cashScenario, budgetVariance } from "./fpa.js";
 import { can, todayISO } from "./calc.js";
 import qrcode from "../vendor/qrcode.mjs";
 
@@ -47,7 +48,7 @@ const TABS = [
   ["estados", "📊 Estados NCIF / NIIF"],
   ["impuestos", "🏛️ Tributos & Bancarización"],
   ["ratios", "📈 Ratios & Equilibrio"],
-  ["planificacion", "🎯 Presupuestos & Caja 12s"],
+  ["planificacion", "🎯 Presupuestos & Caja 13s"],
   ["diario", "📒 Libro Diario"],
   ["catalogo", "🗂️ Cuentas & Cobro QR ECC"],
 ];
@@ -493,7 +494,7 @@ async function recargarDatos() {
         api(`/fin/fondo-inversion?${q}`),
         api("/fin/presupuestos"),
         api("/fin/recurrentes"),
-        api("/fin/pronostico-caja?semanas=12"),
+        api("/fin/pronostico-caja?semanas=13"),
         api("/fin/cuentas-cobrar-antiguedad"),
         api(`/fin/balance-comprobacion?${q}`),
         api("/fin/qr"),
@@ -1264,17 +1265,25 @@ function renderRatiosYEquilibrio() {
   `;
 }
 
+function renderScenarioComparison() {
+  const base=cashScenario(st.pronostico);
+  if(!base?.length) return `<section class="fin-glass-card"><h3>Escenarios FP&A</h3><p>Sin datos suficientes para calcular. No se sustituyen importes ausentes por cero.</p></section>`;
+  const scenarios=[["Tensión",0.8,1.1],["Base",1,1],["Mejora de cobro",1.1,1]];
+  return `<section class="fin-glass-card"><h3 class="fin-card-title">FP&A · Sensibilidad de liquidez en USD</h3><p>Simulación de cobros y pagos previstos, no ventas futuras ni contabilidad real. Hipótesis ilustrativas: tensión cobra 80 % y paga 110 %; mejora cobra 110 % y paga 100 %. No cambia asientos ni presupuestos. Otras monedas quedan fuera, sin conversión implícita.</p><div class="fin-kpi-grid">${scenarios.map(([name,inflow,outflow])=>{const rows=cashScenario(st.pronostico,inflow,outflow);return `<article class="fin-holo-kpi"><div class="fin-kpi-label">${esc(name)}</div><div class="fin-kpi-value">${esc(fmtMoney(rows.at(-1).closing))}</div><p>Mínimo semanal: ${esc(fmtMoney(Math.min(...rows.map(r=>r.closing))))}</p></article>`;}).join("")}</div><details><summary>Conciliación semanal del escenario base</summary><p>Saldo final = inicial + cobros − pagos. Fuente: saldo contable y vencimientos del pronóstico; no certifica conciliación bancaria.</p><div class="fin-table-wrap"><table class="fin-table"><thead><tr><th>Desde</th><th>Hasta</th><th>Inicial USD</th><th>Cobros USD</th><th>Pagos USD</th><th>Final USD</th></tr></thead><tbody>${base.map(r=>`<tr><td>${esc(r.from)}</td><td>${esc(r.to)}</td><td>${esc(fmtMoney(r.opening))}</td><td>${esc(fmtMoney(r.receipts))}</td><td>${esc(fmtMoney(r.payments))}</td><td>${esc(fmtMoney(r.closing))}</td></tr>`).join("")}</tbody></table></div></details></section>`;
+}
+
 function renderPlanificacionYCaja() {
   const cuentasGasto = st.cuentas.filter((c) => c.activa !== 0 && (c.naturaleza === "GASTO" || c.naturaleza === "COSTO"));
   const optsGasto = cuentasGasto.map((c) => `<option value="${esc(c.id)}">${esc(c.codigo)} · ${esc(c.nombre)}</option>`).join("");
   const ant = st.antiguedad || { tramos: {} };
 
   return `
+    ${renderScenarioComparison()}
     <div class="fin-grid-2">
       <section class="fin-glass-card">
         <div class="fin-card-head">
           <div>
-            <h3 class="fin-card-title">🔭 Pronóstico de Liquidez a 12 Semanas (Runway)</h3>
+            <h3 class="fin-card-title">🔭 Pronóstico de Liquidez a 13 Semanas (Runway)</h3>
             <span class="fin-card-sub">${esc(st.pronostico?.estimacion || "")}</span>
           </div>
           <span class="fin-badge">Saldo hoy: ${esc(fmtMoney(st.pronostico?.saldo_inicial))}</span>
@@ -1308,7 +1317,7 @@ function renderPlanificacionYCaja() {
           </form>` : ""}
         <div class="fin-table-wrap">
           <table class="fin-table">
-            <thead><tr><th>Período</th><th>Cuenta</th><th class="r">Presupuesto</th><th class="r">Ejecutado</th><th>Ejecución</th><th></th></tr></thead>
+            <thead><tr><th>Período</th><th>Cuenta</th><th class="r">Presupuesto</th><th class="r">Ejecutado</th><th>Desviación (real − plan)</th><th>Ejecución</th><th></th></tr></thead>
             <tbody>
               ${st.presupuestos.map((p) => `
                 <tr>
@@ -1316,9 +1325,10 @@ function renderPlanificacionYCaja() {
                   <td>${esc(p.cuenta_codigo)} · ${esc(p.cuenta_nombre)}</td>
                   <td class="r fin-mono">${esc(fmtMoney(p.monto))}</td>
                   <td class="r fin-mono">${esc(fmtMoney(p.actual))}</td>
+                  <td>${(() => {const v=budgetVariance(p.actual,p.monto);return v ? `${esc(fmtMoney(v.difference))} · ${v.percent===null ? "N/A: plan cero" : esc(fmtPct(v.percent))}` : "Sin datos";})()}</td>
                   <td><progress class="fin-prog" max="${esc(Math.max(1, Number(p.monto) || 1))}" value="${esc(Math.min(Number(p.monto) || 1, Math.max(0, Number(p.actual) || 0)))}"></progress></td>
                   <td>${st.canEdit ? `<button type="button" class="fin-btn-mini" data-del-pres="${esc(p.id)}">✕</button>` : ""}</td>
-                </tr>`).join("") || `<tr><td colspan="6" class="fin-card-sub">Sin presupuestos configurados.</td></tr>`}
+                </tr>`).join("") || `<tr><td colspan="7" class="fin-card-sub">Sin presupuestos configurados.</td></tr>`}
             </tbody>
           </table>
         </div>
