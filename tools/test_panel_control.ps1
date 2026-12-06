@@ -626,6 +626,13 @@ Probar 'El menú se actualiza al abrirse (Opening)'                  ($textoPane
 Probar 'Clic izquierdo en el icono abre el panel'                   ($textoPanel -like '*Add_MouseClick*' -and $textoPanel -like '*Mostrar-Panel*')
 Probar 'Doble clic en el icono abre el panel'                       ($textoPanel -like '*Add_MouseDoubleClick*')
 Probar 'Trae la ventana al frente (SetForegroundWindow)'            ($textoPanel -like '*SetForegroundWindow*')
+Probar 'El panel incluye selectores de Apariencia, Paleta y Modo' ($textoPanel.Contains('APARIENCIA') -and $textoPanel.Contains('Paleta de apariencia') -and $textoPanel.Contains('Modo de apariencia'))
+$paletasEsperadas = @('nebula','quantum','aurora','obsidian','crystal')
+$paletasFaltantes = @($paletasEsperadas | Where-Object { -not $textoPanel.Contains("Valor = '$_'") })
+Probar 'El panel permite las cinco paletas de la Web' ($paletasFaltantes.Count -eq 0)
+Probar 'El panel permite modos Automático, Claro y Oscuro' ($textoPanel.Contains("Valor = 'system'") -and $textoPanel.Contains("Valor = 'light'") -and $textoPanel.Contains("Valor = 'dark'"))
+Probar 'La apariencia se guarda para conservarla al reiniciar el panel' ($textoPanel.Contains('panel-control-apariencia.json') -and $textoPanel.Contains('Guardar-AplicarApariencia'))
+Probar 'El alto contraste de Windows sigue teniendo prioridad' ($textoPanel.Contains('SystemInformation]::HighContrast') -and $textoPanel.Contains('SystemColors]::Window'))
 
 $corte = $textoPanel.IndexOf('if ($SoloFunciones) { return }')
 $parteUi = if ($corte -ge 0) { $textoPanel.Substring($corte) } else { '' }
