@@ -297,6 +297,21 @@
   --rate-plot-dot-stroke: #17130f;
   --progress-pct-grad: linear-gradient(135deg, #ca8a04, #b45309);
 }
+/* En Obsidian claro, la navegación también debe ser clara: sin este bloque
+   conservaba tinta crema de la variante oscura sobre las superficies claras. */
+[data-palette="obsidian"][data-theme="light"] {
+  --rail-bg: linear-gradient(180deg, #fffdf9 0%, #f7f2e9 74%, #efe6d8 100%);
+  --rail-ink: #211b15;
+  --rail-muted: #514638;
+  --rail-group: #5b432a;
+  --rail-line: #ded1bd;
+  --rail-hover-bg: rgba(146, 64, 14, .09);
+  --rail-hover-ink: #1c1917;
+  --rail-active-bg: linear-gradient(90deg, rgba(146, 64, 14, .18), rgba(234, 179, 8, .10));
+  --rail-active-ink: #1c1917;
+  --rail-active-bar: #92400e;
+  --rail-shadow: inset -1px 0 0 #ded1bd, 2px 0 18px rgba(40, 30, 15, .05);
+}
 [data-palette="obsidian"][data-theme="dark"] {
   --bg: #0d0d10; --surface: #17161a; --surface-2: #221f23; --ink: #f5efe3; --muted: #c0b39c;
   --line: #302b25; --primary: #eab308; --primary-2: #facc15; --primary-soft: #33290f; --on-primary: #1c1917;

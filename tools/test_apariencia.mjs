@@ -53,6 +53,23 @@ test("cada paleta redefine los tokens que usan los componentes", () => {
     for (const k of claves) assert.match(bloque, new RegExp(`${k}:`), `${pal} claro no define ${k}`);
   }
 });
+test("Obsidian claro mantiene contraste legible en toda la navegación lateral", () => {
+  const match = css.match(/\[data-palette="obsidian"\]\[data-theme="light"\]\s*\{([^}]+)\}/);
+  assert.ok(match, "falta la variante explícita de navegación para Obsidian claro");
+  const vars = Object.fromEntries([...match[1].matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
+  const background = "#efe6d8"; // punto más oscuro del gradiente de navegación clara
+  const luminance = (hex) => {
+    const rgb = hex.replace("#", "").match(/.{2}/g).map((x) => parseInt(x, 16) / 255).map((x) => x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4);
+    return .2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2];
+  };
+  for (const key of ["--rail-ink", "--rail-muted", "--rail-group"]) {
+    assert.match(vars[key] || "", /^#[0-9a-f]{6}$/i, `${key} debe ser un color opaco comprobable`);
+    const a = luminance(vars[key]), b = luminance(background);
+    const ratio = (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+    assert.ok(ratio >= 4.5, `${key} no llega al contraste WCAG AA: ${ratio.toFixed(2)}:1`);
+  }
+  assert.match(vars["--rail-bg"] || "", /#fffdf9[\s\S]*#efe6d8/i, "el menú debe conservar el gradiente Obsidian claro");
+});
 test("Nebula no necesita bloque propio (es :root) pero el atributo existe", () => {
   assert.match(theme, /nebula: \{ label: "Nebula"/, "Nebula debe seguir declarada");
   assert.match(css, /--cerrar-bg:/, "el botón de cerrar necesita sus colores");
