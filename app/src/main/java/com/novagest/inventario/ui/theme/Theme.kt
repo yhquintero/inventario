@@ -149,9 +149,17 @@ fun nebulaChartColors(): List<Color> =
     if (nebulaIsDark()) listOf(CyanNeon, VioletNeon, EmeraldNeon, GoldNeon)
     else listOf(Violet, Cyan, EmeraldDeep, GoldDeep)
 
+/**
+ * Tema de la app.
+ *
+ * `palette` elige la familia de color (V-07): Nebula, Quantum, Aurora, Obsidian o
+ * Crystal. Un identificador desconocido cae en Nebula, así que una versión vieja
+ * que guarde otra cosa no deja la app sin colores.
+ */
 @Composable
 fun NovaGestTheme(
     themeMode: String = "system",
+    palette: String = "nebula",
     content: @Composable () -> Unit
 ) {
     val dark = when (themeMode) {
@@ -160,7 +168,7 @@ fun NovaGestTheme(
         else -> isSystemInDarkTheme()
     }
     MaterialTheme(
-        colorScheme = if (dark) DarkColors else LightColors,
+        colorScheme = novaColorScheme(NovaPalette.from(palette), dark),
         typography = AppTypography
     ) {
         // Surface: fija el fondo y el color de texto por defecto (LocalContentColor).

@@ -34,6 +34,9 @@
 | V-05 | Instalador de Windows con entorno incluido | `.exe`/`.ps1` deja servidor en equipo limpio; manual paso a paso | | | ⬜ |
 | A-22 | Escanear código al crear/editar producto | Cámara rellena código; avisa duplicado; no teclear | | | ⬜ |
 | W-26 | Etiquetas de precio con código de barras (A4) | Hoja A4 con nombre, precio, Code 128 legible; 24 y 40 etiquetas | | | ⬜ |
+| V-06 | Más datos en los informes semanal/mensual y en el Dashboard | `test_analytics_ext.mjs` 92/92; cobertura 100 %; `smoke_web` 95/95 | — | 2026-12-06 | ✅ |
+| V-07 | Paletas Quantum · Aurora · Obsidian · Crystal con un clic | `test_tema.mjs` 99/99 + `test_apariencia.mjs` 22/22; cada paleta con claro y oscuro | — | 2026-12-06 | ✅ |
+| V-08 | Botón de cerrar distinto (píldora grafito punteada) | `test_apariencia.mjs`; ningún «Cerrar» con el estilo antiguo | — | 2026-12-06 | ✅ |
 | A-25 | Márgenes en el móvil | Lista peor→mejor; margen, ganancia, precio objetivo; respeta Ajustes | | | ⬜ |
 | W-27 | Utilidad neta (venta − costo − gastos) | `test_informe_mensual.mjs` 79/79 + `smoke_web.mjs` 90/90; Análisis/informe/PDF/CSV usan el mismo cálculo; gastos CUP convertidos con la tasa del cuadre | — | 2026-11-20 | ✅ |
 | D-14 | Cartel A4 precios y mínimos desde Inventario | Una página por almacén; categoría, precio, mínimo, fecha; sin menús | | | ⬜ |

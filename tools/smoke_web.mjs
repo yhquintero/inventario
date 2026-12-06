@@ -205,6 +205,9 @@ const atest = async (name, fn) => {
 };
 
 /* ----------------------------- arranque de la app ----------------------------- */
+// Igual que el navegador: `theme.js` se carga ANTES que `app.js` (index.html lo
+// encadena así con los imports). El import explícito imita ese orden y garantiza
+// que las funciones puras del tema estén evaluadas cuando la app pinta.
 await import(pathToFileURL(join(tmp, "js/app.js")).href);
 const { api } = await import(pathToFileURL(join(tmp, "js/api.js")).href);
 const legalModule = await import(pathToFileURL(join(tmp, "js/legal.js")).href);
@@ -450,6 +453,13 @@ test("los informes muestran encabezado y controles de impresión/PDF", () => {
   assert.match(weekly, /Informe semanal/);
   assert.match(weekly, /Cockpit Financiero/);
   assert.match(weekly, /Imprimir \/ PDF/);
+  // V-06: los datos ampliados llegan al informe, no solo al módulo de cálculo.
+  assert.match(weekly, /Ticket medio/, "el informe semanal muestra el ticket medio");
+  assert.match(weekly, /Venta por día de la semana/, "y el reparto por día de la semana");
+  assert.match(weekly, /Venta por franja del día/, "y el reparto por franja horaria");
+  assert.match(weekly, /Venta por vendedor/, "y quién vende");
+  assert.match(weekly, /Venta por medio de pago/, "y cuánto va fiado");
+  assert.match(weekly, /Esta semana frente a la anterior/, "y la comparación con la semana previa");
   const reports = go("reports");
   assert.match(reports, /Comprobación de inventario/);
   assert.match(reports, /data-period="anual"/);
@@ -457,6 +467,25 @@ test("los informes muestran encabezado y controles de impresión/PDF", () => {
   assert.match(reports, /id="reportDate"/);
   assert.match(reports, />PDF</);
   assert.match(reports, /sticky-data-wrap reports-table-scroll/);
+});
+
+test("el informe mensual pinta el ritmo del mes y los datos ampliados", () => {
+  const html = go("monthly");
+  assert.match(html, /Informe mensual/);
+  assert.match(html, /Ritmo del mes/, "falta el ritmo del mes");
+  assert.match(html, /Avance de la meta/, "falta el avance de la meta");
+  assert.match(html, /Semana anterior/, "falta la comparación de semanas");
+  assert.match(html, /Ticket medio/, "falta el ticket medio");
+  assert.match(html, /Venta por categoría/, "falta el desglose por categoría");
+  assert.match(html, /Venta por franja del día/, "falta la franja horaria");
+});
+
+test("el Panel muestra las tarjetas nuevas del Dashboard", () => {
+  const html = go("home");
+  assert.match(html, /Ticket medio \(30 días\)/, "falta la tarjeta del ticket medio");
+  assert.match(html, /Mejor día de la semana/, "falta el mejor día de la semana");
+  assert.match(html, /Mejor franja/, "falta la mejor franja horaria");
+  assert.match(html, /Venta por vendedor \(30 días\)/, "falta el desglose por vendedor");
 });
 
 test("el Panel muestra totales por categoría y por almacén", () => {

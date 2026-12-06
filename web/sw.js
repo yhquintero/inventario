@@ -46,14 +46,14 @@
    v70: guarda de integridad de datos en el servidor, informe de integridad en Seguridad,
         identificadores criptográficos y defensas de navegador contra scripts inyectados.
    v69: Nebula Quantum Financial Cockpit (NCIF Cuba + NIIF/IFRS), seguridad ECC P-256 y retiro de importador de libros personales Excel. */
-const CACHE = "novagest-v92";
+const CACHE = "novagest-v93";
 const SHELL = [
   "./js/fpa.js",
   "./access-diagnostics.html", "./css/access-diagnostics.css", "./js/access-diagnostics.js",
   "./", "./index.html", "./recovery.html", "./css/fonts.css", "./css/app.css", "./css/recovery.css", "./manifest.webmanifest",
   "./js/app.js", "./js/boot-diagnostics.js", "./js/recovery.js", "./js/store.js", "./js/api.js", "./js/calc.js", "./js/charts.js", "./js/ticket.js", "./js/merge.js", "./js/ux.js", "./js/coach.js", "./public/tutor-orbit.svg", "./js/favorites.js", "./js/modal-layout.js", "./js/quick-sale.js", "./js/xlsx-export.js", "./js/alerts.js", "./js/kiosk.js",
   "./js/csv-safe.js", "./js/monthly.js", "./js/search.js", "./js/forecast.js", "./js/margin.js", "./js/rate-chart.js",
-  "./js/theme.js", "./js/ipv.js", "./js/legal.js", "./js/consent.js",
+  "./js/theme.js", "./js/analytics-ext.js", "./js/ipv.js", "./js/legal.js", "./js/consent.js",
   "./js/license.js", "./js/seed-data.js", "./js/defensas.js",
   "./financiero.html", "./fin-pago.html", "./css/financiero.css", "./js/financiero.js", "./js/fin-pago.js",
   "./vendor/qrcode.mjs",

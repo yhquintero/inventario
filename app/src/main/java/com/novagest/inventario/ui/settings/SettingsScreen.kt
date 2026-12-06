@@ -219,6 +219,7 @@ fun SettingsScreen(user: UserAccount, themeMode: String, vm: SettingsViewModel =
             Switch(lockEnabled, { lockEnabled = it; vm.appLock.enabled = it })
         }
         Text("Tema actual: $themeMode. El botón del encabezado recorre claro / oscuro / sistema y la elección queda guardada: se aplica al instante y sobrevive al reinicio de la app.")
+        Text("Paleta: la eliges con el icono de la paleta (🌌 🔮 🥂 💎 ✦) en el encabezado. Son las mismas cinco de la Web.")
         ChipRow(
             options = listOf("light", "dark", "system"),
             selected = e.theme,

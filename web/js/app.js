@@ -39,8 +39,12 @@ import {
   historialProducto, evolucionCostos, textoMargenes, margenCsv, avisoMargen, fmtPct,
 } from "./margin.js";
 import {
-  applyTextSize, applyTheme as aplicarTemaDocumento, nextTheme, readTextSize,
-  systemPrefersDark, textSizeOptions, themeIcon, themeLabel, watchSystemTheme, writeTextSize,
+  resumenAmpliado, tarjetasDashboard, cestaConjunta, ritmoDelMes, semanasComparadas, desgloseCsv,
+} from "./analytics-ext.js";
+import {
+  applyTextSize, applyTheme as aplicarTemaDocumento, nextTheme, nextPalette, paletteIcon, paletteLabel,
+  paletteOptions, PALETTE_ORDER, readTextSize, systemPrefersDark, textSizeOptions, themeIcon,
+  themeLabel, watchSystemTheme, writeTextSize,
 } from "./theme.js";
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -108,7 +112,7 @@ let ui = {
   route: "home", q: "", filter: "TODOS", cat: "TODAS", period: "semanal", reportDate: "", reportFrom: "", reportTo: "", reportWarehouse: null, modal: null, toast: null,
   dashboardRange: "7d", dashboardMetric: "sales", dashboardType: "line",
   dashboardCompare: (() => { try { return localStorage.getItem("novagest.dashboardCompare") === "1"; } catch { return false; } })(),
-  railHidden: false, drawer: false, recover: false, question: null, cuadreDate: null, weekDate: null, movDate: "", sort: "name",
+  railHidden: false, drawer: false, recover: false, question: null, cuadreDate: null, weekDate: null, movDate: "", sort: "name", themePanel: false,
   /** Filas de Movimientos pintadas en pantalla; el resto se añaden con «Mostrar más». */
   movLimit: 250,
   histTab: "precios", rateChartRange: "all", rateChartSource: "all", rateChartMode: "daily", rateChartCurrencies: ["USD", "EUR", "MLC"],
@@ -137,7 +141,26 @@ async function fetchLegal() {
   return ui.legalData;
 }
 
+/** ¿Estamos en una pantalla previa al acceso (licencia/login)? Ahí no hay barra superior. */
+const enPantallaDeAcceso = () => !!$(".login-wrap") && !$(".topbar");
+
+/**
+ * Botón de cerrar único del proyecto (V-08): píldora grafito con borde punteado.
+ * `extra` añade atributos (por ejemplo `data-x`), nunca la clase ni el texto.
+ */
+const botonCerrar = (extra = "", texto = "Cerrar") => `<button type="button" class="btn ghost cerrar" data-act="close-modal"${extra ? ` ${extra}` : ""}>${texto}</button>`;
+
 const role = () => store.state.session?.role;
+
+/**
+ * Paleta elegida (V-07): Nebula, Quantum, Aurora, Obsidian o Crystal.
+ *
+ * `function` y no `const` a propósito: se iza, así la barra superior y el arranque
+ * pueden usarla sin depender del orden de evaluación del módulo.
+ */
+function paletaActual() {
+  return store.state.settings?.palette || "nebula";
+}
 const allowed = (perm) => !perm || can(role(), perm);
 const has = (text, q) => normName(text).includes(normName(q));
 
@@ -209,8 +232,38 @@ function toast(msg, kind = "", repintar = true) {
  */
 function applyTheme() {
   const t = store.state.settings.theme || "system";
-  aplicarTemaDocumento(document, resolveThemeLocal(t));
+  aplicarTemaDocumento(document, resolveThemeLocal(t), paletaActual());
   applyTextSize(document, ui.textSize || readTextSize(safeStorage()));
+}
+
+
+/**
+ * Selector de temas: un panel pequeño que se abre con el icono de la barra.
+ *
+ * Con **un clic** se elige cualquiera de las cuatro familias y, debajo, el modo
+ * (Automático · Claro · Oscuro). El panel se abre sobre la interfaz sin recargar
+ * y se cierra al elegir o al tocar fuera. En móvil ocupa el ancho disponible.
+ */
+function themePanelMarkup() {
+  const paleta = paletaActual();
+  const modo = store.state.settings.theme || "system";
+  return `<div class="theme-pop-back" data-act="theme-close"></div>
+    <div class="theme-pop" role="dialog" aria-label="Apariencia" id="themePop">
+      <div class="theme-pop-h"><b>Apariencia</b><button type="button" class="icon-btn cerrar-btn" data-act="theme-close" aria-label="Cerrar el selector de tema">✕</button></div>
+      <div class="theme-pop-k">Paleta</div>
+      <div class="theme-grid" role="group" aria-label="Paleta de colores">
+        ${paletteOptions().map((o) => `<button type="button" class="theme-swatch${paleta === o.value ? " on" : ""}" data-palette-set="${o.value}" aria-pressed="${paleta === o.value}" title="${esc(o.label)} · ${esc(o.hint)}">
+          <span class="theme-swatch-dot sw-${o.value}">${o.icon}</span>
+          <span class="theme-swatch-name">${esc(o.label)}</span>
+        </button>`).join("")}
+      </div>
+      <div class="theme-pop-k">Modo</div>
+      <div class="theme-modes" role="group" aria-label="Modo claro u oscuro">
+        ${[["system", "◐", "Automático"], ["light", "☀", "Claro"], ["dark", "☾", "Oscuro"]].map(([id, ico, lbl]) =>
+          `<button type="button" class="theme-mode${modo === id ? " on" : ""}" data-theme-set="${id}" aria-pressed="${modo === id}">${ico} ${lbl}</button>`).join("")}
+      </div>
+      <p class="hint">También puedes tocar el icono sin abrir el panel: cada toque pasa a la siguiente paleta (${PALETTE_ORDER.map((k) => paletteIcon(k)).join(" ")}).</p>
+    </div>`;
 }
 
 /** Tema resuelto (claro/oscuro) según la preferencia guardada y el sistema. */
@@ -255,7 +308,12 @@ function temaPreAcceso() {
   return `<div class="login-theme" role="group" aria-label="Tema de la interfaz">` +
     mods.map(([id, ico, lbl]) =>
       `<button type="button" class="login-theme-btn${actual === id ? " on" : ""}" data-theme-set="${id}" aria-pressed="${actual === id}" title="${lbl}${id === "system" ? " (sigue al sistema)" : ""}">${ico}<span>${lbl}</span></button>`).join("") +
-    `</div>` + (ui.toast ? `<div class="toast ${ui.toast.kind}" role="status" aria-live="polite">${esc(ui.toast.msg)}</div>` : "");
+    `</div>` +
+    // La paleta también se elige antes de entrar: mismo panel, mismas cifras guardadas.
+    `<div class="login-theme" role="group" aria-label="Paleta de la interfaz">` +
+    paletteOptions().map((o) => `<button type="button" class="login-theme-btn${paletaActual() === o.value ? " on" : ""}" data-palette-set="${o.value}" aria-pressed="${paletaActual() === o.value}" title="${esc(o.hint)}">${o.icon}<span>${esc(o.label)}</span></button>`).join("") +
+    `</div>` +
+    (ui.toast ? `<div class="toast ${ui.toast.kind}" role="status" aria-live="polite">${esc(ui.toast.msg)}</div>` : "");
 }
 
 function navTo(route) {
@@ -393,7 +451,7 @@ function shell(body) {
           <button class="btn ghost small kiosk-toggle" data-act="kiosk-on" title="Modo mostrador (tablet sin menús)" aria-label="Activar el modo mostrador para la tablet">⛶</button>
           <button class="btn ghost small kbd-btn" data-act="palette" aria-label="Búsqueda rápida (Ctrl+K)">⌘K</button>
           <button class="btn ghost small" data-act="tour" aria-label="Ver la guía de uso">?</button>
-          <button class="btn ghost small" data-act="theme" title="Tema: ${esc(themeLabel(store.state.settings.theme))}" aria-label="Cambiar tema (ahora: ${esc(themeLabel(store.state.settings.theme))})">${themeIcon(store.state.settings.theme)}</button>
+          <button class="btn ghost small theme-btn ${ui.themePanel ? "on" : ""}" data-act="theme" title="Apariencia: ${esc(themeLabel(store.state.settings.theme))}" aria-label="Cambiar tema (ahora: ${esc(themeLabel(store.state.settings.theme))})" aria-expanded="${ui.themePanel ? "true" : "false"}">${themeIcon(store.state.settings.theme)}</button>
         </div>
         <main class="content dashboard-page" id="contenido">${kioskBarMarkup()}${LicenseManager.isExpiringSoon(ui.license.status, 30) ? `<div class="banner" role="status">Licencia: vence en ${esc(ui.license.status.daysLeft)} días. Planifica la renovación; este aviso no cierra tu sesión. <button type="button" class="btn ghost small" data-act="license-manage">Revisar licencia</button></div>` : ""}${maintenanceNoticeMarkup()}${hasSimulatedData() ? `<div class="banner info" role="status"><b>Datos SIMULADOS presentes.</b> Productos y movimientos marcados son ficticios, afectan existencias e informes y no representan mercancía real.</div>` : ""}${u.role === "ADMINISTRADOR" && !u.totpEnabled ? `<div class="banner" role="alert">🔐 Tu cuenta es Administrador y aún no tiene verificación en dos pasos. Actívala en <a href="#settings" data-nav="settings">Ajustes → Seguridad</a>; el servidor puede exigirla (REQUIRE_ADMIN_TOTP) y bloquear el resto de acciones hasta activarla.</div>` : ""}${store.maintenance?.enabled ? `<div class="banner" role="status">Mantenimiento activo: ${esc(store.maintenance.reason || "Operaciones pausadas")}. No registres nuevas operaciones; tus cambios pendientes permanecen en este dispositivo.</div>` : ""}${body}${legalFooter(ui.legalData || {})}</main>
         <button type="button" class="scroll-top-btn" id="scrollTopBtn" data-act="scroll-top" title="Volver arriba" aria-label="Volver arriba" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
@@ -404,6 +462,7 @@ function shell(body) {
       ${["home", "pos", "inventory", "cuadre", "analytics"].filter((k) => allowed(routes[k].perm))
         .map((k) => `<a href="#${k}" class="${ui.route === k ? "active" : ""}" data-nav="${k}">${routes[k].icon}<div>${routes[k].title.split(" ")[0]}</div></a>`).join("")}
     </nav>
+    ${ui.themePanel ? themePanelMarkup() : ""}
     ${ui.modal || ""}
     ${ui.toast ? `<div class="toast ${ui.toast.kind}" role="status" aria-live="polite">${esc(ui.toast.msg)}</div>` : ""}
   `;
@@ -657,7 +716,7 @@ function licenseRequestModal(id) {
     <div class="row mt12">
       <button type="button" class="btn ghost small" data-act="license-copy-message">📋 Copiar mensaje</button>
       ${r.status === "pendiente" ? `<button type="button" class="btn small" data-lic-key="${r.id}">🔑 Crear clave para esta solicitud</button>` : ""}
-      <button type="button" class="btn ghost small" data-act="close-modal">Cerrar</button>
+      ${botonCerrar("", "Cerrar")}
     </div></div></div>`;
   render();
 }
@@ -832,7 +891,7 @@ function loginView() {
           <p class="hint">${esc(ui.license.status.clientName)} · ${ui.license.status.daysLeft === -1 ? "Permanente" : `${ui.license.status.daysLeft} días restantes`} · el acceso se verifica siempre primero por la licencia.</p>
           <div class="row mt8">
             <button class="btn ghost small" data-act="license-manage">${ui.license.expand ? "↻ Actualizar gestión" : "Gestionar licencia"}</button>
-            ${ui.license.expand ? `<button class="btn ghost small" data-act="license-close">Cerrar</button>` : ""}
+            ${ui.license.expand ? `<button class="btn ghost small cerrar" data-act="license-close">Cerrar</button>` : ""}
           </div>
         </div>
         ${ui.license.expand ? `<div class="card lic-panel mt12"><div class="card-h"><span class="k">Gestión de la licencia</span><span class="tag mov">${esc(ui.license.status.type)}</span></div>${licensePanelBody()}</div>` : ""}
@@ -1317,6 +1376,22 @@ function homeView() {
         <div class="hline dashboard-total"><span>Total general</span><b class="mono">${qty(warehouseUnits)} uds · ${usd(warehouseValue)}</b></div>
       </div>` : ""}
     </div>
+    ${(() => {
+      // Nuevas tarjetas del Dashboard (V-06): leen el mismo cálculo que los informes.
+      const desde = addDays(d, -29), hasta = d;
+      const t = tarjetasDashboard(movs, desde, hasta, { catalogo: store.state.products });
+      const dias = t.mejorDiaSemana;
+      return `<div class="kpis mt16">
+        ${kpi("Ticket medio (30 días)", usd(t.ticketMedio), `${t.tickets} venta(s) · mayor ${usd(t.ticketMayor)}`, "teal")}
+        ${kpi("Días con venta", `${t.diasConVenta} / 30`, `Promedio ${usd(t.promedioDia)} por día con venta`, "blue")}
+        ${kpi("Mejor día de la semana", dias ? esc(dias.nombre) : "—", dias ? usd(dias.importe) : "Sin ventas", "gold")}
+        ${kpi("Mejor franja", t.mejorFranja ? esc(t.mejorFranja.label) : "—", t.mejorHora ? `Sobre las ${String(t.mejorHora.hora).padStart(2, "0")}:00 (${usd(t.mejorHora.importe)})` : "Sin hora registrada", "green")}
+      </div>
+      <div class="grid-2 mt14">
+        ${desgloseCard("Venta por vendedor (30 días)", (() => { const r = resumenAmpliado(movs, desde, hasta, { catalogo: store.state.products }); return r.vendedores; })())}
+        ${desgloseCard("Venta por medio de pago (30 días)", (() => { const r = resumenAmpliado(movs, desde, hasta, { catalogo: store.state.products }); return r.pagos; })(), { hint: `Fiado ${t.fiadoPct} %` })}
+      </div>`;
+    })()}
     ${alertsCardMarkup()}
     ${marginCardMarkup()}
     <div class="grid-2 mt16">
@@ -1356,7 +1431,7 @@ function reorderModalMarkup() {
   const resumenFijo = `${resumen.count} producto(s) para reponer · ${resumen.agotados} agotado(s). Sugerido: ${qty(resumen.unidades)} unidad(es).`;
   return `<div class="modal-back reorder-back" data-act="close-modal"><section class="modal reorder-modal" role="dialog" aria-modal="true" aria-labelledby="reorderModalTitle">
     <header class="reorder-head">
-      <div class="modal-h"><div class="h2" id="reorderModalTitle">🔔 Reposición sugerida</div><button type="button" class="icon-btn" data-act="close-modal" aria-label="Cerrar">✕</button></div>
+      <div class="modal-h"><div class="h2" id="reorderModalTitle">🔔 Reposición sugerida</div><button type="button" class="icon-btn cerrar-btn" data-act="close-modal" aria-label="Cerrar">✕</button></div>
       <p class="hint reorder-summary">${esc(resumenFijo)} · ${esc(almacen.toLocaleUpperCase("es"))} · ventas de los últimos 30 días. La sugerencia busca cubrir ${diasDeCobertura()} días.</p>
     </header>
     <div class="table-wrap reorder-scroll" tabindex="0" aria-label="Lista de productos sugeridos para reponer"><table><thead><tr><th>Producto</th><th class="r">Vendidos</th><th class="r">Por día</th><th class="r">Quedan</th><th>Alcanza</th><th class="r">Sugerido</th><th>Estado / demanda</th></tr></thead>
@@ -1366,7 +1441,7 @@ function reorderModalMarkup() {
         return `<tr><td><strong>${esc(f.product.name)}</strong></td><td class="mono r">${qty(f.sold)}</td><td class="mono r">${f.perDay}</td><td class="mono r">${qty(f.product.stockActual)}</td><td>${esc(alcanza)}</td><td class="mono r"><b>${qty(f.suggested)}</b></td><td><span class="tag ${tono}">${texto}</span>${f.sold === 0 ? `<small class="hint"> · Sin ventas recientes</small>` : ""}</td></tr>`;
       }).join("") || `<tr><td colspan="7" class="empty">No hay productos que reponer dentro de la cobertura configurada.</td></tr>`}</tbody>
     </table></div>
-    <footer class="row reorder-actions"><button class="btn" data-act="reorder-go">Ir al inventario</button><button class="btn ghost" data-act="alerts-silence">No avisar más hoy</button><button class="btn ghost" data-act="close-modal">Cerrar</button></footer>
+    <footer class="row reorder-actions"><button class="btn" data-act="reorder-go">Ir al inventario</button><button class="btn ghost" data-act="alerts-silence">No avisar más hoy</button>${botonCerrar()}</footer>
   </section></div>`;
 }
 
@@ -1614,6 +1689,91 @@ function printReportHeader(title, subtitle) {
     <div class="print-period"><b>${esc(subtitle)}</b><small>Generado ${esc(generated)}</small></div></header>`;
 }
 
+/**
+ * Tarjeta con un desglose (categoría, vendedor, almacén, medio de pago…).
+ *
+ * `tabla` es `{ total, filas: [{ name, importe, unidades, lineas, pct }] }`.
+ * Muestra barras proporcionales y el porcentaje; sin filas avisa en vez de
+ * dejar una tabla vacía.
+ */
+function desgloseCard(titulo, tabla, { hint = "", vacio = "Sin movimientos en el período." } = {}) {
+  const max = Math.max(1, ...((tabla?.filas || []).map((f) => Math.abs(f.importe))));
+  const filas = (tabla?.filas || []).slice(0, 8);
+  return `<div class="card">
+    <div class="card-h"><span class="k">${esc(titulo)}</span>${hint ? `<span class="hint">${esc(hint)}</span>` : ""}</div>
+    ${filas.length ? `<div class="table-wrap"><table>
+      <thead><tr><th>Concepto</th><th class="r">Venta</th><th class="r">Uds</th><th class="r">%</th></tr></thead>
+      <tbody>${filas.map((f) => `<tr><td><span class="desglose-mark"><i data-w="${Math.max(6, Math.round((Math.abs(f.importe) / max) * 100))}"></i></span>${esc(f.name)}</td>
+        <td class="mono r">${usd(f.importe)}</td><td class="mono r">${qty(f.unidades)}</td><td class="mono r">${f.pct == null ? "—" : `${f.pct} %`}</td></tr>`).join("")}</tbody>
+      ${filas.length < (tabla.filas.length) ? `<tfoot><tr><td>Otros ${tabla.filas.length - filas.length}</td><td class="mono r">${usd(round2(tabla.total - filas.reduce((a, f) => a + f.importe, 0)))}</td><td></td><td></td></tr></tfoot>` : ""}
+    </table></div>` : `<p class="hint">${esc(vacio)}</p>`}
+  </div>`;
+}
+
+/** Barras de venta por día de la semana (para el informe semanal y el mensual). */
+function diasSemanaCard(dias, { titulo = "Venta por día de la semana", hint = "" } = {}) {
+  const max = Math.max(1, ...dias.map((d) => d.importe));
+  const mejor = [...dias].sort((a, b) => b.importe - a.importe).find((d) => d.importe > 0);
+  return `<div class="card">
+    <div class="card-h"><span class="k">${esc(titulo)}</span><span class="hint">${esc(hint || (mejor ? `El mejor día es el ${mejor.nombre}` : "Sin ventas registradas"))}</span></div>
+    <div class="weekday-bars">${dias.map((d) => `<div class="weekday-bar${mejor && mejor.dia === d.dia ? " best" : ""}" data-tip="${esc(d.nombre)}: ${usd(d.importe)}">
+      <b class="mono">${d.importe ? usd(d.importe).replace("$", "") : ""}</b>
+      <i data-h="${Math.round((d.importe / max) * 100)}"></i>
+      <span>${esc(d.corto)}</span>
+    </div>`).join("")}</div>
+  </div>`;
+}
+
+/** Franjas del día con su venta (mañana/tarde/noche…) y las mejores horas. */
+function franjasCard(franjas, mejoresHoras, faltantes) {
+  const max = Math.max(1, ...franjas.map((f) => f.importe));
+  return `<div class="card">
+    <div class="card-h"><span class="k">Venta por franja del día</span><span class="hint">${faltantes?.sinHora ? `${faltantes.sinHora} línea(s) sin hora registrada` : "Todas las líneas traen hora"}</span></div>
+    <div class="franja-list">${franjas.map((f) => `<div class="franja-row"><span>${esc(f.label)} <small class="hint">${String(f.from).padStart(2, "0")}–${String(f.to).padStart(2, "0")} h</small></span>
+      <div class="franja-track"><i data-w="${Math.round((f.importe / max) * 100)}"></i></div>
+      <b class="mono">${usd(f.importe)}</b></div>`).join("")}</div>
+    ${mejoresHoras?.length ? `<p class="hint mt8">Mejores horas: ${mejoresHoras.map((h) => `<b>${String(h.hora).padStart(2, "0")}:00</b> (${usd(h.importe)})`).join(" · ")}</p>` : ""}
+  </div>`;
+}
+
+/**
+ * Bloque «más datos para el Dashboard» que comparten el informe semanal y el mensual.
+ *
+ * Es el mismo cálculo (`analytics-ext.js`) que alimenta la portada, así que las
+ * dos pantallas enseñan siempre la misma cifra — y el Dashboard ya tiene de
+ * dónde leer sin volver a recorrer los movimientos.
+ */
+function analisisAmpliadoSeccion(movs, desde, hasta, { titulo = "Más datos del período", incluirCesta = true } = {}) {
+  const r = resumenAmpliado(movs, desde, hasta, { catalogo: store.state.products });
+  const cesta = incluirCesta ? cestaConjunta(movs.filter((m) => m.type === "VENTA" && inRange(m.date, desde, hasta))) : { pares: [], ventas: 0 };
+  const tickets = r.ventas;
+  return `<div class="mt16">
+    <div class="kpis">
+      ${kpi("Ticket medio", usd(tickets.ticketMedio), `${tickets.tickets} venta(s) · mayor ${usd(tickets.ticketMayor)}`, "teal")}
+      ${kpi("Días con venta", `${tickets.diasConVenta}`, `Promedio ${usd(tickets.promedioDia)} por día con venta`, "blue")}
+      ${kpi("Margen del período", tickets.margenPct == null ? "—" : `${tickets.margenPct} %`, `Utilidad ${usd(tickets.utilidad)} · costo ${usd(tickets.costo)}`, "gold")}
+      ${kpi("Peso del fiado", `${r.pagos.filas.find((f) => f.name === "FIADO")?.pct ?? 0} %`, `Contado ${usd(r.pagos.filas.find((f) => f.name === "CONTADO")?.importe || 0)}`, "green")}
+    </div>
+    <div class="grid-2 mt16">
+      ${desgloseCard("Venta por categoría", r.categorias, { hint: titulo })}
+      ${desgloseCard("Venta por vendedor", r.vendedores, { hint: "Quién vende" })}
+    </div>
+    <div class="grid-2 mt14">
+      ${desgloseCard("Venta por almacén", r.almacenes)}
+      ${desgloseCard("Venta por medio de pago", r.pagos, { hint: "Contado y fiado" })}
+    </div>
+    <div class="grid-2 mt14">
+      ${diasSemanaCard(r.dias)}
+      ${franjasCard(r.franjas, r.mejoresHoras, r.faltantes)}
+    </div>
+    ${cesta.pares.length ? `<div class="card mt14"><div class="card-h"><span class="k">🧺 Se venden juntos</span><span class="hint">${cesta.ventas} venta(s) con varias líneas</span></div>
+      <div class="table-wrap"><table><thead><tr><th>Productos</th><th class="r">Veces</th></tr></thead>
+      <tbody>${cesta.pares.map((p) => `<tr><td>${esc(p.par[0])} <span class="hint">×</span> ${esc(p.par[1])}</td><td class="mono r">${p.veces}</td></tr>`).join("")}</tbody></table></div>
+      <p class="hint">Sirve para armar combos y colocar juntos en el mostrador los productos que ya se compran juntos.</p></div>` : ""}
+    ${r.categorias.grupos && r.segmentos.filas.length > 1 ? `<div class="mt14">${desgloseCard("Venta por segmento", r.segmentos)}</div>` : ""}
+  </div>`;
+}
+
 function weeklyData(anyDate) {
   const w = weekRange(anyDate);
   const movs = store.activeMovements();
@@ -1694,7 +1854,29 @@ function weeklyView() {
           <tfoot><tr><td>Total</td><td class="mono r">${usd(r.ventas)}</td><td class="mono r">${usd(r.costo)}</td><td class="mono r">${usd(r.dom)}</td><td class="mono r">${usd(r.com)}</td><td></td></tr></tfoot>
         </table></div>
       </div>
-    </div>`;
+    </div>
+    ${(() => {
+      // Comparación con la semana anterior, con las mismas cifras que el cuadro de arriba.
+      const previa = weeklyData(addDays(r.w.from, -7));
+      const fila = (label, ahora, antes, fmt) => {
+        const pct = antes ? round2(((ahora - antes) / antes) * 100) : null;
+        const tono = pct == null ? "mov" : pct >= 0 ? "entrada" : "salida";
+        const txt = pct == null ? "sin base" : pct === 0 ? "igual" : `${pct > 0 ? "▲" : "▼"} ${Math.abs(pct)} %`;
+        return `<tr><td>${label}</td><td class="mono r">${fmt(ahora)}</td><td class="mono r">${fmt(antes)}</td><td class="r"><span class="tag ${tono}">${txt}</span></td></tr>`;
+      };
+      return `<div class="card mt14">
+        <div class="card-h"><span class="k">🔄 Esta semana frente a la anterior</span><span class="hint">${formatDate(previa.w.from)} – ${formatDate(previa.w.to)}</span></div>
+        <div class="table-wrap"><table><thead><tr><th>Indicador</th><th class="r">Esta semana</th><th class="r">Anterior</th><th class="r">Variación</th></tr></thead>
+          <tbody>
+            ${fila("Ventas", r.ventas, previa.ventas, usd)}
+            ${fila("Utilidad bruta", r.bruta, previa.bruta, usd)}
+            ${fila("Gastos", r.fijos + r.variables, previa.fijos + previa.variables, usd)}
+            ${fila("Utilidad neta", r.neta, previa.neta, usd)}
+            ${fila("Unidades", r.uds, previa.uds, qty)}
+          </tbody></table></div>
+      </div>`;
+    })()}
+    ${analisisAmpliadoSeccion(store.activeMovements(), r.w.from, r.w.to, { titulo: "Semana" })}`;
 }
 
 /* ============================ COMPROBACIÓN ============================ */
@@ -1872,6 +2054,25 @@ function monthlyView() {
       <div class="card"><div class="card-h"><span class="k">Existencias en riesgo</span><span class="hint">Al cerrar el mes</span></div>
         <p>${inf.criticos.total ? `<b>${inf.criticos.total}</b> producto(s) en el mínimo o por debajo: ${esc(inf.criticos.nombres.join(", "))}${inf.criticos.total > inf.criticos.nombres.length ? "…" : ""}` : "Ningún producto por debajo del mínimo."}</p></div>
     </div>
+    ${(() => {
+      // Ritmo del mes: cuánto llevamos, a qué velocidad y cuánto falta para la meta semanal × 4,3.
+      const ritmo = ritmoDelMes(store.activeMovements(), inf.month, round2((Number(store.state.settings.goalWeekly) || 0) * 4.3), todayISO());
+      const avance = ritmo.avancePct;
+      const semanas = semanasComparadas(store.activeMovements(), inf.to, 5);
+      return `<div class="card mt14">
+        <div class="card-h"><span class="k">⏱ Ritmo del mes</span><span class="hint">${ritmo.dias} día(s) con venta · meta ${usd(ritmo.objetivo)}</span></div>
+        <div class="progress-line"><i data-w="${Math.min(100, avance ?? 0)}"></i></div>
+        <div class="summary"><span>Vendido <b>${usd(ritmo.importe)}</b></span>
+          <span>Proyección al cierre <b>${usd(ritmo.proyeccion)}</b></span>
+          <span>Avance de la meta <b>${avance == null ? "sin meta configurada" : `${avance} %`}</b></span>
+          <span>Falta <b>${ritmo.objetivo ? usd(ritmo.faltan) : "—"}</b></span></div>
+        <div class="table-wrap mt8"><table><thead><tr><th>Semana</th><th class="r">Venta</th><th class="r">Semana anterior</th><th class="r">Variación</th></tr></thead>
+          <tbody>${semanas.filas.map((s) => `<tr><td>${esc(s.etiqueta)}</td><td class="mono r">${usd(s.importe)}</td><td class="mono r">${usd(s.previa)}</td>
+            <td class="r"><span class="tag ${s.variacionPct == null ? "mov" : s.variacionPct >= 0 ? "entrada" : "salida"}">${s.variacionPct == null ? "sin base" : `${s.variacionPct > 0 ? "▲" : s.variacionPct < 0 ? "▼" : ""} ${Math.abs(s.variacionPct)} %`}</span></td></tr>`).join("")}</tbody></table></div>
+        <p class="hint mt8">La meta mensual se estima como la meta semanal × 4,3. La proyección usa el promedio de los días con venta; no es una promesa, es una tendencia.</p>
+      </div>`;
+    })()}
+    ${analisisAmpliadoSeccion(store.activeMovements(), inf.from, inf.to, { titulo: "Mes" })}
     <p class="hint mt14 no-print">El informe se calcula con los movimientos y cuadres guardados en este equipo y en el servidor. Para entregarlo, pulse <b>🖨 PDF</b> y elija «Guardar como PDF» en el diálogo de impresión.</p>`;
 }
 
@@ -2718,6 +2919,8 @@ function settingsView() {
       <label class="span-2">Nombre del negocio <input name="businessName" ${dis} value="${esc(s.businessName)}"></label>
       <label>CUP/USD por defecto <input name="defaultCupUsd" ${dis} type="number" step="any" value="${s.defaultCupUsd}"></label>
       <label>Tema<select name="theme">${["system", "light", "dark"].map((t) => `<option value="${t}" ${(s.theme || "system") === t ? "selected" : ""}>${esc(themeLabel(t))}</option>`).join("")}</select></label>
+      <label class="span-2">Paleta <small>${esc(paletteLabel(paletaActual()))} · el icono de la barra cambia de paleta con un clic</small>
+        <div class="row">${paletteOptions().map((o) => `<button type="button" class="chip${paletaActual() === o.value ? " on" : ""}" data-palette-set="${o.value}" aria-pressed="${paletaActual() === o.value}" title="${esc(o.hint)}">${o.icon} ${esc(o.label)}</button>`).join("")}</div></label>
       <label>Tamaño del texto<select id="textoSize">${textSizeOptions().map((o) => `<option value="${o.value}" ${(ui.textSize || readTextSize(safeStorage())) === o.value ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</select></label>
       <label>Cobertura de reposición <small>días</small><input name="restockCover" ${dis} type="number" min="1" max="365" value="${diasDeCobertura()}"></label>
       <label>Reposición sin ventas recientes<select name="restockNoDemand" ${dis}><option value="true" ${store.state.settings.restockNoDemand !== false ? "selected" : ""}>Incluir agotados sin demanda</option><option value="false" ${store.state.settings.restockNoDemand === false ? "selected" : ""}>Solo productos con ventas recientes</option></select></label>
@@ -2989,7 +3192,7 @@ function marginHistoryModal(id) {
     </table></div>
     <p class="hint mt8">El historial se llena solo: cada cambio de costo, precio o comisión que se guarda en
       Inventario (o que entra con una importación) queda aquí.</p>
-    <div class="row mt14"><button type="button" class="btn ghost" data-act="close-modal">Cerrar</button></div>`,
+    <div class="row mt14">${botonCerrar()}</div>`,
     "marginHistForm");
   render();
 }
@@ -4091,7 +4294,7 @@ function confetti(msg) {
 
 /* ============================ MODALES ============================ */
 function modal(title, body, id, extra = "") {
-  ui.modal = `<div class="modal-back" data-act="close-modal"><form class="modal" id="${id}" role="dialog" aria-modal="true" aria-labelledby="${id}Title" ${extra}><div class="modal-h"><div class="h2" id="${id}Title">${title}</div><button type="button" class="icon-btn" data-act="close-modal" aria-label="Cerrar">✕</button></div>${body}</form></div>`;
+  ui.modal = `<div class="modal-back" data-act="close-modal"><form class="modal" id="${id}" role="dialog" aria-modal="true" aria-labelledby="${id}Title" ${extra}><div class="modal-h"><div class="h2" id="${id}Title">${title}</div><button type="button" class="icon-btn cerrar-btn" data-act="close-modal" aria-label="Cerrar">✕</button></div>${body}</form></div>`;
 }
 
 /**
@@ -5056,7 +5259,7 @@ function bindApp() {
     if (!allowed("SETTINGS_EDIT")) { store.saveSettings({ theme: fd.get("theme") }); return toast("Tema guardado", "ok"); }
     const soloG = fd.get("comisionSoloGestor") === "true";
     const changed = soloG !== !!store.state.settings.comisionSoloGestor;
-    store.saveSettings({ restockNoDemand: fd.get("restockNoDemand") !== "false", businessName: fd.get("businessName"), defaultCupUsd: Number(fd.get("defaultCupUsd")), theme: fd.get("theme"), lowStockAlerts: fd.get("lowStockAlerts") === "true", restockCover: Math.min(365, Math.max(1, Number(fd.get("restockCover")) || 14)), leadTimeDays: Math.min(180, Math.max(0, Number(fd.get("leadTimeDays")) || 0)), margenObjetivo: objetivoMargen(fd.get("margenObjetivo")), comisionSoloGestor: soloG, goalDaily: Number(fd.get("goalDaily")) || 0, goalWeekly: Number(fd.get("goalWeekly")) || 0, sessionMinutes: Math.max(1, Number(fd.get("sessionMinutes")) || 20) });
+    store.saveSettings({ restockNoDemand: fd.get("restockNoDemand") !== "false", businessName: fd.get("businessName"), defaultCupUsd: Number(fd.get("defaultCupUsd")), theme: fd.get("theme"), palette: paletaActual(), lowStockAlerts: fd.get("lowStockAlerts") === "true", restockCover: Math.min(365, Math.max(1, Number(fd.get("restockCover")) || 14)), leadTimeDays: Math.min(180, Math.max(0, Number(fd.get("leadTimeDays")) || 0)), margenObjetivo: objetivoMargen(fd.get("margenObjetivo")), comisionSoloGestor: soloG, goalDaily: Number(fd.get("goalDaily")) || 0, goalWeekly: Number(fd.get("goalWeekly")) || 0, sessionMinutes: Math.max(1, Number(fd.get("sessionMinutes")) || 20) });
     if (changed) { store.state.products.forEach((p) => store.recalcProduct(p.id)); store.emit(); }
     toast("Ajustes guardados", "ok");
   });
@@ -5290,7 +5493,7 @@ function result(r, okMsg) { r?.error ? toast(r.error, "err") : toast(okMsg, "ok"
 function onClick(e) {
   if (ui.resetBusy) { e.preventDefault(); return; }
   const openerBefore = document.activeElement;
-  const t = e.target.closest("[data-rate-range],[data-rate-currency],[data-add-cart],[data-poscat],[data-cart-inc],[data-cart-dec],[data-act],[data-nav],[data-filter],[data-period],[data-edit-product],[data-toggle-user],[data-del-product],[data-quick-mov],[data-edit-mov],[data-del-mov],[data-restore-product],[data-purge-product],[data-restore-mov],[data-purge-mov],[data-edit-rate],[data-del-rate],[data-cdate],[data-wdate],[data-htab],[data-htab-go],[data-goto-cuadre],[data-edit-user],[data-reset2fa],[data-audit-tab],[data-kill-session],[data-bk-dl],[data-bk-test],[data-bk-restore],[data-wh-tab],[data-wh-kind],[data-wh-filter],[data-wh-use],[data-wh-edit],[data-wh-del],[data-wh-clear],[data-wh-tr],[data-wh-imp],[data-wh-entry],[data-wh-undo],[data-wh-export],[data-wh-pdf],[data-iv-wh],[data-iv-src],[data-iv-delrow],[data-iv-selonly],[data-iv-confirm],[data-send-wh],[data-lic-term],[data-lic-tab],[data-lic-tab-go],[data-lic-filter],[data-lic-msg],[data-lic-key],[data-lic-status],[data-lic-req-del],[data-cust-tab],[data-consent],[data-consent-open],[data-legal-doc],[data-edit-customer],[data-del-customer],[data-credit-for],[data-pay-credit],[data-del-credit],[data-ticket-mov],[data-ticket-last],[data-fc-order],[data-mg-hist],[data-theme-set]");
+  const t = e.target.closest("[data-rate-range],[data-rate-currency],[data-add-cart],[data-poscat],[data-cart-inc],[data-cart-dec],[data-act],[data-nav],[data-filter],[data-period],[data-edit-product],[data-toggle-user],[data-del-product],[data-quick-mov],[data-edit-mov],[data-del-mov],[data-restore-product],[data-purge-product],[data-restore-mov],[data-purge-mov],[data-edit-rate],[data-del-rate],[data-cdate],[data-wdate],[data-htab],[data-htab-go],[data-goto-cuadre],[data-edit-user],[data-reset2fa],[data-audit-tab],[data-kill-session],[data-bk-dl],[data-bk-test],[data-bk-restore],[data-wh-tab],[data-wh-kind],[data-wh-filter],[data-wh-use],[data-wh-edit],[data-wh-del],[data-wh-clear],[data-wh-tr],[data-wh-imp],[data-wh-entry],[data-wh-undo],[data-wh-export],[data-wh-pdf],[data-iv-wh],[data-iv-src],[data-iv-delrow],[data-iv-selonly],[data-iv-confirm],[data-send-wh],[data-lic-term],[data-lic-tab],[data-lic-tab-go],[data-lic-filter],[data-lic-msg],[data-lic-key],[data-lic-status],[data-lic-req-del],[data-cust-tab],[data-consent],[data-consent-open],[data-legal-doc],[data-edit-customer],[data-del-customer],[data-credit-for],[data-pay-credit],[data-del-credit],[data-ticket-mov],[data-ticket-last],[data-fc-order],[data-mg-hist],[data-theme-set],[data-palette-set]");
   if (!t) return;
   const d = t.dataset;
   const act = d.act;
@@ -5309,8 +5512,16 @@ function onClick(e) {
   if (t.tagName === "A" && !d.nav) e.preventDefault();
   if (d.themeSet) {
     const sig = ["system", "light", "dark"].includes(d.themeSet) ? d.themeSet : "system";
-    toast(`Tema: ${themeLabel(sig)}`, "ok", false);
+    // Elegir modo desde el panel deja el panel abierto: se ve el cambio al instante.
+    toast(`Modo: ${themeLabel(sig)}`, "ok", false);
     return store.saveSettings({ theme: sig });
+  }
+  if (d.paletteSet) {
+    const pal = PALETTE_ORDER.includes(d.paletteSet) ? d.paletteSet : "nebula";
+    // Un solo clic aplica la paleta y la guarda; el panel se cierra solo.
+    ui.themePanel = false;
+    toast(`Paleta: ${paletteLabel(pal)}`, "ok", false);
+    return store.saveSettings({ palette: pal });
   }
   if (d.rateRange) { ui.rateChartRange = d.rateRange; return render(); }
   if (d.rateCurrency && RATE_CHART_CURRENCIES.includes(d.rateCurrency)) {
@@ -5441,7 +5652,7 @@ function onClick(e) {
     t.disabled = true;
     api("/backups/rehearse", { method: "POST", timeout: 120000, body: { name: d.bkTest } }).then(r => {
       if (!r.ok) return toast(r.error || "No se pudo ensayar la copia.", "err");
-      modal("Restauración de ensayo completada", `<p>${esc(r.note)}</p><p>Integridad: ${esc(r.integrity)}</p><ul>${Object.entries(r.counts).map(([k,v]) => `<li>${esc(k)}: ${esc(v)}</li>`).join("")}</ul><p>Esto no restaura producción ni garantiza recuperación en otro dispositivo. Revisa los recuentos antes de decidir.</p><div class="row"><button type="button" class="btn" data-act="close-modal">Cerrar</button></div>`, "rehearsalResult"); render();
+      modal("Restauración de ensayo completada", `<p>${esc(r.note)}</p><p>Integridad: ${esc(r.integrity)}</p><ul>${Object.entries(r.counts).map(([k,v]) => `<li>${esc(k)}: ${esc(v)}</li>`).join("")}</ul><p>Esto no restaura producción ni garantiza recuperación en otro dispositivo. Revisa los recuentos antes de decidir.</p><div class="row">${botonCerrar()}</div>`, "rehearsalResult"); render();
     }).catch(() => toast("El ensayo no confirmó su resultado. Producción no se restaura con esta acción.", "err")).finally(() => { t.disabled = false; });
   }
   else if (d.bkRestore) {
@@ -5887,7 +6098,9 @@ function onClick(e) {
   else if (act === "clear-date") { ui.movDate = ""; ui.movLimit = 250; render(); }
   else if (act === "mov-more") { ui.movLimit = (Number(ui.movLimit) || 250) + 250; render(); }
   else if (act === "mov-all") { ui.movLimit = Number.MAX_SAFE_INTEGER; render(); }
-  else if (act === "theme") { const sig = nextTheme(store.state.settings.theme); toast(`Tema: ${themeLabel(sig)}`, "ok", false); store.saveSettings({ theme: sig }); }
+  else if (act === "theme") { ui.themePanel = !ui.themePanel; render(); }
+  else if (act === "theme-cycle") { const pal = nextPalette(paletaActual()); toast(`Paleta: ${paletteLabel(pal)}`, "ok", false); store.saveSettings({ palette: pal }); }
+  else if (act === "theme-close") { ui.themePanel = false; render(); }
   else if (act === "recover") { ui.recover = true; render(); }
   else if (act === "back-login") { ui.recover = false; ui.question = null; ui.recNeed2fa = false; ui.pending2fa = null; ui.loginErr = null; render(); }
   else if (act === "new-product") { productModal(null); render(); }
@@ -5925,7 +6138,7 @@ function onClick(e) {
     render();
     api("/exchange/eltoque", { timeout: 20000 }).then((data) => {
       if (data.error || !data.ok) {
-        modal("Consulta de elTOQUE no disponible", `<p role="alert">${esc(data.error || "No se pudo consultar la fuente.")}</p><p>No se han cambiado tus tasas. El acceso desde el navegador puede funcionar aunque el proveedor bloquee al servidor. No se reemplaza una fuente por otra sin tu decisión.</p><div class="row mt14"><a class="btn ghost" href="https://eltoque.com/tasas-de-cambio-cuba" target="_blank" rel="noopener noreferrer">Abrir elTOQUE</a><button type="button" class="btn" data-act="new-rate">Registrar manualmente</button><button type="button" class="btn ghost" data-act="divisa-update">Consultar Divisa</button><button type="button" class="btn ghost" data-act="close-modal">Cerrar</button></div>`, "eltoqueHelpForm");
+        modal("Consulta de elTOQUE no disponible", `<p role="alert">${esc(data.error || "No se pudo consultar la fuente.")}</p><p>No se han cambiado tus tasas. El acceso desde el navegador puede funcionar aunque el proveedor bloquee al servidor. No se reemplaza una fuente por otra sin tu decisión.</p><div class="row mt14"><a class="btn ghost" href="https://eltoque.com/tasas-de-cambio-cuba" target="_blank" rel="noopener noreferrer">Abrir elTOQUE</a><button type="button" class="btn" data-act="new-rate">Registrar manualmente</button><button type="button" class="btn ghost" data-act="divisa-update">Consultar Divisa</button>${botonCerrar()}</div>`, "eltoqueHelpForm");
         return;
       }
       const result = store.importEltoqueRates(data);

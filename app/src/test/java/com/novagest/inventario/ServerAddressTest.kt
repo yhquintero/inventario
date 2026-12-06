@@ -17,6 +17,7 @@ class ServerAddressTest {
     @Test
     fun `una direccion sin esquema usa HTTPS`() {
         assertEquals("https://tienda.ejemplo.com", ServerAddress.normalizar("tienda.ejemplo.com"))
+        assertEquals("https://192.168.1.20:8443", ServerAddress.normalizar("192.168.1.20:8443/"))
     }
 
     @Test
@@ -37,7 +38,9 @@ class ServerAddressTest {
         assertEquals("http://10.0.0.7", ServerAddress.normalizar("http://10.0.0.7"))
         assertEquals("http://172.16.4.9", ServerAddress.normalizar("http://172.16.4.9"))
         assertEquals("http://172.31.0.2", ServerAddress.normalizar("http://172.31.0.2"))
-        assertEquals("http://localhost:8787", ServerAddress.normalizar("localhost:8787"))
+        // Sin esquema se asume HTTPS: el instalador de NovaGest sirve HTTPS también en la LAN.
+        assertEquals("https://localhost:8787", ServerAddress.normalizar("localhost:8787"))
+        assertEquals("https://192.168.1.50:8787", ServerAddress.normalizar("192.168.1.50:8787"))
     }
 
     @Test

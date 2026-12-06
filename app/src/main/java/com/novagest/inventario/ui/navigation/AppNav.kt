@@ -3,6 +3,7 @@
 package com.novagest.inventario.ui.navigation
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -16,7 +17,11 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Badge
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItemdBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -87,6 +92,10 @@ import com.novagest.inventario.ui.reports.ReportsScreen
 import com.novagest.inventario.ui.settings.SettingsScreen
 import com.novagest.inventario.ui.users.UsersScreen
 import kotlinx.coroutines.launch
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 
 sealed class Dest(val route: String, val label: String, val icon: ImageVector, val permission: Permission? = null) {
     data object Home : Dest("home", "Inicio", Icons.Outlined.Home)
@@ -119,8 +128,12 @@ fun AppShell(
     user: UserAccount,
     themeMode: String,
     onToggleTheme: () -> Unit,
-    onLogout: () -> Unit
+    onLogout: () -> Unit,
+    /** V-07: paleta de la casa elegida (nebula, quantum, aurora, obsidian, crystal). */
+    palette: String = "nebula",
+    onPickPalette: (String) -> Unit = {}
 ) {
+    var paletteMenu by remember { mutableStateOf(false) }
     val nav = rememberNavController()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -257,6 +270,28 @@ fun AppShell(
                             }
                         }
                         IconButton(onClick = onToggleTheme) { Icon(Icons.Outlined.Brightness6, "Tema") }
+                        // V-07: el icono de la paleta abre la lista de las cinco con sus colores.
+                        Box {
+                            IconButton(onClick = { paletteMenu = true }) {
+                                Text(com.novagest.inventario.ui.theme.NovaPalette.from(palette).icon, fontSize = 18.sp)
+                            }
+                            DropdownMenu(expanded = paletteMenu, onDismissRequest = { paletteMenu = false }) {
+                                com.novagest.inventario.ui.theme.NovaPalette.entries.forEach { opcion ->
+                                    DropdownMenuItem(
+                                        text = { Text("${opcion.icon}  ${opcion.label}") },
+                                        trailingIcon = {
+                                            if (com.novagest.inventario.ui.theme.NovaPalette.from(palette) == opcion) {
+                                                Icon(Icons.Outlined.Check, "Elegida")
+                                            }
+                                        },
+                                        onClick = {
+                                            onPickPalette(opcion.id)
+                                            paletteMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
                     }
                 )
             },

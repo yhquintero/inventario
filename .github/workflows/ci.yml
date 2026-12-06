@@ -30,8 +30,12 @@ jobs:
         # corre igual en Linux. Valida la sintaxis de iniciar-https.ps1 y
         # panel-control.ps1, el BOM UTF-8 de los .ps1 con acentos y las
         # funciones del panel.
-      # tools/ci_paso.sh ejecuta cada prueba y, si falla, publica el final de su
-      # salida como anotación (::error::): la causa se ve en el resumen del CI.
+      - name: Dependencias Python (servidor real para las pruebas de navegador)
+        # Sin `cryptography`, `import novagest_server` falla y el fixture de las
+        # pruebas de navegador muere: se instala ANTES, no después.
+        # (tools/ci_paso.sh convierte el final de la salida de cada prueba en una
+        # anotación ::error::, para ver la causa en el resumen del CI.)
+        run: python3 -m pip install --quiet -r requirements.txt
       - name: Escáner de seguridad SAST (tools/escanear_seguridad.py)
         run: |
           python3 tools/test_escanear_seguridad.py
@@ -65,6 +69,8 @@ jobs:
           bash tools/ci_paso.sh node tools/test_prevision_compra.mjs
           bash tools/ci_paso.sh node tools/test_margenes.mjs
           node tools/test_xlsx_export.mjs
+          bash tools/ci_paso.sh node tools/test_analytics_ext.mjs
+          bash tools/ci_paso.sh node tools/test_apariencia.mjs
           bash tools/ci_paso.sh node tools/cobertura.mjs --min 80
           bash tools/ci_paso.sh node tools/test_accesibilidad.mjs
           bash tools/ci_paso.sh node tools/test_sw_precache.mjs

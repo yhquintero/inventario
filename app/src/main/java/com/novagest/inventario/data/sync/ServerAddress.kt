@@ -31,7 +31,10 @@ object ServerAddress {
         return try {
             val parsed = java.net.URI(conEsquema)
             val host = parsed.host?.lowercase()?.takeIf { it.isNotBlank() } ?: return ""
-            val esquema = if (parsed.scheme.equals("http", true) && !esLocal(host)) "https" else parsed.scheme.lowercase()
+            // Sin esquema se asume HTTPS (el instalador sirve HTTPS incluso en la LAN).
+            // Un `http://` explícito solo sobrevive si el equipo es de la red local;
+            // en una dirección pública se eleva a HTTPS porque por ahí viaja la sesión.
+            val esquema = if (parsed.scheme.equals("https", true) || !esLocal(host)) "https" else "http"
             val puerto = if (parsed.port > 0) ":${parsed.port}" else ""
             "$esquema://$host$puerto"
         } catch (_: Exception) {

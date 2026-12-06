@@ -5,11 +5,16 @@ import {mkdir} from 'node:fs/promises';
 import {createInterface} from 'node:readline';
 import {chromium} from 'playwright';
 const child=spawn(process.env.PYTHON || 'python3',['tools/access_flow_fixture.py'],{stdio:['pipe','pipe','pipe']});
+/** Causa del fallo del fixture (`FIXTURE-ERROR ...`), sin credenciales. */
+let fixtureError='';
+createInterface({input:child.stderr}).on('line',line=>{
+  if(line.startsWith('FIXTURE-ERROR ')) fixtureError=line.slice(14);
+});
 let browser;
 try {
   const fixture=await new Promise((resolve,reject)=>{
     const timer=setTimeout(()=>reject(new Error('Fixture startup timeout')),20000);
-    child.on('exit',code=>{clearTimeout(timer);reject(new Error(`Fixture exit ${code}`));});
+    child.on('exit',code=>{clearTimeout(timer);reject(new Error(`Fixture exit ${code}${fixtureError?` · ${fixtureError}`:' · revisa stderr del fixture'}`));});
     createInterface({input:child.stdout}).on('line',line=>{if(line.startsWith('FIXTURE ')){clearTimeout(timer);resolve(JSON.parse(line.slice(8)));}});
     child.stderr.on('data',()=>{}); // Never echo credentials/response bodies.
   });

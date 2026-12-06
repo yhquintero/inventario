@@ -267,6 +267,7 @@ export function warehouseIcon(name, location, customIcon = "") {
 }
 export const WAREHOUSE_KINDS = { CREACION: "Almacén creado", VALORES: "Valores importados", TRASPASO: "Traspaso", AJUSTE: "Ajuste", ELIMINACION: "Almacén eliminado", DESHACER: "Deshacer", LIMPIEZA: "Inventario limpiado" };
 const THEME = "novagest.theme";
+const PALETTE = "novagest.paleta";
 const WAREHOUSE = "novagest.warehouse";
 // Migra las preferencias heredadas de la marca anterior (tema y almacén en uso)
 try {
@@ -316,6 +317,7 @@ function emptyState() {
     surveys: [],
     settings: {
       theme: "system",
+      palette: "nebula",
       businessName: "NovaGest",
       defaultCupUsd: 750,
       defaultMxnUsd: 20,
@@ -572,6 +574,8 @@ class Store {
     const keep = { session: this.state.session, users: this.state.users };
     this.state = { ...emptyState(), ...s, ...keep, settings: { ...emptyState().settings, ...(s.settings || {}) } };
     this.state.settings.theme = localStorage.getItem(THEME) || this.state.settings.theme;
+    // La paleta elegida en este equipo gana sobre lo que traiga el servidor (V-07).
+    try { this.state.settings.palette = localStorage.getItem(PALETTE) || this.state.settings.palette; } catch {}
     this.version = r.version;
     this.closedDays = r.closedDays || this.closedDays;
     if (this.ensureWarehouses()) for (const p of this.state.products) this.recalcProduct(p.id);
@@ -848,6 +852,7 @@ class Store {
 
   async init() {
     this.state.settings.theme = localStorage.getItem(THEME) || this.state.settings.theme;
+    try { this.state.settings.palette = localStorage.getItem(PALETTE) || this.state.settings.palette; } catch {}
     const me = await api("/me");
     if (me.status === 200 && me.user) {
       setToken(true);
@@ -1725,6 +1730,9 @@ class Store {
       unitCostUsd: data.type === "VENTA" ? Number(old?.unitCostUsd ?? prod.precioCostoUsd) || 0 : 0,
       center: data.center || "TIENDA", domicilioCup: Number(data.domicilioCup) || 0, notes: data.notes || "",
     };
+    // Importe y costo congelados en la línea (misma fórmula que la guarda del servidor).
+    fields.importeUsd = data.type === "VENTA" ? round2(q * (Number(fields.unitPriceUsd) || 0)) : 0;
+    fields.costoUsd = data.type === "VENTA" ? round2(q * (Number(fields.unitCostUsd) || 0)) : 0;
     let mov, oldProductId = null;
     if (data.id) {
       mov = this.state.movements.find((m) => m.id === data.id);
@@ -1993,10 +2001,18 @@ class Store {
       const prod = this.state.products.find((p) => p.id === it.productId);
       const mid = uid("m");
       movementIds.push(mid);
+      const cantidad = Number(it.qty), precio = Number(it.price);
+      const costoUnit = Number(prod.precioCostoUsd) || 0;
       this.state.movements.unshift({
-        id: mid, saleId, date, productId: prod.id, productName: prod.name, type: "VENTA", quantity: Number(it.qty),
+        id: mid, saleId, date, productId: prod.id, productName: prod.name, type: "VENTA", quantity: cantidad,
         warehouseId: wid,
-        unitPriceUsd: Number(it.price), center, domicilioCup: i === 0 ? Number(domicilioCup) || 0 : 0,
+        unitPriceUsd: precio, center, domicilioCup: i === 0 ? Number(domicilioCup) || 0 : 0,
+        // Importe y costo se congelan en la línea, como exige la guarda del servidor
+        // (`importe = cantidad × precio`): así el informe no tiene que recalcularlos
+        // con el catálogo de hoy ni cambia si mañana sube el precio (V-06).
+        importeUsd: round2(cantidad * precio),
+        costoUsd: round2(cantidad * costoUnit),
+        unitCostUsd: costoUnit,
         notes: notes || "Punto de venta", userName: this.state.session?.displayName, createdAt: Date.now() + i, deletedAt: null,
         ...(isFiado ? { paymentType: "FIADO", customerId, customerName: customer.name } : { paymentType: "CONTADO" }),
       });
@@ -2648,7 +2664,11 @@ class Store {
 
   saveSettings(s) {
     if (s.theme) localStorage.setItem(THEME, s.theme);
-    const onlyTheme = Object.keys(s).every((k) => k === "theme");
+    // La paleta se recuerda también en este equipo (V-07): si el servidor aún no
+    // tiene el ajuste, al abrir se ve la última elegida y no un salto de color.
+    if (s.palette) { try { localStorage.setItem(PALETTE, s.palette); } catch {} }
+    // Cambiar solo la apariencia no ensucia el historial de auditoría.
+    const onlyTheme = Object.keys(s).every((k) => k === "theme" || k === "palette");
     this.state.settings = { ...this.state.settings, ...s };
     if (onlyTheme) return this.emit(false);
     this.audit("SETTINGS", "settings", JSON.stringify(s));
