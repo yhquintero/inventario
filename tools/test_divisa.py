@@ -99,8 +99,12 @@ subprocess.run([sys.executable, "-S", "-c", child, str(pathlib.Path(divisa.__fil
 
 # La ruta exige sesión y rol financiero y no escribe al consultar.
 import tempfile
+import secrets
+os.environ["NOVAGEST_DEMO_USERS"] = "0"
+os.environ["NOVAGEST_ADMIN_PASSWORD"] = secrets.token_urlsafe(32)
 os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="ng-divisa-api-")
 import novagest_server as server
+server.init_db()
 
 class Handler:
     path = "/api/exchange/divisa"
@@ -137,7 +141,9 @@ class ApiHandler(Handler):
         return "198.51.100.1"
 
 hits = {}
-def fake_query(sql, args, one=False):
+def fake_query(sql, args=(), one=False):
+    if sql == "SELECT enabled FROM operation_control WHERE id=1":
+        return {"enabled": 0}
     if sql.startswith("SELECT hits"):
         return {"hits": hits[args[0]]} if args[0] in hits else None
     if sql.startswith("INSERT OR REPLACE INTO rate_hits"):
