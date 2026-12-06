@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 with tempfile.TemporaryDirectory(prefix='ng-security-review-') as tmp:
-    os.environ.update(DATA_DIR=tmp,NOVAGEST_DEMO_USERS='1',REQUIRE_ADMIN_TOTP='0')
+    os.environ.update(DATA_DIR=tmp,NOVAGEST_DEMO_USERS='1',REQUIRE_ADMIN_TOTP='0',ALLOW_LEGACY_QUESTION_RECOVERY='1')
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'server'))
     import novagest_server as s
     s.init_db()
@@ -54,10 +54,20 @@ with tempfile.TemporaryDirectory(prefix='ng-security-review-') as tmp:
     assert call('/api/operations/maintenance-plan',payload={**plan,'endsAt':0}).status==400
     assert call('/api/operations/maintenance-plan',payload=plan).status==200
     public=call('/api/maintenance/status','GET').result
-    assert public['plan']==plan and 'updated_by' not in str(public) and not public['enabled']
+    assert all(public['plan'][key]==value for key,value in plan.items()) and 'updated_by' not in str(public) and not public['enabled']
+    notice=public['plan']['noticeId']
+    assert call('/api/operations/acknowledge',payload={'noticeId':'stale'}).status==409
+    assert call('/api/operations/acknowledge',payload={'noticeId':notice}).status==200
+    assert call('/api/operations/acknowledge',payload={'noticeId':notice}).status==200
+    history=call('/api/operations/maintenance-history','GET').result
+    assert len(history['acknowledgements'])==1
+    assert call('/api/operations/maintenance-history','GET',who={**actor,'role':'JEFE'}).status==403
     assert call('/api/operations/maintenance-plan',payload={'clear':True}).status==200
     assert call('/api/maintenance/status','GET').result['plan'] is None
     s.q('UPDATE users SET totp_secret=?,totp_last=0 WHERE id=?',(secret,user['id']))
+    with patch.object(s,'ALLOW_LEGACY_QUESTION_RECOVERY',False):
+        assert call('/api/recover',payload={'username':user['username']}).status==403
+        assert call('/api/question','GET').result['question'] is None
     recovery={'username':user['username'],'answer':'answer','code':'invalid','newPassword':'Another-password-2026!'}
     for _ in range(5): assert call('/api/recover',payload=recovery).status==400
     assert call('/api/recover',payload=recovery).status==429

@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,6 +24,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -36,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -179,16 +183,7 @@ fun HomeScreen(user: UserAccount, vm: HomeViewModel = hiltViewModel()) {
                 }
             }
         item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                KpiCard("Ventas de hoy", Money.usd(ventas), "${Money.qty(unidades)} uds.", Modifier.weight(1f), MaterialTheme.colorScheme.tertiary, icon = Icons.Outlined.PointOfSale)
-                KpiCard("Inventario", Money.usd(valorInventario), "${products.size} productos", Modifier.weight(1f), MaterialTheme.colorScheme.primary, icon = Icons.Outlined.Inventory2)
-            }
-        }
-        item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                KpiCard("Movimientos hoy", todayMovs.size.toString(), "VENTA / ENTRADA / SALIDA", Modifier.weight(1f), MaterialTheme.colorScheme.secondary, icon = Icons.Outlined.SwapHoriz)
-                KpiCard("Stock bajo", low.size.toString(), if (low.isEmpty()) "Todo cubierto" else "Requieren reposición", Modifier.weight(1f), if (low.isEmpty()) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error, icon = if (low.isEmpty()) Icons.Outlined.CheckCircle else Icons.Outlined.WarningAmber)
-            }
+            OverviewKpis(ventas, unidades, valorInventario, products.size, todayMovs.size, low.size)
         }
         item {
             // A-15: segunda copia del último ticket sin volver a Venta rápida.
@@ -258,5 +253,36 @@ fun HomeScreen(user: UserAccount, vm: HomeViewModel = hiltViewModel()) {
             listState = listState,
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
         )
+    }
+}
+
+
+private data class OverviewMetric(
+    val title: String, val value: String, val detail: String,
+    val tone: Color, val icon: ImageVector
+)
+
+/** Adaptive cards: one column for narrow/large-type phones, four for tablets. */
+@Composable
+private fun OverviewKpis(sales: Double, units: Double, inventory: Double, products: Int, movements: Int, lowStock: Int) {
+    val colors = MaterialTheme.colorScheme
+    val metrics = listOf(
+        OverviewMetric("Ventas de hoy", Money.usd(sales), "${Money.qty(units)} uds.", colors.tertiary, Icons.Outlined.PointOfSale),
+        OverviewMetric("Inventario", Money.usd(inventory), "$products productos · valor a precio de venta", colors.primary, Icons.Outlined.Inventory2),
+        OverviewMetric("Movimientos hoy", movements.toString(), "Venta / entrada / salida", colors.secondary, Icons.Outlined.SwapHoriz),
+        OverviewMetric("Stock bajo", lowStock.toString(), if (lowStock == 0) "Todo cubierto" else "Requieren reposición", if (lowStock == 0) colors.tertiary else colors.error, if (lowStock == 0) Icons.Outlined.CheckCircle else Icons.Outlined.WarningAmber)
+    )
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = dashboardColumns(maxWidth.value, fontScale)
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            metrics.chunked(columns).forEach { group ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    group.forEach { metric ->
+                        KpiCard(metric.title, metric.value, metric.detail, Modifier.weight(1f), metric.tone, icon = metric.icon)
+                    }
+                }
+            }
+        }
     }
 }

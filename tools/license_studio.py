@@ -2523,7 +2523,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             return ""
 
 
-def create_server(host="0.0.0.0", port=8777, ssl_cert=None, ssl_key=None):
+def create_server(host="127.0.0.1", port=8777, ssl_cert=None, ssl_key=None):
     """Servidor de la herramienta; si se dan certificado y llave, escucha en HTTPS con Curva Elíptica (ECDHE/ECDSA)."""
     srv = ThreadingHTTPServer((host, int(port)), StudioHandler)
     srv.daemon_threads = True
@@ -2537,7 +2537,7 @@ def create_server(host="0.0.0.0", port=8777, ssl_cert=None, ssl_key=None):
 def main():
     global WHATSAPP_DEFAULT
     p = argparse.ArgumentParser(description="Generador y control de licencias NovaGest — herramienta independiente de la Web")
-    p.add_argument("--host", default="0.0.0.0", help="Interfaz de escucha (0.0.0.0 = toda la red; 127.0.0.1 = solo esta máquina)")
+    p.add_argument("--host", default="127.0.0.1", help="Interfaz de escucha (0.0.0.0 = toda la red; 127.0.0.1 = solo esta máquina)")
     p.add_argument("--port", type=int, default=8777, help="Puerto de la herramienta (por defecto 8777)")
     p.add_argument("--data", default=None, help="Carpeta data del servidor del cliente (secreto y solicitudes)")
     p.add_argument("--whatsapp", default=None, help="Número de WhatsApp destino por defecto (solo dígitos, con código de país)")

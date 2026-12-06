@@ -797,7 +797,7 @@ function maintenanceNoticeMarkup() {
   const plan = store.maintenance?.plan;
   if (!plan || (!store.maintenance?.enabled && plan.endsAt*1000 < Date.now())) return "";
   const stamp = value => new Date(value*1000).toLocaleString("es", {timeZoneName:"short"});
-  return `<aside class="banner maintenance-plan" role="status"><b>${store.maintenance?.enabled ? "Horario estimado" : "Mantenimiento anunciado"}</b><p>${esc(plan.message)}</p><p>Inicio: ${esc(stamp(plan.startsAt))} · Fin estimado: ${esc(stamp(plan.endsAt))}</p><small>${plan.endsAt*1000 < Date.now() ? "La estimación se ha superado. Espera una nueva confirmación del Administrador." : "Horario orientativo; no activa ni finaliza automáticamente el mantenimiento. Guarda y sincroniza antes del inicio."}</small></aside>`;
+  return `<aside class="banner maintenance-plan" role="status"><b>${store.maintenance?.enabled ? "Horario estimado" : "Mantenimiento anunciado"}</b><p>${esc(plan.message)}</p><p>Inicio: ${esc(stamp(plan.startsAt))} · Fin estimado: ${esc(stamp(plan.endsAt))}</p><small>${plan.endsAt*1000 < Date.now() ? "La estimación se ha superado. Espera una nueva confirmación del Administrador." : "Horario orientativo; no activa ni finaliza automáticamente el mantenimiento. Guarda y sincroniza antes del inicio."}</small>${store.state.session && plan.noticeId ? `<p>${ui.maintenanceAckId === plan.noticeId ? `<strong>Lectura confirmada para este aviso.</strong>` : `<button type="button" class="btn ghost" data-act="maintenance-ack" data-id="${esc(plan.noticeId)}">He leído este aviso</button>`}</p>` : ""}</aside>`;
 }
 
 function loginView() {
@@ -829,12 +829,11 @@ function loginView() {
         <form class="login-card" id="loginForm">
           <div class="brand-row"><img src="./public/icon-app.png" alt="" /><div><div class="eyebrow">Acceso</div><div>NovaGest</div></div></div>
           ${ui.recover ? `
-            <div class="h2">Recuperar contraseña</div>
-            <label>Usuario<input name="username" required autocomplete="username" /></label>
-            ${ui.question ? `<p class="hint">${esc(ui.question)}</p><label>Respuesta<input name="answer" required /></label><label>Nueva contraseña<input name="newpass" type="password" required autocomplete="new-password" /></label>
-              ${ui.recNeed2fa ? `<label>Código de verificación (app autenticadora)<input name="code" inputmode="numeric" autocomplete="one-time-code" required /></label>` : ""}` : ""}
-            <button class="btn full mt16">${ui.question ? "Restablecer" : "Buscar pregunta"}</button>
-            <button type="button" class="btn ghost full mt8" data-act="back-login">Volver</button>
+            <div class="h2">Recuperación asistida</div>
+            <p>Las preguntas de seguridad ya no se utilizan para recuperar el acceso.</p>
+            <ol><li>Contacta con una persona autorizada con cuenta Administrador.</li><li>Tras verificar tu identidad por un canal acordado, puede restablecer tu contraseña desde Usuarios. Las sesiones anteriores se cierran.</li><li>Si perdiste el autenticador, utiliza un código de recuperación disponible o solicita revisión administrativa de 2FA.</li></ol>
+            <p class="hint">No envíes contraseñas ni códigos. Si no queda ningún Administrador con acceso, se requiere recuperación local supervisada; no hay un código universal de desbloqueo.</p>
+            <button type="button" class="btn ghost full mt8" data-act="back-login">Volver al acceso</button>
           ` : ui.pending2fa ? `
             <div class="h2">Verificación en dos pasos</div>
             <p class="hint">Escribe el código de 6 dígitos de tu app autenticadora (Google Authenticator, Authy…) o uno de tus códigos de recuperación.</p>
@@ -2611,6 +2610,7 @@ function operationsView() {
     <h3>Preparación y salud / reapertura</h3>
     ${data?.checklist ? `<ul><li>Copia de menos de 24 horas: ${data.checklist.backupRecent ? "Sí" : "NO"}</li><li>Última copia ensayada, con misma huella: ${data.checklist.rehearsed ? "Sí" : "NO"}</li><li>Sesiones con pendientes: ${data.checklist.pendingSessions}; sin reporte reciente: ${data.checklist.unknownSessions}</li></ul><p class="hint">${esc(data.checklist.note)}</p>` : `<p>Actualiza el centro para revisar la preparación antes de operar.</p>`}
     <details><summary>Historial persistente de alertas de salud</summary><p class="hint">Se toma una muestra cada diez minutos mientras el servidor está activo y al actualizar este centro. No envía notificaciones externas. Solo se inspecciona HTTPS local, no el certificado del proxy.</p>${(data?.events || []).map(event => `<p>${esc(timestamp(event.observed_at))} · ${event.active ? "⚠ Activa" : "✓ Sin alerta"} · ${esc(event.message)}</p>`).join("")}</details>
+    <details class="mt14"><summary>Bitácora y confirmaciones de lectura</summary><button type="button" class="btn ghost small" data-act="maintenance-history">Actualizar bitácora</button><p class="hint">El acuse confirma una acción de la cuenta, no que todos sus dispositivos estén sincronizados. La ausencia de acuse no demuestra que la persona no leyera el aviso.</p>${ui.maintenanceHistory ? `<h4>Acuses del aviso actual</h4>${ui.maintenanceHistory.acknowledgements.map(a => `<p>${esc(a.username)} · ${esc(timestamp(a.ack_at))}</p>`).join("") || "Sin acuses."}<h4>Últimas acciones</h4>${ui.maintenanceHistory.events.map(e => `<p>${esc(timestamp(e.ts))} · ${esc(e.user)} · ${esc(e.action)}<br>${esc(e.details)}</p>`).join("")}` : ""}</details>
     <h3>Doble aprobación de operaciones críticas</h3><p class="hint">Solicita desde Inventario o Copias. Otro Administrador debe aprobar aquí en 30 minutos. La aprobación solo sirve una vez y para los datos revisados. Con una sola cuenta administrativa no se pueden ejecutar estas operaciones.</p>
     ${(data?.requests || []).map(request => `<div class="card"><p><b>${esc(request.label)}</b> · solicita ${esc(request.requester)} · vence ${esc(timestamp(request.expires))}</p><code>${esc(request.id)}</code>${request.kind === "reset" ? `<p class="hint">${request.matchesCurrent === false ? "Los datos cambiaron: solicita otra revisión." : `Datos de la vista previa: ${Object.entries(request.counts || {}).map(([key,count]) => `${esc(resetLabels[key] || key)}: ${esc(count)}`).join(" · ")}`}</p>` : ""}<p>${request.approver ? `Aprobada por ${esc(request.approver)}` : "Pendiente de aprobación"}</p>${request.requester !== store.state.session?.username && !request.approver && request.matchesCurrent !== false ? `<button class="btn" data-act="critical-approve" data-id="${esc(request.id)}">Revisado: aprobar solicitud</button>` : ""}</div>`).join("")}
     <h3>Centro de dispositivos y sesiones</h3><p class="hint">Cada fila es una sesión, no necesariamente un equipo físico distinto. Versiones y pendientes son reportados por el cliente. Sin reporte reciente significa desconocido, no sincronizado. Actualiza para revisar.</p>
@@ -5739,6 +5739,15 @@ function onClick(e) {
       const input = $("#resetApproval"); if (input) input.value = r.requestId;
       toast("Solicitud creada. Otro Administrador debe aprobarla en Centro de operaciones.", "ok", false);
     });
+  }
+  else if (act === "maintenance-ack") {
+    api("/operations/acknowledge", {method:"POST",body:{noticeId:d.id}}).then(r => {
+      if (!r.ok) return toast(r.error || "No se pudo registrar el acuse.","err");
+      ui.maintenanceAckId=r.noticeId; toast("Lectura confirmada. Guarda y sincroniza antes de la pausa.","ok"); render();
+    });
+  }
+  else if (act === "maintenance-history") {
+    api("/operations/maintenance-history").then(r => { if (!r.ok) return toast(r.error || "No se pudo consultar la bitácora.","err"); ui.maintenanceHistory=r; render(); });
   }
   else if (act === "maintenance-plan-save" || act === "maintenance-plan-clear") {
     const clear = act === "maintenance-plan-clear";

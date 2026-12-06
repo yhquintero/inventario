@@ -36,7 +36,7 @@ val CyanNeon = Color(0xFF22D3EE)
 val CyanGlow = Color(0xFF9BEFF9)
 
 // Acento — esmeralda (éxito, entradas, cobrar)
-val EmeraldDeep = Color(0xFF059669)
+val EmeraldDeep = Color(0xFF047857)
 val EmeraldNeon = Color(0xFF2FE6A8)
 val MintGlow = Color(0xFF8FF5C8)
 
@@ -66,7 +66,7 @@ private val LightColors = lightColorScheme(
     onPrimary = Color.White,
     primaryContainer = Color(0xFFE9E8FF),
     onPrimaryContainer = Color(0xFF24205E),
-    secondary = Cyan,
+    secondary = CyanDeep,
     onSecondary = Color.White,
     secondaryContainer = Color(0xFFD9F6FE),
     onSecondaryContainer = Color(0xFF083344),
