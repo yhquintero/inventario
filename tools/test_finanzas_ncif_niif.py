@@ -193,7 +193,11 @@ def main() -> None:
         denied, _ = call("GET", "/api/fin/bank-references", role=role)
         denied_export, _ = call("GET", "/api/fin/bank-references/export", role=role)
         denied_reveal, _ = call("GET", "/api/fin/bank-references/00000000000000000000000000000000/reveal", role=role, ident="00000000000000000000000000000000")
-        assert denied == denied_export == denied_reveal == 403, (role, denied, denied_export, denied_reveal)
+        denied_create, _ = call("POST", "/api/fin/bank-references", {"kind": "beneficiary", "account_number": "777777777777"}, role=role)
+        denied_update, _ = call("PUT", "/api/fin/bank-references/00000000000000000000000000000000", {"kind": "beneficiary", "account_number": "777777777777"}, role=role, ident="00000000000000000000000000000000")
+        denied_delete, _ = call("DELETE", "/api/fin/bank-references/00000000000000000000000000000000", role=role, ident="00000000000000000000000000000000")
+        denied_delete_all, _ = call("DELETE", "/api/fin/bank-references", role=role)
+        assert denied == denied_export == denied_reveal == denied_create == denied_update == denied_delete == denied_delete_all == 403, (role, denied, denied_export, denied_reveal, denied_create, denied_update, denied_delete, denied_delete_all)
     imported_status, imported = call("POST", "/api/fin/bank-references/import", intercambio, role="ECONOMICO")
     assert imported_status == 200 and imported["inserted"] == {"own_card": 1, "beneficiary": 1}, imported
     encrypted_rows = server.q("SELECT payload FROM fin_bank_refs")
@@ -218,6 +222,32 @@ def main() -> None:
     bad_payload = {**intercambio, "own_accounts": [{"account_number": "not-an-account"}]}
     bad_status, _ = call("POST", "/api/fin/bank-references/import", bad_payload, role="ECONOMICO")
     assert bad_status == 400 and server.q("SELECT COUNT(*) AS n FROM fin_bank_refs", one=True)["n"] == 2
+
+    # CRUD individual: creación/duplicado/actualización/eliminación, todo cifrado y auditado.
+    manual = {"kind": "beneficiary", "display_name": "Alta manual", "account_number": "777777777777", "mobile": "5553333"}
+    created_status, created = call("POST", "/api/fin/bank-references", manual, role="ECONOMICO")
+    assert created_status == 201 and len(created["id"]) == 32, created
+    duplicate_status, _ = call("POST", "/api/fin/bank-references", manual, role="CONTADOR")
+    assert duplicate_status == 409
+    updated_body = {**manual, "display_name": "Proveedor actualizado", "account_number": "888888888888", "mobile": "5554444"}
+    updated_status, updated = call("PUT", f"/api/fin/bank-references/{created['id']}", updated_body, role="ECONOMICO", ident=created["id"])
+    assert updated_status == 200 and updated["id"] == created["id"], updated
+    updated_reveal_status, updated_reveal = call("GET", f"/api/fin/bank-references/{created['id']}/reveal", role="ECONOMICO", ident=created["id"])
+    assert updated_reveal_status == 200 and updated_reveal["account_number"] == "888888888888" and updated_reveal["display_name"] == "Proveedor actualizado"
+    update_audit = server.q("SELECT details FROM audit WHERE action='fin_banco_actualizar' ORDER BY id DESC LIMIT 1", one=True)
+    assert update_audit and created["id"] in update_audit["details"] and "888888888888" not in update_audit["details"]
+    deleted_one_status, deleted_one = call("DELETE", f"/api/fin/bank-references/{created['id']}", role="ECONOMICO", ident=created["id"])
+    assert deleted_one_status == 200 and deleted_one["id"] == created["id"]
+    assert server.q("SELECT COUNT(*) AS n FROM fin_bank_refs", one=True)["n"] == 2
+
+    # Borrado total es atómico/auditado; la importación posterior vuelve a llenar el fixture.
+    deleted_all_status, deleted_all = call("DELETE", "/api/fin/bank-references", role="ECONOMICO")
+    assert deleted_all_status == 200 and deleted_all["deleted"] == 2
+    assert server.q("SELECT COUNT(*) AS n FROM fin_bank_refs", one=True)["n"] == 0
+    delete_all_audit = server.q("SELECT details FROM audit WHERE action='fin_bancos_eliminar_todos' ORDER BY id DESC LIMIT 1", one=True)
+    assert delete_all_audit and "registros=2" == delete_all_audit["details"]
+    restored_fixture_status, restored_fixture = call("POST", "/api/fin/bank-references/import", intercambio, role="ECONOMICO")
+    assert restored_fixture_status == 200 and restored_fixture["inserted"] == {"own_card": 1, "beneficiary": 1}
 
     # 8. QR autenticado con ECDSA P-256 + verificación pública anti-phishing
     call("PUT", "/api/fin/qr", {
@@ -279,7 +309,7 @@ def main() -> None:
     restored_refs, restored_data = call("GET", "/api/fin/bank-references", role="ECONOMICO")
     assert restored_refs == 200 and len(restored_data["own_accounts"]) == 1 and len(restored_data["beneficiaries"]) == 1
 
-    print("OK — Suite Dual NCIF Cuba + NIIF/IFRS + QR ECDSA + Transfermóvil cifrado/merge/backup + RBAC")
+    print("OK — Suite Dual NCIF Cuba + NIIF/IFRS + QR ECDSA + Transfermóvil cifrado/CRUD/merge/borrado/backup + RBAC")
 
 
 if __name__ == "__main__":

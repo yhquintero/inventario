@@ -645,9 +645,17 @@
 }
 
 .fin-bank-toolbar { margin: 12px 0; }
-.fin-bank-actions { min-width: 190px; }
-.fin-bank-table { min-width: 980px; }
+.fin-bank-actions { min-width: 300px; }
+.fin-bank-table { min-width: 1120px; }
 .fin-bank-number { white-space: nowrap; }
+.fin-bank-editor {
+  margin: 12px 0 16px;
+  padding: 14px;
+  border: 1px solid var(--fq-border);
+  border-radius: 14px;
+  background: var(--fq-surface-2);
+}
+.fin-bank-editor .fin-card-head { margin-bottom: 10px; }
 .fin-copy-fallback {
   margin: 12px 0 0;
   padding: 12px;

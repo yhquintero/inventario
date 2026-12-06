@@ -123,6 +123,7 @@ const st = {
   bankRefs: { own_accounts: [], beneficiaries: [] },
   revealedBankRefs: {},
   bankRevealGeneration: 0,
+  bankEdit: null,
   invoiceReference: "",
   invoiceCopyFallback: null,
   transferPreview: null,
@@ -498,6 +499,7 @@ async function recargarDatos() {
   st.bankRevealGeneration += 1;
   st.revealedBankRefs = {};
   st.invoiceCopyFallback = null;
+  st.bankEdit = null;
   st.cargando = true;
   pintarVista();
   const q = qsRango();
@@ -1452,7 +1454,7 @@ function renderTransfermovil() {
       <td>${own ? esc(x.currency || "No indicada") : "—"}</td>
       <td>${own ? esc(x.branch || "—") : "—"}</td>
       <td class="fin-mono">${revealed ? esc(mobile || "—") : "Oculto"}</td>
-      <td>${st.canEdit ? `<div class="fin-bank-actions"><button type="button" class="fin-btn-mini" data-fin-act="${revealed ? "tm-hide" : "tm-reveal"}" data-bank-id="${esc(x.id)}" aria-label="${revealed ? "Ocultar" : "Mostrar"} número para ${esc(title)}">${revealed ? "Ocultar" : "Mostrar número"}</button>${own ? `<button type="button" class="fin-btn-mini" data-fin-act="tm-invoice" data-bank-id="${esc(x.id)}">Copiar bloque para factura</button>` : `<button type="button" class="fin-btn-mini" data-fin-act="tm-copy-number" data-bank-id="${esc(x.id)}">Copiar número</button>`}</div>` : "—"}</td>
+      <td>${st.canEdit ? `<div class="fin-bank-actions"><button type="button" class="fin-btn-mini" data-fin-act="${revealed ? "tm-hide" : "tm-reveal"}" data-bank-id="${esc(x.id)}" aria-label="${revealed ? "Ocultar" : "Mostrar"} número para ${esc(title)}" title="${revealed ? "Ocultar número" : "Mostrar número"}">${revealed ? "🙈" : "👁"}</button>${own ? `<button type="button" class="fin-btn-mini" data-fin-act="tm-invoice" data-bank-id="${esc(x.id)}" aria-label="Copiar bloque para factura de ${esc(title)}" title="Copiar bloque para factura">🧾</button>` : `<button type="button" class="fin-btn-mini" data-fin-act="tm-copy-number" data-bank-id="${esc(x.id)}" aria-label="Copiar número de ${esc(title)}" title="Copiar número">📋</button>`}<button type="button" class="fin-btn-mini" data-fin-act="tm-edit" data-bank-id="${esc(x.id)}" aria-label="Editar ${esc(title)}" title="Editar">✏️</button><button type="button" class="fin-btn-mini danger" data-fin-act="tm-delete" data-bank-id="${esc(x.id)}" aria-label="Eliminar ${esc(title)}" title="Eliminar">🗑️</button></div>` : "—"}</td>
     </tr>`;
   };
   const refsRows = [
@@ -1460,6 +1462,24 @@ function renderTransfermovil() {
     ...beneficiaries.map((x, i) => accountRow(x, false, ownAccounts.length + i + 1)),
   ].join("");
   const preview = st.transferPreview;
+  const totalRefs = ownAccounts.length + beneficiaries.length;
+  const bankEdit = st.bankEdit;
+  const editingOwn = bankEdit?.kind === "own_card";
+  const bankEditor = bankEdit ? `<section class="fin-bank-editor" aria-labelledby="finBankEditorTitle">
+    <div class="fin-card-head"><h4 class="fin-card-title" id="finBankEditorTitle">${bankEdit.id ? "✏️ Editar registro bancario" : "＋ Añadir registro bancario"}</h4><button type="button" class="fin-btn-mini" data-fin-act="tm-edit-cancel" aria-label="Cerrar edición">✕</button></div>
+    <form id="finBankRecordForm" class="fin-form-grid">
+      <label>Tipo de registro<select id="finBankRecordKind" class="fin-select" ${bankEdit.id ? "disabled" : ""}><option value="own_card" ${editingOwn ? "selected" : ""}>Cuenta propia</option><option value="beneficiary" ${!editingOwn ? "selected" : ""}>Beneficiario</option></select></label>
+      ${editingOwn ? `<label>Alias<input class="fin-input" data-bank-field="alias" maxlength="160" value="${esc(bankEdit.alias || "")}" /></label>
+        <label>Número de cuenta<input class="fin-input fin-mono" data-bank-field="account_number" inputmode="numeric" autocomplete="off" maxlength="16" pattern="[0-9]{16}" value="${esc(bankEdit.account_number || "")}" required /></label>
+        <label>Moneda<select class="fin-select" data-bank-field="currency"><option value="CUP" ${bankEdit.currency === "CUP" ? "selected" : ""}>CUP</option><option value="USD" ${bankEdit.currency === "USD" ? "selected" : ""}>USD</option><option value="MLC" ${bankEdit.currency === "MLC" ? "selected" : ""}>MLC</option><option value="EUR" ${bankEdit.currency === "EUR" ? "selected" : ""}>EUR</option></select></label>
+        <label>Sucursal<input class="fin-input" data-bank-field="branch" maxlength="40" value="${esc(bankEdit.branch || "")}" /></label>
+        <label>Móvil de notificación<input class="fin-input" data-bank-field="notification_mobile" inputmode="tel" maxlength="32" value="${esc(bankEdit.notification_mobile || "")}" /></label>` : `<label>Nombre del beneficiario<input class="fin-input" data-bank-field="display_name" maxlength="160" value="${esc(bankEdit.display_name || "")}" /></label>
+        <label>Número de cuenta<input class="fin-input fin-mono" data-bank-field="account_number" inputmode="numeric" autocomplete="off" maxlength="20" pattern="[0-9]{8,20}" value="${esc(bankEdit.account_number || "")}" required /></label>
+        <label>Móvil de contacto<input class="fin-input" data-bank-field="mobile" inputmode="tel" maxlength="32" value="${esc(bankEdit.mobile || "")}" /></label>`}
+      ${bankEdit.id ? `<p class="fin-card-sub" role="note">El número se carga mediante un revelado auditado para poder editarlo.</p>` : ""}
+      <div class="fin-hero-actions"><button type="submit" class="fin-btn emerald">💾 Guardar cambios</button><button type="button" class="fin-btn ghost" data-fin-act="tm-edit-cancel">Cancelar</button></div>
+    </form>
+  </section>` : "";
   const bankDirectory = `
     <section class="fin-bank-directory" aria-labelledby="finBankDirectoryTitle">
       <div class="fin-card-head">
@@ -1469,13 +1489,17 @@ function renderTransfermovil() {
       <p class="fin-card-sub" role="note">Cada revelado y exportación queda auditado; no se guardan números en la bitácora. El estado de revelado se conserva por cuenta mientras la vista está abierta y se borra al recargar. Al revelar se muestran también los contactos importados. NovaGest cifra los registros en el servidor y no procesa SMS, PIN, claves ni códigos.</p>
       ${st.canEdit ? `<div class="fin-bank-toolbar">
         <input id="finTransferFile" type="file" accept=".trm,.txt,.json,application/json,text/plain" hidden />
-        <button type="button" class="fin-btn" data-fin-act="tm-select">⬆ Seleccionar respaldo .TRM / JSON</button>
+        <button type="button" class="fin-btn" data-fin-act="tm-add">＋ Añadir cuenta</button>
+        <button type="button" class="fin-btn ghost" data-fin-act="tm-select">⬆ Seleccionar respaldo .TRM / JSON</button>
+        <button type="button" class="fin-btn danger" data-fin-act="tm-delete-all" ${totalRefs ? "" : "disabled"} aria-label="Eliminar todos los datos Transfermóvil" title="Eliminar todos los datos Transfermóvil">🗑️ Eliminar todos</button>
+        <button type="button" class="fin-btn ghost" data-fin-act="tm-export-trm">⬇ Exportar .TRM</button>
         <button type="button" class="fin-btn ghost" data-fin-act="tm-export">⬇ Exportar JSON privado</button>
         <button type="button" class="fin-btn ghost" data-fin-act="tm-reveal-all">👁 Mostrar todos los números</button>
         <button type="button" class="fin-btn ghost" data-fin-act="tm-hide-all">🙈 Ocultar todos</button>
-      </div>` : `<p class="fin-card-sub">Directorio oculto para este rol; solicita acceso financiero al Administrador.</p>`}
+      </div><p class="fin-card-sub">El .TRM de salida es un archivo de intercambio NovaGest con estructura JSON, no un respaldo oficial emitido por Transfermóvil.</p>` : `<p class="fin-card-sub">Directorio oculto para este rol; solicita acceso financiero al Administrador.</p>`}
       ${st.canEdit && ownAccounts.length ? `<label class="fin-inline-field">Referencia de factura (opcional)<input class="fin-input" id="finInvoiceRef" maxlength="80" value="${esc(st.invoiceReference || "")}" placeholder="Ej. Factura 104" /></label><p class="fin-card-sub">En cada cuenta propia, «Copiar bloque para factura» revela esa cuenta puntualmente, audita el acceso y copia los datos listos para pegar. No crea ni certifica una factura fiscal.</p>` : ""}
       ${preview ? `<div class="banner info mt12" role="status"><b>Vista previa — sin guardar</b><br>${preview.own_accounts.length} cuenta(s) propia(s), ${preview.beneficiaries.length} beneficiario(s); ${preview.unreadable || 0} fila(s) omitida(s).<br>Se combinarán con los datos actuales; los duplicados se conservarán sin sobrescribir.<div class="fin-hero-actions mt8"><button type="button" class="fin-btn emerald" data-fin-act="tm-import-confirm">Confirmar importación</button><button type="button" class="fin-btn ghost" data-fin-act="tm-import-cancel">Cancelar</button></div></div>` : ""}
+      ${bankEditor}
       <div class="fin-table-wrap fin-bank-table-wrap"><table class="fin-table fin-bank-table">
         <thead><tr><th>No.</th><th>ID</th><th>Tipo</th><th>Alias / beneficiario</th><th>Número de la cuenta</th><th>Moneda</th><th>Sucursal</th><th>Móvil / contacto</th><th>Acciones</th></tr></thead>
         <tbody>${refsRows || `<tr><td colspan="9" class="fin-card-sub">No hay cuentas importadas todavía.</td></tr>`}</tbody>
@@ -1882,6 +1906,54 @@ function enlazarDelegacion(root) {
 
     const act = btn.dataset.finAct;
     if (!act) return;
+    if (act === "tm-add") {
+      st.bankEdit = { kind: "own_card", alias: "", account_number: "", currency: "CUP", branch: "", notification_mobile: "", display_name: "", mobile: "" };
+      pintarVista();
+      root.querySelector("#finBankRecordForm")?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+      return;
+    }
+    if (act === "tm-edit-cancel") {
+      st.bankEdit = null;
+      pintarVista();
+      return;
+    }
+    if (act === "tm-edit") {
+      const id = btn.dataset.bankId;
+      const response = await api(`/fin/bank-references/${encodeURIComponent(id)}/reveal`);
+      if (response.error) return aviso(response.error, "err");
+      st.bankEdit = {
+        id, kind: response.kind, account_number: response.account_number || "",
+        alias: response.alias || "", currency: response.currency || "CUP", branch: response.branch || "",
+        notification_mobile: response.notification_mobile || "", display_name: response.display_name || "", mobile: response.mobile || "",
+      };
+      pintarVista();
+      return;
+    }
+    if (act === "tm-delete") {
+      const id = btn.dataset.bankId;
+      const item = [...(st.bankRefs?.own_accounts || []), ...(st.bankRefs?.beneficiaries || [])].find((x) => x.id === id);
+      if (!item) return aviso("Cuenta o beneficiario no encontrado.", "err");
+      const title = item.alias || item.display_name || "registro bancario";
+      if (!window.confirm(`¿Eliminar «${title}»? La acción quedará auditada y no se puede deshacer desde aquí.`)) return;
+      const response = await api(`/fin/bank-references/${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (response.error) return aviso(response.error, "err");
+      st.bankEdit = null;
+      await recargarDatos();
+      aviso("Registro eliminado de forma auditada.", "ok");
+      return;
+    }
+    if (act === "tm-delete-all") {
+      const count = (st.bankRefs?.own_accounts || []).length + (st.bankRefs?.beneficiaries || []).length;
+      if (!count) return aviso("No hay datos bancarios para eliminar.", "");
+      if (!window.confirm(`Se eliminarán ${count} cuenta(s) y beneficiario(s) de la base de datos. Esta acción no se puede deshacer desde el directorio. ¿Continuar?`)) return;
+      if (!window.confirm("Confirma por segunda vez el borrado de TODOS los datos de Cuentas Transfermóvil.")) return;
+      const response = await api("/fin/bank-references", { method: "DELETE" });
+      if (response.error) return aviso(response.error, "err");
+      st.bankEdit = null;
+      await recargarDatos();
+      aviso(`${response.deleted || 0} registro(s) bancario(s) eliminados de forma auditada.`, "ok");
+      return;
+    }
     if (act === "tm-hide-all") {
       st.bankRevealGeneration += 1;
       st.revealedBankRefs = {};
@@ -1982,13 +2054,16 @@ function enlazarDelegacion(root) {
       const duplicates = r.duplicates || {};
       aviso(`Importación completada: ${inserted.own_card || 0} cuenta(s), ${inserted.beneficiary || 0} beneficiario(s) nuevos; ${Object.values(duplicates).reduce((a, b) => a + b, 0)} duplicados omitidos; ${r.unreadable || 0} filas ilegibles.`, "ok");
       await recargarDatos();
-    } else if (act === "tm-export") {
-      if (!window.confirm("Se descargará un JSON con números completos de cuentas y beneficiarios. Guárdalo en un lugar privado y elimínalo de descargas cuando termine. ¿Continuar?")) return;
+    } else if (act === "tm-export" || act === "tm-export-trm") {
+      const asTrm = act === "tm-export-trm";
+      const formato = asTrm ? "un .TRM de intercambio NovaGest (JSON)" : "un JSON privado";
+      if (!window.confirm(`Se descargará ${formato} con números completos de cuentas y beneficiarios. No es un respaldo oficial de Transfermóvil. Guárdalo en un lugar privado y elimínalo de descargas cuando termine. ¿Continuar?`)) return;
       const r = await api("/fin/bank-references/export");
       if (r.error) return aviso(r.error, "err");
-      const document = { schema: "novagest.transfermovil-import.v1", source: "NovaGest", own_accounts: (r.own_accounts || []).map(({ alias, account_number, currency, branch, notification_mobile }) => ({ alias, account_number, currency, branch, notification_mobile })), beneficiaries: (r.beneficiaries || []).map(({ display_name, account_number, mobile }) => ({ display_name, account_number, mobile })) };
-      descargarLocal(`novagest-transfermovil-${todayISO()}.json`, JSON.stringify(document, null, 2));
-      aviso("JSON privado descargado. Contiene números bancarios completos.", "ok");
+      const document = { schema: "novagest.transfermovil-import.v1", source: asTrm ? "NovaGest .TRM de intercambio JSON" : "NovaGest", own_accounts: (r.own_accounts || []).map(({ alias, account_number, currency, branch, notification_mobile }) => ({ alias, account_number, currency, branch, notification_mobile })), beneficiaries: (r.beneficiaries || []).map(({ display_name, account_number, mobile }) => ({ display_name, account_number, mobile })) };
+      const extension = asTrm ? "trm" : "json";
+      descargarLocal(`novagest-transfermovil-${todayISO()}.${extension}`, JSON.stringify(document, null, 2), "application/json");
+      aviso(`${asTrm ? ".TRM de intercambio NovaGest" : "JSON privado"} descargado. Contiene números bancarios completos.`, "ok");
     } else if (act === "reload") {
       st.desde = root.querySelector("#finDesde")?.value || st.desde;
       st.hasta = root.querySelector("#finHasta")?.value || st.hasta;
@@ -2045,6 +2120,8 @@ function enlazarDelegacion(root) {
       st.cmdText = t.value;
     } else if (t.id === "finInvoiceRef") {
       st.invoiceReference = t.value.slice(0, 80);
+    } else if (t.dataset.bankField && st.bankEdit) {
+      st.bankEdit[t.dataset.bankField] = t.value;
     }
   });
 
@@ -2055,6 +2132,11 @@ function enlazarDelegacion(root) {
       t.value = "";
       if (file) parseTransfermovilFile(file).then((data) => { st.transferPreview = data; pintarVista(); })
         .catch((error) => aviso(transfermovilErrorMessage(error), "err"));
+    } else if (t.id === "finBankRecordKind" && st.bankEdit) {
+      st.bankEdit.kind = t.value;
+      pintarVista();
+    } else if (t.dataset.bankField && st.bankEdit) {
+      st.bankEdit[t.dataset.bankField] = t.value;
     } else if (t.id === "finDesde") {
       const hoy = todayISO();
       st.desde = t.value > hoy ? hoy : t.value;
@@ -2085,7 +2167,22 @@ function enlazarDelegacion(root) {
     const form = ev.target;
     const fd = Object.fromEntries(new FormData(form).entries());
 
-    if (form.id === "finSmartForm") {
+    if (form.id === "finBankRecordForm") {
+      if (!st.bankEdit) return;
+      const kind = st.bankEdit.kind;
+      const body = kind === "own_card"
+        ? { kind, alias: fd.alias || "", account_number: fd.account_number || "", currency: fd.currency || "", branch: fd.branch || "", notification_mobile: fd.notification_mobile || "" }
+        : { kind, display_name: fd.display_name || "", account_number: fd.account_number || "", mobile: fd.mobile || "" };
+      const editId = st.bankEdit.id;
+      const response = await api(editId ? `/fin/bank-references/${encodeURIComponent(editId)}` : "/fin/bank-references", {
+        method: editId ? "PUT" : "POST", body,
+      });
+      if (response.error) return aviso(response.error, "err");
+      st.bankEdit = null;
+      st.invoiceCopyFallback = null;
+      await recargarDatos();
+      aviso(editId ? "Registro bancario actualizado y auditado." : "Registro bancario añadido y cifrado.", "ok");
+    } else if (form.id === "finSmartForm") {
       const r = await api("/fin/operacion-guiada", {
         method: "POST",
         body: { ...fd, plantilla_id: st.smartSelected },
