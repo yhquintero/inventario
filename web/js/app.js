@@ -1318,7 +1318,10 @@ function homeView() {
         <div class="eyebrow">${formatDate(todayISO())} · ${esc(store.state.settings.businessName)}</div>
         <h1>${saludo}, ${esc(store.state.session.displayName.split(" ")[0])}</h1>
         <p>${t.cuadre === 0 ? "El último cuadre está perfecto. ¡Sigue así!" : "El último cuadre tiene diferencia: revísalo."} Tienes <b>${prods.length}</b> productos y <b>${low.length}</b> alertas de stock.</p>
-        <div class="row mb14"><span class="plat-chip"><i></i> Inventario · Venta · Caja · Análisis</span></div>
+        <div class="row mb14">
+          <span class="plat-chip"><i></i> Inventario · Venta · Caja · Análisis</span>
+          <span class="plat-chip dashboard-appearance-chip" title="Apariencia activa">${paletteIcon(paletaActual())} ${esc(paletteLabel(paletaActual()))} · ${esc(themeLabel(store.state.settings.theme || "system"))}</span>
+        </div>
         <div class="row">
           ${allowed("MOVEMENT_CREATE") ? `<button class="btn glow" data-act="new-movement">⇄ Registrar venta</button>` : ""}
           <button class="btn glass" data-nav="cuadre">☰ Ver cuadre</button>
@@ -1345,6 +1348,7 @@ function homeView() {
       ${allowed("CUADRE_VIEW") ? `<a href="#cuadre" data-nav="cuadre"><span class="q-ico qc-ok">☰</span><strong>Cuadre del día</strong><span class="hint">Caja, tasas y gastos</span><span class="q-go">→</span></a>` : ""}
       ${allowed("REPORTS_VIEW") ? `<a href="#analytics" data-nav="analytics"><span class="q-ico">📈</span><strong>Análisis y metas</strong><span class="hint">Ventas, utilidades y metas</span><span class="q-go">→</span></a>` : ""}
       ${allowed("CUSTOMER_VIEW") ? `<a href="#customers" data-nav="customers"><span class="q-ico qc-wa">🤝</span><strong>Clientes y fiados</strong><span class="hint">${usd(store.totalReceivable())} por cobrar</span><span class="q-go">→</span></a>` : ""}
+      ${allowed("REPORTS_FINANCIAL") ? `<a href="#finanzas" data-nav="finanzas"><span class="q-ico">🏦</span><strong>Cuentas Transfermóvil</strong><span class="hint">Abrir Finanzas · importar / exportar .TRM</span><span class="q-go">→</span></a>` : ""}
     </div>
     ${valuationMismatch ? `<div class="banner inventory-value-alert" role="alert">⚠ <strong>Los totales de valoración no coinciden.</strong> Por categoría: <b>${usd(categoryValue)}</b>; por almacén: <b>${usd(warehouseValue)}</b>; diferencia: <b>${usd(valuationDifference)}</b>. Revisa las existencias y sus almacenes.</div>` : ""}
     <section class="card dashboard-chart-card mt16" aria-labelledby="dashboardChartTitle">

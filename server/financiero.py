@@ -20,6 +20,7 @@ import math
 import os
 import re
 import sqlite3
+import uuid
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -196,6 +197,10 @@ def init_db(con: sqlite3.Connection) -> None:
     CREATE TABLE IF NOT EXISTS fin_qr(
       id INTEGER PRIMARY KEY CHECK(id=1), titular TEXT DEFAULT '', banco TEXT DEFAULT '',
       cuenta TEXT DEFAULT '', moneda TEXT DEFAULT 'USD', referencia TEXT DEFAULT '');
+    CREATE TABLE IF NOT EXISTS fin_bank_refs(
+      id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('own_card','beneficiary')),
+      payload BLOB NOT NULL, created_at INTEGER NOT NULL, created_by TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS fin_bank_refs_kind ON fin_bank_refs(kind);
     CREATE TABLE IF NOT EXISTS fin_perfil(
       id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS fin_recurrentes(
@@ -649,7 +654,8 @@ def _construir_origen_seguro(h) -> str:
     return f"{proto}://{raw_host}"
 
 
-def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, data_dir=None):
+def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, data_dir=None,
+              encrypt_bank_data=None, decrypt_bank_data=None):
     """Registra todos los endpoints `/api/fin/*` en el enrutador principal de NovaGest."""
     roles_read = set(roles)
     roles_mut = set(roles_write) if roles_write is not None else set(roles)
@@ -1950,6 +1956,100 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
                 "margen_contribucion": (m["mrr"] - m["costo_infra"]) if m["mrr"] else None,
             })
         return h.send_json(200, {"indicadores": out})
+
+    # ---------------- Directorio bancario Transfermóvil (cifrado en reposo) ----------------
+    bank_schema = "novagest.transfermovil-import.v1"
+
+    def bank_text(value, limit=160):
+        if not isinstance(value, (str, int)) or isinstance(value, bool):
+            return ""
+        return str(value).strip()[:limit]
+
+    def normalize_bank_rows(body):
+        if not isinstance(body, dict) or body.get("schema") != bank_schema:
+            raise ValueError("Formato de intercambio NovaGest no reconocido")
+        own, beneficiaries = body.get("own_accounts"), body.get("beneficiaries")
+        if not isinstance(own, list) or not isinstance(beneficiaries, list) or len(own) > 500 or len(beneficiaries) > 500:
+            raise ValueError("Colecciones bancarias inválidas o demasiado grandes")
+        records = []
+        for kind, rows in (("own_card", own), ("beneficiary", beneficiaries)):
+            for row in rows:
+                if not isinstance(row, dict):
+                    raise ValueError("Fila bancaria inválida; no se guardó ningún dato")
+                account = row.get("account_number")
+                pattern = r"\d{16}" if kind == "own_card" else r"\d{8,20}"
+                if not isinstance(account, str) or not re.fullmatch(pattern, account):
+                    raise ValueError("Número de cuenta inválido; no se guardó ningún dato")
+                if kind == "own_card":
+                    currency = bank_text(row.get("currency"), 8).upper()
+                    if currency and currency not in ("CUP", "USD", "MLC", "EUR"):
+                        raise ValueError("Moneda no reconocida; no se guardó ningún dato")
+                    payload = {"alias": bank_text(row.get("alias")), "account_number": account,
+                               "currency": currency, "branch": bank_text(row.get("branch"), 40),
+                               "notification_mobile": bank_text(row.get("notification_mobile"), 32)}
+                else:
+                    payload = {"display_name": bank_text(row.get("display_name")), "account_number": account,
+                               "mobile": bank_text(row.get("mobile"), 32)}
+                records.append((kind, payload))
+        return records
+
+    @route("GET", "/api/fin/bank-references", roles=roles_mut)
+    def fin_bank_refs_get(h, u, ident):
+        if not callable(decrypt_bank_data):
+            return h.err(503, "Almacenamiento cifrado de datos bancarios no disponible.")
+        own, beneficiaries = [], []
+        try:
+            for row in q("SELECT id,kind,payload FROM fin_bank_refs ORDER BY kind,created_at,id"):
+                payload = json.loads(decrypt_bank_data(bytes(row["payload"])).decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("Registro cifrado inválido")
+                item = {"id": row["id"], **payload}
+                (own if row["kind"] == "own_card" else beneficiaries).append(item)
+        except Exception:
+            return h.err(500, "No se pudo abrir el directorio bancario; no se devolvieron datos parciales.")
+        return h.send_json(200, {"schema": bank_schema, "own_accounts": own, "beneficiaries": beneficiaries})
+
+    @route("POST", "/api/fin/bank-references/import", roles=roles_mut)
+    def fin_bank_refs_import(h, u, ident):
+        if not callable(encrypt_bank_data) or not callable(decrypt_bank_data) or transaction is None:
+            return h.err(503, "Importación cifrada no disponible.")
+        try:
+            body = h.body()
+            records = normalize_bank_rows(body)
+            encrypted = [(kind, payload, encrypt_bank_data(json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")))
+                         for kind, payload in records]
+        except (ValueError, TypeError, UnicodeError) as exc:
+            return h.err(400, str(exc)[:180])
+        if not encrypted:
+            return h.err(400, "El archivo no contiene cuentas propias ni beneficiarios.")
+
+        def merge(cur):
+            seen = set()
+            for row in cur.execute("SELECT kind,payload FROM fin_bank_refs"):
+                data = json.loads(decrypt_bank_data(bytes(row["payload"])).decode("utf-8"))
+                seen.add((row["kind"], data.get("account_number")))
+            inserted = {"own_card": 0, "beneficiary": 0}
+            duplicates = {"own_card": 0, "beneficiary": 0}
+            for kind, payload, cipher in encrypted:
+                key = (kind, payload["account_number"])
+                if key in seen:
+                    duplicates[kind] += 1
+                    continue
+                cur.execute("INSERT INTO fin_bank_refs(id,kind,payload,created_at,created_by) VALUES(?,?,?,?,?)",
+                            (uuid.uuid4().hex, kind, sqlite3.Binary(cipher), now(), u["username"]))
+                seen.add(key)
+                inserted[kind] += 1
+            return inserted, duplicates
+
+        try:
+            inserted, duplicates = transaction(merge)
+        except Exception:
+            return h.err(500, "No se completó la importación; la transacción fue revertida.")
+        audit(u["username"], "fin_bancos_importar",
+              f"cuentas={inserted['own_card']} beneficiarios={inserted['beneficiary']} duplicados={sum(duplicates.values())}", _ip_of(h))
+        skipped_rows = body.get("unreadable", 0) if isinstance(body, dict) else 0
+        skipped_rows = max(0, min(1000, int(skipped_rows))) if isinstance(skipped_rows, int) and not isinstance(skipped_rows, bool) else 0
+        return h.send_json(200, {"ok": True, "inserted": inserted, "duplicates": duplicates, "unreadable": skipped_rows})
 
     # ---------------- QR de Cobro Autenticado con Curva Elíptica ECDSA P-256 ----------------
     @route("GET", "/api/fin/qr", roles=roles_read)

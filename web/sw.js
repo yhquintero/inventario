@@ -45,8 +45,9 @@
    v65: escapa también el tipo de costo renderizado en tablas financieras.
    v70: guarda de integridad de datos en el servidor, informe de integridad en Seguridad,
         identificadores criptográficos y defensas de navegador contra scripts inyectados.
-   v69: Nebula Quantum Financial Cockpit (NCIF Cuba + NIIF/IFRS), seguridad ECC P-256 y retiro de importador de libros personales Excel. */
-const CACHE = "novagest-v96";
+   v69: Nebula Quantum Financial Cockpit (NCIF Cuba + NIIF/IFRS), seguridad ECC P-256 y retiro de importador de libros personales Excel.
+   v97: paletas/modos globales en el Panel, acceso destacado al importador Transfermóvil y parser en el shell offline. */
+const CACHE = "novagest-v97";
 const SHELL = [
   "./js/fpa.js",
   "./access-diagnostics.html", "./css/access-diagnostics.css", "./js/access-diagnostics.js",
@@ -55,7 +56,7 @@ const SHELL = [
   "./js/csv-safe.js", "./js/monthly.js", "./js/search.js", "./js/forecast.js", "./js/margin.js", "./js/rate-chart.js",
   "./js/theme.js", "./js/analytics-ext.js", "./js/ipv.js", "./js/legal.js", "./js/consent.js",
   "./js/license.js", "./js/seed-data.js", "./js/defensas.js",
-  "./financiero.html", "./fin-pago.html", "./css/financiero.css", "./js/financiero.js", "./js/fin-pago.js",
+  "./financiero.html", "./fin-pago.html", "./css/financiero.css", "./js/financiero.js", "./js/fin-pago.js", "./js/transfermovil.js",
   "./vendor/qrcode.mjs",
   "./public/icon-app.png", "./public/icon-192.png", "./public/icon-512.png",
   "./public/fonts/inter-latin-wght-normal.woff2", "./public/fonts/inter-latin-ext-wght-normal.woff2",

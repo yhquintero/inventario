@@ -952,6 +952,23 @@ def descifrar_copia(blob: bytes) -> bytes:
     return fernet().decrypt(blob)
 
 
+def cifrar_dato_bancario(datos: bytes) -> bytes:
+    """Cifra un registro financiero sensible con clave derivada y AES-GCM autenticado."""
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    key = hashlib.sha256(b"novagest-bank-record-v1\\0" + _backup_aead_key()).digest()
+    nonce = os.urandom(12)
+    return b"NGBANK1" + nonce + AESGCM(key).encrypt(nonce, datos, b"fin-bank-record:v1")
+
+
+def descifrar_dato_bancario(blob: bytes) -> bytes:
+    """Abre solo registros NGBANK1; no hay fallback de cifrado sin autenticación."""
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    if not isinstance(blob, (bytes, bytearray)) or bytes(blob[:7]) != b"NGBANK1" or len(blob) < 35:
+        raise ValueError("Formato de registro bancario cifrado inválido")
+    key = hashlib.sha256(b"novagest-bank-record-v1\\0" + _backup_aead_key()).digest()
+    return AESGCM(key).decrypt(bytes(blob[7:19]), bytes(blob[19:]), b"fin-bank-record:v1")
+
+
 def fernet():
     from cryptography.fernet import Fernet
     key = os.environ.get("BACKUP_KEY")
@@ -979,6 +996,8 @@ def make_backup(kind="auto", user="sistema"):
         "finLines": [dict(r) for r in q("SELECT * FROM fin_lineas")],
         "finMetrics": [dict(r) for r in q("SELECT * FROM fin_metricas")],
         "finQr": [dict(r) for r in q("SELECT * FROM fin_qr")],
+        "finBankRefs": [{**dict(r), "payload": base64.b64encode(bytes(r["payload"])).decode("ascii")}
+                         for r in q("SELECT id,kind,payload,created_at,created_by FROM fin_bank_refs")],
         "finRecurring": [dict(r) for r in q("SELECT * FROM fin_recurrentes")],
         "finBudgets": [dict(r) for r in q("SELECT * FROM fin_presupuestos")],
         "finProfile": [dict(r) for r in q("SELECT * FROM fin_perfil")],
@@ -3840,6 +3859,13 @@ def restore_into(cur, data, display_name):
             [(r["periodo"], r.get("visitantes", 0), r.get("registros", 0), r.get("compras", 0), r.get("clientes_nuevos", 0), r.get("usuarios_activos", 0), r.get("gasto_marketing", 0), r.get("costo_infra", 0), r.get("mrr", 0)) for r in data.get("finMetrics", [])])
         cur.executemany("INSERT INTO fin_qr(id,titular,banco,cuenta,moneda,referencia) VALUES(?,?,?,?,?,?)",
             [(r["id"], r.get("titular", ""), r.get("banco", ""), r.get("cuenta", ""), r.get("moneda", "USD"), r.get("referencia", "")) for r in data.get("finQr", [])])
+        # Este registro ya está cifrado con la clave de datos del servidor; los respaldos
+        # anteriores que no traen la sección lo preservan en vez de borrarlo.
+        if "finBankRefs" in data:
+            cur.execute("DELETE FROM fin_bank_refs")
+            cur.executemany("INSERT INTO fin_bank_refs(id,kind,payload,created_at,created_by) VALUES(?,?,?,?,?)",
+                [(r["id"], r["kind"], sqlite3.Binary(base64.b64decode(r["payload"], validate=True)),
+                  r["created_at"], r["created_by"]) for r in data.get("finBankRefs", [])])
         cur.executemany("INSERT INTO fin_recurrentes(id,nombre,categoria,monto,moneda,frecuencia,cuenta_id,centro_id,almacen,comprobante,inicio,fin,proximo,activo,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [(r["id"], r["nombre"], r.get("categoria", ""), r["monto"], r.get("moneda", "USD"), r["frecuencia"], r.get("cuenta_id"), r.get("centro_id"), r.get("almacen", ""), r.get("comprobante", ""), r["inicio"], r.get("fin", ""), r["proximo"], r.get("activo", 1), r.get("created_at")) for r in data.get("finRecurring", [])])
         cur.executemany("INSERT INTO fin_presupuestos(id,tipo_periodo,periodo,cuenta_id,centro_id,monto,moneda) VALUES(?,?,?,?,?,?,?)",
@@ -4435,6 +4461,8 @@ financiero.registrar(
     financial_transaction,
     roles_write=ROLES_FIN_WRITE,
     data_dir=DATA,
+    encrypt_bank_data=cifrar_dato_bancario,
+    decrypt_bank_data=descifrar_dato_bancario,
 )
 
 

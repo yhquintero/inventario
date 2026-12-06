@@ -113,6 +113,14 @@ test("las fechas Desde y Hasta limitan el calendario al rango y a hoy", () => {
   assert.match(app, /id="reportTo"[^>]*min="\$\{esc\(ui\.reportFrom\)\}"[^>]*max="\$\{todayISO\(\)\}"/);
   assert.match(app, /if \(ui\.reportTo && ui\.reportTo < ui\.reportFrom\) ui\.reportTo = ui\.reportFrom/);
 });
+test("el Panel usa los tokens de la paleta en el aro, las acciones y las insignias", () => {
+  assert.match(css, /\.ring\s*\{[^}]*conic-gradient\(var\(--primary-2\)/s);
+  assert.match(css, /\.btn\.glow\s*\{[^}]*var\(--primary\)[^}]*var\(--primary-2\)/s);
+  assert.match(css, /\.hero \.plat-chip\s*\{[^}]*var\(--hero-ink\)/s);
+  assert.ok(app.includes("dashboard-appearance-chip"));
+  assert.ok(app.includes("paletteLabel(paletaActual())"));
+  assert.ok(app.includes('themeLabel(store.state.settings.theme || "system")'));
+});
 test("finanzas usa la paleta global y no conserva un selector paralelo", () => {
   const fin = readFileSync(join(root, "web/js/financiero.js"), "utf8");
   const finCss = readFileSync(join(root, "web/css/financiero.css"), "utf8");

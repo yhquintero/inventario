@@ -18,6 +18,7 @@ import { api } from "./api.js";
 import { cashScenario, budgetVariance } from "./fpa.js";
 import { can, todayISO } from "./calc.js";
 import qrcode from "../vendor/qrcode.mjs";
+import { parseTransfermovilFile, transfermovilErrorMessage } from "./transfermovil.js";
 
 export const esc = (t) =>
   String(t ?? "")
@@ -75,6 +76,15 @@ function inicioMesISO() {
   return `${todayISO().slice(0, 7)}-01`;
 }
 
+function descargarLocal(nombre, texto, tipo = "application/json") {
+  const url = URL.createObjectURL(new Blob([texto], { type: `${tipo};charset=utf-8` }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = nombre;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 const st = {
   root: null,
   tab: "cockpit",
@@ -109,6 +119,8 @@ const st = {
   indicadores: [],
   qr: null,
   qrPago: null,
+  bankRefs: { own_accounts: [], beneficiaries: [] },
+  transferPreview: null,
   // Estado interactivo del usuario
   smartSelected: "venta_contado",
   smartPreview: null,
@@ -482,7 +494,7 @@ async function recargarDatos() {
   pintarVista();
   const q = qsRango();
   try {
-    const [meRes, dossier, cuentasRes, centrosRes, plantRes, asientosRes, ratiosRes, peRes, fondoRes, presRes, recRes, pronRes, antRes, balRes, qrRes, metRes, indRes] =
+    const [meRes, dossier, cuentasRes, centrosRes, plantRes, asientosRes, ratiosRes, peRes, fondoRes, presRes, recRes, pronRes, antRes, balRes, qrRes, metRes, indRes, bankRes] =
       await Promise.all([
         api("/me").catch(() => null),
         api(`/fin/estados-completos?${q}`),
@@ -501,6 +513,7 @@ async function recargarDatos() {
         api("/fin/qr"),
         api("/fin/metricas"),
         api("/fin/indicadores"),
+        api("/fin/bank-references"),
       ]);
     const rol = meRes?.user?.role || st.userRole || "ADMINISTRADOR";
     st.userRole = rol;
@@ -519,6 +532,7 @@ async function recargarDatos() {
     st.antiguedad = antRes && !antRes.error ? antRes : null;
     st.balanza = balRes && !balRes.error ? balRes : null;
     st.qr = qrRes?.config || qrRes || {};
+    st.bankRefs = { own_accounts: bankRes?.own_accounts || [], beneficiaries: bankRes?.beneficiaries || [] };
     st.metricas = metRes?.metricas || [];
     st.indicadores = indRes?.indicadores || [];
     if (st.dossier?.perfil?.tasa_operativa) {
@@ -1414,6 +1428,14 @@ function renderLibroDiario() {
 
 function renderCatalogoYQr() {
   const cfg = st.qr || {};
+  const ownAccounts = st.bankRefs?.own_accounts || [];
+  const beneficiaries = st.bankRefs?.beneficiaries || [];
+  const maskAccount = (value) => `•••• ${String(value || "").slice(-4)}`;
+  const refsRows = [
+    ...ownAccounts.map((x) => `<li><b>${esc(x.alias || "Cuenta propia")}</b> · ${esc(maskAccount(x.account_number))} · ${esc(x.currency || "moneda sin indicar")}</li>`),
+    ...beneficiaries.map((x) => `<li><b>${esc(x.display_name || "Beneficiario")}</b> · ${esc(maskAccount(x.account_number))}</li>`),
+  ].join("");
+  const preview = st.transferPreview;
   return `
     <div class="fin-grid-2">
       <section class="fin-glass-card">
@@ -1493,6 +1515,25 @@ function renderCatalogoYQr() {
           </div>` : ""}
       </section>
     </div>
+
+    <section class="fin-glass-card">
+      <div class="fin-card-head">
+        <div><h3 class="fin-card-title">🏦 Cuentas Transfermóvil · Importar / Exportar</h3>
+          <span class="fin-card-sub">${ownAccounts.length} cuenta(s) propia(s) · ${beneficiaries.length} beneficiario(s). Números ocultos; solo se muestran los últimos 4 dígitos.</span></div>
+      </div>
+      <p class="fin-card-sub" role="note">El archivo se procesa en este navegador y no se envía hasta confirmar. Se importan solo cuentas y beneficiarios reconocidos; no SMS/historial, PIN, claves ni códigos. Al confirmar, NovaGest cifra los registros en el servidor configurado. La exportación JSON contiene números completos: guárdala de forma privada.</p>
+      ${st.canEdit ? `<div class="fin-hero-actions">
+        <input id="finTransferFile" type="file" accept=".trm,.txt,.json,application/json,text/plain" hidden />
+        <button type="button" class="fin-btn" data-fin-act="tm-select">⬆ Seleccionar respaldo .TRM / JSON</button>
+        <button type="button" class="fin-btn ghost" data-fin-act="tm-export">⬇ Exportar JSON privado</button>
+      </div>` : `<p class="fin-card-sub">Directorio oculto para este rol; solicita acceso a Administrador / Económico / Contador.</p>`}
+      ${preview ? `<div class="banner info mt12" role="status">
+        <b>Vista previa — sin guardar</b><br>${preview.own_accounts.length} cuenta(s) propia(s), ${preview.beneficiaries.length} beneficiario(s); ${preview.unreadable || 0} fila(s) omitida(s).<br>
+        Se combinarán con los datos actuales; los duplicados se conservarán sin sobrescribir. ¿Importar ahora?
+        <div class="fin-hero-actions mt8"><button type="button" class="fin-btn emerald" data-fin-act="tm-import-confirm">Confirmar importación</button><button type="button" class="fin-btn ghost" data-fin-act="tm-import-cancel">Cancelar</button></div>
+      </div>` : ""}
+      <ul class="fin-card-sub">${refsRows || "<li>No hay cuentas importadas todavía.</li>"}</ul>
+    </section>
   `;
 }
 
@@ -1784,7 +1825,29 @@ function enlazarDelegacion(root) {
 
     const act = btn.dataset.finAct;
     if (!act) return;
-    if (act === "reload") {
+    if (act === "tm-select") {
+      root.querySelector("#finTransferFile")?.click();
+    } else if (act === "tm-import-cancel") {
+      st.transferPreview = null;
+      pintarVista();
+    } else if (act === "tm-import-confirm") {
+      const imported = st.transferPreview;
+      if (!imported) return;
+      const r = await api("/fin/bank-references/import", { method: "POST", body: imported, timeout: 60000 });
+      if (r.error) return aviso(r.error, "err");
+      st.transferPreview = null;
+      const inserted = r.inserted || {};
+      const duplicates = r.duplicates || {};
+      aviso(`Importación completada: ${inserted.own_card || 0} cuenta(s), ${inserted.beneficiary || 0} beneficiario(s) nuevos; ${Object.values(duplicates).reduce((a, b) => a + b, 0)} duplicados omitidos; ${r.unreadable || 0} filas ilegibles.`, "ok");
+      await recargarDatos();
+    } else if (act === "tm-export") {
+      if (!window.confirm("Se descargará un JSON con números completos de cuentas y beneficiarios. Guárdalo en un lugar privado y elimínalo de descargas cuando termine. ¿Continuar?")) return;
+      const r = await api("/fin/bank-references");
+      if (r.error) return aviso(r.error, "err");
+      const document = { schema: "novagest.transfermovil-import.v1", source: "NovaGest", own_accounts: (r.own_accounts || []).map(({ alias, account_number, currency, branch, notification_mobile }) => ({ alias, account_number, currency, branch, notification_mobile })), beneficiaries: (r.beneficiaries || []).map(({ display_name, account_number, mobile }) => ({ display_name, account_number, mobile })) };
+      descargarLocal(`novagest-transfermovil-${todayISO()}.json`, JSON.stringify(document, null, 2));
+      aviso("JSON privado descargado. Contiene números bancarios completos.", "ok");
+    } else if (act === "reload") {
       st.desde = root.querySelector("#finDesde")?.value || st.desde;
       st.hasta = root.querySelector("#finHasta")?.value || st.hasta;
       st.centro = root.querySelector("#finCentro")?.value || "";
@@ -1843,7 +1906,12 @@ function enlazarDelegacion(root) {
 
   root.addEventListener("change", (ev) => {
     const t = ev.target;
-    if (t.id === "finDesde") {
+    if (t.id === "finTransferFile") {
+      const file = t.files?.[0];
+      t.value = "";
+      if (file) parseTransfermovilFile(file).then((data) => { st.transferPreview = data; pintarVista(); })
+        .catch((error) => aviso(transfermovilErrorMessage(error), "err"));
+    } else if (t.id === "finDesde") {
       const hoy = todayISO();
       st.desde = t.value > hoy ? hoy : t.value;
       if (st.hasta && st.desde > st.hasta) st.hasta = st.desde;
