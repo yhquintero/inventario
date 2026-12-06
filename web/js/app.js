@@ -1,3 +1,4 @@
+import { mountCoach, clearCoach } from "./coach.js";
 import { monitorBoot } from "./boot-diagnostics.js";
 import { store, warehouseIcon, warehouseProvince, WAREHOUSE_ICON_OPTIONS, CUBA_PROVINCES, TOTAL_MUNICIPIOS } from "./store.js";
 import { api, setLicenseErrorHandler } from "./api.js";
@@ -4335,6 +4336,7 @@ function hydrateStyles(root = document) {
 }
 
 function render() {
+  clearCoach();
   rememberSidebarScroll();
   applyTheme();
   pintarKiosco();
@@ -4394,6 +4396,7 @@ function render() {
     if (el) { el.focus(); try { if (selStart != null) el.setSelectionRange(selStart, selEnd); } catch {} }
   }
   applyTips(app);
+  mountCoach(role(), navTo);
   if (ui._lastRoute !== ui.route) { ui._lastRoute = ui.route; animateCounters(app); $(".content")?.classList.add("enter"); }
   // W-09: al cerrar un diálogo, el foco vuelve a quien lo abrió.
   if (ui._hadModal && !ui.modal) {

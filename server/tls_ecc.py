@@ -52,10 +52,7 @@ CURVAS_SOPORTADAS = {
 CIPHERS_ECDHE_AEAD = (
     "ECDHE-ECDSA-AES256-GCM-SHA384:"
     "ECDHE-ECDSA-CHACHA20-POLY1305:"
-    "ECDHE-ECDSA-AES128-GCM-SHA256:"
-    "ECDHE-RSA-AES256-GCM-SHA384:"
-    "ECDHE-RSA-CHACHA20-POLY1305:"
-    "ECDHE-RSA-AES128-GCM-SHA256"
+    "ECDHE-ECDSA-AES128-GCM-SHA256"
 )
 
 GRUPOS_ECDHE = "X25519:secp384r1:prime256v1"
@@ -112,6 +109,17 @@ def inspect_tls_cert(cert_path: str | Path) -> dict[str, Any]:
 
 def create_ecc_ssl_context(cert_path: str | Path, key_path: str | Path) -> ssl.SSLContext:
     """Construye un contexto TLS endurecido con prioridad para ECDHE + ECDSA + AEAD."""
+    if not HAS_CRYPTOGRAPHY:
+        raise RuntimeError("HTTPS ECC requiere cryptography; no se permite degradación silenciosa")
+    cert = x509.load_pem_x509_certificate(Path(cert_path).read_bytes())
+    pub = cert.public_key()
+    if not isinstance(pub, ec.EllipticCurvePublicKey) or pub.curve.name not in ("secp256r1", "secp384r1"):
+        raise ValueError("HTTPS requiere certificado ECC ECDSA P-256 o P-384; renueve el certificado")
+    now = dt.datetime.now(dt.timezone.utc)
+    start = getattr(cert, "not_valid_before_utc", None) or cert.not_valid_before.replace(tzinfo=dt.timezone.utc)
+    end = getattr(cert, "not_valid_after_utc", None) or cert.not_valid_after.replace(tzinfo=dt.timezone.utc)
+    if not start <= now < end:
+        raise ValueError("Certificado HTTPS caducado o todavía no válido")
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     # Opciones de endurecimiento contra compresión (CRIME), reutilización de clave efímera y preferencia del servidor.
@@ -119,10 +127,7 @@ def create_ecc_ssl_context(cert_path: str | Path, key_path: str | Path) -> ssl.S
         opt = getattr(ssl, opt_name, 0)
         if opt:
             ctx.options |= opt
-    try:
-        ctx.set_ciphers(CIPHERS_ECDHE_AEAD)
-    except ssl.SSLError:
-        pass
+    ctx.set_ciphers(CIPHERS_ECDHE_AEAD)
     # Configura grupos de curvas elípticas modernas (X25519 + NIST P-384 + NIST P-256).
     if hasattr(ctx, "set_groups"):
         try:

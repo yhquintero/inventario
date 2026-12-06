@@ -1286,3 +1286,13 @@ html[data-texto="grande"] body, html[data-texto="muy-grande"] body { zoom: var(-
 .role-catalog summary { color: var(--primary); font-size: 12px; font-weight: 700; cursor: pointer; }
 .role-catalog ul { display: grid; gap: 7px; padding-left: 19px; color: var(--muted); font-size: 11.5px; line-height: 1.5; }
 .role-catalog li b { color: var(--ink); }
+
+/* Tutor editorial, no modal: teclado y navegación permanecen disponibles. */
+.ng-coach { position:fixed; right:16px; bottom:84px; z-index:90; max-width:min(390px, calc(100vw - 32px)); background:var(--surface, #171d37); color:var(--ink, #f1f5ff); border:1px solid #6685b5; border-radius:16px; box-shadow:0 12px 40px #0005; }
+.ng-coach summary { padding:14px 18px; cursor:pointer; font-weight:700; }
+.ng-coach section { padding:0 18px 18px; max-height:60vh; overflow:auto; }
+.ng-coach input { width:100%; margin:8px 0; }
+.ng-coach button { margin:4px; white-space:normal; }
+.ng-coach li { margin-bottom:10px; }
+.ng-coach :focus-visible { outline:3px solid #22d3ee; outline-offset:3px; }
+@media print { .ng-coach { display:none; } }

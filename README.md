@@ -27,7 +27,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/assets/novagest-hero.png" width="100%" alt="NovaGest: inventario, venta y caja en una misma aplicación, con capturas del Panel Web y Venta rápida" />
+  <img src="docs/assets/novagest-evolution.svg" width="100%" alt="NovaGest: mapa del ecosistema actual, HTTPS ECC, finanzas duales y tutor guiado" />
 </p>
 
 > [!TIP]
@@ -40,6 +40,12 @@
 > **NovaGest es software propietario.** El código es visible en GitHub, pero usarlo en un negocio, copiarlo, modificarlo o distribuirlo requiere una **licencia de uso** del titular. Consulta [LICENSE](LICENSE) y la sección [Licencia](#-licencia).
 
 ---
+
+## Actualización técnica y experiencia guiada
+
+[Investigación y plan de mejora — diciembre de 2026](docs/INVESTIGACION_TOP1_2026-12.md) · [Política HTTPS ECC](docs/HTTPS_ECC.md)
+
+El tutor Web ofrece guías según permisos, búsqueda de ayuda y lectura opcional con voces locales. No ejecuta operaciones ni sustituye la autorización del servidor.
 
 ## 🧭 Resumen
 
@@ -57,10 +63,10 @@ equipo trabajando sobre el **mismo estado**, con roles, auditoría encadenada, l
 | **Cómo está hecho** | Python 3.10+ (servidor y API) · SQLite WAL (datos) · Web PWA sin compilación · Kotlin + Jetpack Compose API 36 (Android) · `cryptography` (licencias y copias) |
 | **Dónde corre** | Servidor propio: Windows, Linux, macOS o Docker. Sin dependencia de la nube |
 | **Cómo se usa** | Navegador instalable (Web), app Android con sincronización, o modo local en el teléfono |
-| **Estado** | Edición **Nebula v1.1.0** estable · integración continua en verde (SAST, Web, servidor y Android) |
-| **Modelo** | Software propietario con **licencia de uso** firmada (HMAC-SHA256) y plazos de 1 día a permanente |
+| **Estado** | Edición **Nebula v1.1.0** · consulta el estado actual en la insignia de CI |
+| **Modelo** | Software propietario con **licencia de uso** firmada (ECDSA P-256 NG2 disponible; HMAC heredado compatible) y plazos de 1 día a permanente |
 
-> 📊 **Tus datos mandan.** Los libros de Excel son solo fuentes de importación y referencia: la aplicación nunca importa ni sustituye datos operativos sin mostrarte una **vista previa** y recibir tu confirmación. Una instalación nueva puede arrancar con la semilla incluida en el proyecto.
+> 📊 **Tus datos mandan.** La instalación incluye una semilla limpia; los importadores Excel heredados se retiraron. Revisa siempre los cambios antes de aplicarlos y conserva copias verificadas.
 
 ---
 
@@ -535,6 +541,6 @@ Las mejoras y correcciones de cada versión están en [CHANGELOG.md](CHANGELOG.m
 
 <div align="center">
 
-<sub><b>NovaGest</b> · Gestiona. Crece. Avanza. · © 2026 yhquintero · <a href="#novagest">Volver arriba ↑</a></sub>
+<sub><b>NovaGest</b> · Gestiona. Crece. Avanza. · © 2026 yhquintero · <a href="#novagest" title="Volver arriba" aria-label="Volver arriba">↑</a></sub>
 
 </div>
