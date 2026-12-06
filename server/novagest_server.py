@@ -226,7 +226,18 @@ _lock = threading.RLock()
 def db():
     con = sqlite3.connect(DB_PATH, timeout=10, check_same_thread=False)
     con.row_factory = sqlite3.Row
-    con.execute("PRAGMA journal_mode=WAL")
+    # Varios procesos de la misma instalación (servidor, consola, copias) abren
+    # la base a la vez. `journal_mode` es una escritura de cabecera: si todos la
+    # piden a la vez al arrancar, uno recibe «database is locked» aunque el modo
+    # ya esté puesto. Solo se cambia si de verdad no está en WAL, y se tolera que
+    # otro proceso lo esté cambiando en ese instante: el modo es del fichero, no
+    # de la conexión, así que el siguiente arranque lo encontrará hecho.
+    try:
+        modo = con.execute("PRAGMA journal_mode").fetchone()[0]
+        if str(modo).lower() != "wal":
+            con.execute("PRAGMA journal_mode=WAL")
+    except sqlite3.OperationalError:
+        pass
     con.execute("PRAGMA foreign_keys=ON")
     return con
 
