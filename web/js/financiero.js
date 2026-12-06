@@ -122,6 +122,7 @@ const st = {
   qrPago: null,
   bankRefs: { own_accounts: [], beneficiaries: [] },
   revealedBankRefs: {},
+  bankRevealGeneration: 0,
   invoiceReference: "",
   invoiceCopyFallback: null,
   transferPreview: null,
@@ -494,6 +495,9 @@ function qsRango() {
 }
 
 async function recargarDatos() {
+  st.bankRevealGeneration += 1;
+  st.revealedBankRefs = {};
+  st.invoiceCopyFallback = null;
   st.cargando = true;
   pintarVista();
   const q = qsRango();
@@ -1462,11 +1466,13 @@ function renderTransfermovil() {
         <div><h3 class="fin-card-title" id="finBankDirectoryTitle">🏦 Cuentas Transfermóvil · Importar / Exportar</h3>
           <span class="fin-card-sub">${ownAccounts.length} cuenta(s) propia(s) · ${beneficiaries.length} beneficiario(s). Números ocultos por defecto.</span></div>
       </div>
-      <p class="fin-card-sub" role="note">Cada revelado y exportación queda auditado; no se guardan números en la bitácora. Al revelar se muestran también los contactos importados. NovaGest cifra los registros en el servidor y no procesa SMS, PIN, claves ni códigos.</p>
+      <p class="fin-card-sub" role="note">Cada revelado y exportación queda auditado; no se guardan números en la bitácora. El estado de revelado se conserva por cuenta mientras la vista está abierta y se borra al recargar. Al revelar se muestran también los contactos importados. NovaGest cifra los registros en el servidor y no procesa SMS, PIN, claves ni códigos.</p>
       ${st.canEdit ? `<div class="fin-bank-toolbar">
         <input id="finTransferFile" type="file" accept=".trm,.txt,.json,application/json,text/plain" hidden />
         <button type="button" class="fin-btn" data-fin-act="tm-select">⬆ Seleccionar respaldo .TRM / JSON</button>
         <button type="button" class="fin-btn ghost" data-fin-act="tm-export">⬇ Exportar JSON privado</button>
+        <button type="button" class="fin-btn ghost" data-fin-act="tm-reveal-all">👁 Mostrar todos los números</button>
+        <button type="button" class="fin-btn ghost" data-fin-act="tm-hide-all">🙈 Ocultar todos</button>
       </div>` : `<p class="fin-card-sub">Directorio oculto para este rol; solicita acceso financiero al Administrador.</p>`}
       ${st.canEdit && ownAccounts.length ? `<label class="fin-inline-field">Referencia de factura (opcional)<input class="fin-input" id="finInvoiceRef" maxlength="80" value="${esc(st.invoiceReference || "")}" placeholder="Ej. Factura 104" /></label><p class="fin-card-sub">En cada cuenta propia, «Copiar bloque para factura» revela esa cuenta puntualmente, audita el acceso y copia los datos listos para pegar. No crea ni certifica una factura fiscal.</p>` : ""}
       ${preview ? `<div class="banner info mt12" role="status"><b>Vista previa — sin guardar</b><br>${preview.own_accounts.length} cuenta(s) propia(s), ${preview.beneficiaries.length} beneficiario(s); ${preview.unreadable || 0} fila(s) omitida(s).<br>Se combinarán con los datos actuales; los duplicados se conservarán sin sobrescribir.<div class="fin-hero-actions mt8"><button type="button" class="fin-btn emerald" data-fin-act="tm-import-confirm">Confirmar importación</button><button type="button" class="fin-btn ghost" data-fin-act="tm-import-cancel">Cancelar</button></div></div>` : ""}
@@ -1876,7 +1882,46 @@ function enlazarDelegacion(root) {
 
     const act = btn.dataset.finAct;
     if (!act) return;
+    if (act === "tm-hide-all") {
+      st.bankRevealGeneration += 1;
+      st.revealedBankRefs = {};
+      st.invoiceCopyFallback = null;
+      pintarVista();
+      aviso("Todos los números quedaron ocultos.", "ok");
+      return;
+    }
+    if (act === "tm-reveal-all") {
+      const refs = [...(st.bankRefs?.own_accounts || []), ...(st.bankRefs?.beneficiaries || [])];
+      if (!refs.length) return aviso("No hay cuentas ni beneficiarios para mostrar.", "");
+      const pending = refs.filter((x) => !st.revealedBankRefs?.[x.id]);
+      if (!pending.length) return aviso("Todos los números ya están revelados.", "ok");
+      if (!window.confirm(`Se mostrarán ${pending.length} número(s) completo(s). Cada cuenta se revelará y auditará individualmente. ¿Continuar?`)) return;
+      const generation = ++st.bankRevealGeneration;
+      let revealedCount = 0;
+      let failedCount = 0;
+      for (let i = 0; i < pending.length; i += 8) {
+        if (generation !== st.bankRevealGeneration) return;
+        const batch = pending.slice(i, i + 8);
+        await Promise.all(batch.map(async (x) => {
+          const response = await api(`/fin/bank-references/${encodeURIComponent(x.id)}/reveal`);
+          if (generation !== st.bankRevealGeneration) return;
+          if (response.error || (!response.account_number && !response.mobile)) {
+            failedCount += 1;
+            return;
+          }
+          st.revealedBankRefs[x.id] = response;
+          revealedCount += 1;
+        }));
+      }
+      if (generation !== st.bankRevealGeneration) return;
+      st.invoiceCopyFallback = null;
+      pintarVista();
+      const summary = `${revealedCount} número(s) revelado(s) y guardados por cuenta${failedCount ? `; ${failedCount} no se pudieron mostrar` : ""}. Ocúltalos al terminar.`;
+      aviso(summary, failedCount ? "" : "ok");
+      return;
+    }
     if (act === "tm-hide") {
+      st.bankRevealGeneration += 1;
       delete st.revealedBankRefs[btn.dataset.bankId];
       if (st.invoiceCopyFallback?.id === btn.dataset.bankId) st.invoiceCopyFallback = null;
       pintarVista();

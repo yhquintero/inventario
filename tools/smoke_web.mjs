@@ -221,6 +221,11 @@ test("Transfermóvil tiene pestaña propia junto a Cuentas & Cobro QR ECC", () =
   assert.match(finance, /Copiar bloque para factura/);
   assert.match(finance, /No crea ni certifica una factura fiscal/);
   assert.match(finance, /\["tm-reveal", "tm-invoice", "tm-copy-number"\]/, "cada acción debe pasar por el revelado auditado");
+  assert.match(transfer, /data-fin-act="tm-reveal-all"/);
+  assert.match(transfer, /data-fin-act="tm-hide-all"/);
+  assert.match(finance, /st\.revealedBankRefs\[x\.id\] = response/, "el estado del número revelado se conserva por ID");
+  assert.match(finance, /st\.revealedBankRefs = \{\}/, "ocultar todos o recargar debe borrar el estado de revelado");
+  assert.match(finance, /bankRevealGeneration/, "ocultar todos debe cancelar un revelado masivo pendiente");
   assert.match(finance, /\.filter\(Boolean\)\.join\("\\n"\)/, "el bloque copiado debe usar saltos de línea reales");
   assert.match(finance, /Número completo revelado/);
   const server = readFileSync(join(root, "server/novagest_server.py"), "utf8");
