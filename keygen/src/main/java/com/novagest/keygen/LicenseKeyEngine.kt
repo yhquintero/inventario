@@ -1,6 +1,9 @@
 package com.novagest.keygen
 
 import java.math.BigInteger
+import java.security.AlgorithmParameters
+import java.security.interfaces.ECKey
+import java.security.spec.ECParameterSpec
 import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.KeyPairGenerator
@@ -113,6 +116,18 @@ object LicenseKeyEngine {
         return "$b64.${sign(b64, secret)}"
     }
 
+    /** Reject any curve other than the exact P-256 parameters, not just a 256-bit key. */
+    private fun requireP256(key: java.security.Key) {
+        val actual = (key as? ECKey)?.params ?: error("Se requiere una clave EC P-256.")
+        val parameters = AlgorithmParameters.getInstance("EC")
+        parameters.init(ECGenParameterSpec("secp256r1"))
+        val expected = parameters.getParameterSpec(ECParameterSpec::class.java)
+        require(actual.curve == expected.curve && actual.generator == expected.generator &&
+            actual.order == expected.order && actual.cofactor == expected.cofactor) {
+            "La autoridad de firma debe usar exclusivamente P-256."
+        }
+    }
+
     /** Genera un nuevo par de claves ECDSA P-256 (secp256r1) para firmar licencias `NG2-`. */
     fun newEccKeyPair(): KeyPair {
         val kpg = KeyPairGenerator.getInstance("EC")
@@ -123,17 +138,18 @@ object LicenseKeyEngine {
     fun parsePrivateKeyPem(pem: String): PrivateKey {
         val body = pem.lines().filterNot { it.startsWith("-----") }.joinToString("").trim()
         val der = Base64.getDecoder().decode(body)
-        return KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(der))
+        return KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(der)).also { requireP256(it) }
     }
 
     fun parsePublicKeyPem(pem: String): PublicKey {
         val body = pem.lines().filterNot { it.startsWith("-----") }.joinToString("").trim()
         val der = Base64.getDecoder().decode(body)
-        return KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(der))
+        return KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(der)).also { requireP256(it) }
     }
 
     /** Emite una licencia asimétrica `NG2-` firmada con ECDSA P-256 (IEEE P1363 `r||s` 64 bytes). */
     fun createEccKey(payload: LicensePayload, privateKey: PrivateKey): String {
+        requireP256(privateKey)
         val b64 = b64url(payload.toJson(version = 2, sigAlg = "ECDSA-P256").toByteArray(Charsets.UTF_8))
         val signer = Signature.getInstance("SHA256withECDSA")
         signer.initSign(privateKey, random)
@@ -144,6 +160,7 @@ object LicenseKeyEngine {
 
     /** Verifica una clave `NG2-` usando únicamente la clave pública ECDSA P-256. */
     fun verifyEcc(rawKey: String, publicKey: PublicKey): Result<LicensePayload> = runCatching {
+        requireP256(publicKey)
         var t = rawKey.filterNot { it.isWhitespace() }
         require(t.startsWith("NG2-", ignoreCase = true)) { "Se esperaba prefijo NG2- para verificación ECC." }
         t = t.substring(4)

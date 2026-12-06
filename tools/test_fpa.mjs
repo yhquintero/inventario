@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import {cashScenario,budgetVariance} from '../web/js/fpa.js';
+assert.deepEqual(budgetVariance(10,0),{difference:10,percent:null});
+assert.equal(budgetVariance(null,10),null);
+assert.equal(cashScenario({}),null);
+const f={saldo_inicial:100,periodos:Array.from({length:13},(_,i)=>({desde:String(i),hasta:String(i),cobros_fiados:10,gastos_recurrentes:5}))};
+const frozen=JSON.stringify(f),rows=cashScenario(f);
+assert.equal(rows.length,13);assert.equal(rows.at(-1).closing,165);
+for(const r of rows) assert.equal(r.closing,r.opening+r.receipts-r.payments);
+assert.equal(cashScenario(f,.8,1.1).at(-1).closing,132.5);
+assert.equal(JSON.stringify(f),frozen);
+assert.equal(cashScenario({...f,periodos:[{cobros_fiados:null,gastos_recurrentes:1}]}),null);
+console.log('OK — 13-week cash scenarios, reconciliation identity, missing data, zero budget and immutability');

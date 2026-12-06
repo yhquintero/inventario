@@ -4479,7 +4479,7 @@ function render() {
       if (first && first !== ae) first.focus?.();
     }
   }
-  if (!tourSeen() && !ui.modal && !document.querySelector(".tour") && innerWidth > 860) setTimeout(startTour, 400);
+  if (!tourSeen() && !ui.modal && !document.querySelector(".tour") && innerWidth > 860) setTimeout(() => { if (!tourSeen() && !ui.modal && !store.maintenance?.enabled && ui.route !== "operations" && !document.querySelector(".tour")) startTour(); }, 400);
   maybeNotifyAlerts();
 }
 

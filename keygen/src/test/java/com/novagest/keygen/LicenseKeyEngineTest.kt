@@ -15,6 +15,15 @@ import org.junit.Test
  */
 class LicenseKeyEngineTest {
 
+    @Test
+    fun `rechaza firma con curva P384`() {
+        val generator = java.security.KeyPairGenerator.getInstance("EC")
+        generator.initialize(java.security.spec.ECGenParameterSpec("secp384r1"))
+        val pair = generator.generateKeyPair()
+        assertTrue(runCatching { LicenseKeyEngine.createEccKey(payload, pair.private) }.isFailure)
+        assertTrue(LicenseKeyEngine.verifyEcc("NG2-invalid.invalid", pair.public).isFailure)
+    }
+
     private val secret = "7A_hAJy7O13CUCP1CZM5FBJNgxmAOaBGzlo6pS4RhvU="
 
     private val payload = LicensePayload(

@@ -1418,7 +1418,7 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
             semanas = int(p.get("semanas", 4))
         except ValueError:
             semanas = 4
-        semanas = max(4, min(12, semanas))
+        semanas = max(4, min(13, semanas))
         hoy = date.today()
         efectivo = q(
             "SELECT COALESCE(SUM(CASE WHEN c.saldo_normal='DEUDOR' THEN l.debe-l.haber ELSE l.haber-l.debe END),0) saldo "
