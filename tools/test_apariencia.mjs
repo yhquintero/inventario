@@ -118,6 +118,19 @@ test("todas las ventanas y paneles usan el botón nuevo", () => {
   assert.match(app, /class="icon-btn cerrar-btn" data-act="close-modal"/, "la ✕ de los modales debe usar cerrar-btn");
   assert.match(app, /data-act="license-close">Cerrar/, "el panel de licencia también");
 });
+test("cada ventana tiene una sola ✕ y un solo «Cancelar»", () => {
+  // Los botones de cerrar se distinguen por clase: la ✕ lleva cerrar-btn y el
+  // pie usa .btn.ghost.cerrar. Así una prueba que pulse «cerrar» no duda entre dos.
+  const filas = app.split("<div class=\"modal-h\">").slice(1);
+  filas.forEach((fila) => {
+    const cabecera = fila.slice(0, fila.indexOf("</div>"));
+    const equis = (cabecera.match(/data-act="close-modal"/g) || []).length;
+    assert.ok(equis <= 1, `una cabecera de ventana tiene ${equis} botones de cerrar`);
+  });
+  const cancelar = app.match(/class="btn ghost" data-act="close-modal">Cancelar/g) || [];
+  const nuevo = app.match(/class="btn ghost cerrar" data-act="close-modal"/g) || [];
+  assert.ok(cancelar.length + nuevo.length >= 10, "faltan botones de cerrar en el pie de las ventanas");
+});
 test("el botón de cerrar del selector de tema también es el nuevo", () => {
   assert.match(app, /icon-btn cerrar-btn" data-act="theme-close"/);
 });

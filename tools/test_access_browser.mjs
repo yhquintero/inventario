@@ -63,7 +63,9 @@ try {
   assert.equal(await page.locator('#resetPassword').inputValue(), 'contraseña de prueba');
   assert.equal(await page.locator('#resetCode').inputValue(), '123456');
   assert.equal(await page.locator('#resetConfirmation').inputValue(), 'VACIAR PROYECTO');
-  await page.locator('#resetProjectForm [data-act="close-modal"]').click();
+  // V-08: la ventana tiene dos botones que cierran (la ✕ nueva y «Cancelar»);
+  // se pulsa la ✕, que es la que el usuario ve arriba a la derecha.
+  await page.locator('#resetProjectForm [data-act="close-modal"].cerrar-btn').click();
   const history=await page.evaluate(async()=>{const r=await fetch('/api/operations/maintenance-history',{headers:{'X-CP':'1'}});return r.json();});
   assert.ok(history.events.some(e=>e.action==='MAINTENANCE_PREFLIGHT'));
   await page.goto(fixture.url+'/access-diagnostics.html');
