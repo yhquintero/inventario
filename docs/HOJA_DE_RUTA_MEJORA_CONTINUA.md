@@ -259,3 +259,7 @@ Estas ideas están pendientes de análisis y no reemplazan los criterios de la s
 ### Avance registrado · cola y carrito (DATA-03 / POS-01)
 
 Corrección parcial: se conserva el estado local más reciente ante cambios durante el envío, se informa de respuesta incierta o almacenamiento bloqueado y se valida el carrito completo antes de modificar movimientos. Pruebas de regresión aisladas añadidas a CI. Pendientes: idempotencia de extremo a extremo, dos dispositivos, pruebas con navegador y proceso real, y recuperación en el equipo del negocio. No se cierran DATA-03 ni POS-01.
+
+### Revisión de seguridad de extremo a extremo
+
+Ver [lista priorizada de perfeccionamiento](LISTA_PERFECCIONAMIENTO_SEGURIDAD_EXTREMO_A_EXTREMO.md) y [guía del incidente de auditoría](INCIDENTE_AUDITORIA_ENLACE.md). Incluye riesgos de copias sin auditoría, migración de hashes, exportación CSV, JSON descargado y salida; son pendientes de corrección y validación, no tareas cerradas.

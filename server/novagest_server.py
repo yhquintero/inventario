@@ -721,8 +721,8 @@ def init_db():
     CREATE TABLE IF NOT EXISTS device_reports(session_id TEXT PRIMARY KEY, client_version TEXT, state_version INTEGER, pending INTEGER, reported_at INTEGER);
     """)
     financiero.init_db(CON)  # tablas fin_* del módulo económico-financiero
-    migrar_auditoria()
-    encadenar_auditoria()
+    legacy_auditoria = migrar_auditoria()
+    encadenar_auditoria(legacy_auditoria)
     migrar_anclajes()
     # No se activa ninguna licencia durante el arranque. La primera activación
     # debe llegar explícitamente a /api/license/activate con una clave válida.
@@ -775,43 +775,63 @@ def migrar_auditoria():
         if "hash" not in columnas:
             CON.execute("ALTER TABLE audit ADD COLUMN hash TEXT")
         CON.commit()
+    return "prev" not in columnas and "hash" not in columnas
 
 
-def encadenar_auditoria():
-    """Calcula el hash de las líneas antiguas que todavía no lo tienen.
+def encadenar_auditoria(legacy_detectado=False):
+    """Migración conservadora: solo un registro enteramente anterior al encadenado.
 
-    Se ejecuta al arrancar. Las líneas ya encadenadas no se tocan, así que reiniciar el
-    servidor no invalida el registro.
+    Un historial mixto puede indicar un daño; no se reescribe automáticamente.
+    La reserva del escritor SQLite abarca lectura y cambios, incluso entre procesos.
     """
-    with _CHAIN_LOCK:
-        pendientes = q("SELECT id, ts, user, action, details, ip, prev, hash FROM audit ORDER BY id")
-        prev = ""
-        cambios = []
-        for fila in pendientes:
-            if fila["hash"]:
-                prev = fila["hash"]
-                continue
-            h = _hash_auditoria(prev, fila["ts"], fila["user"], fila["action"], fila["details"], fila["ip"])
-            cambios.append((prev, h, fila["id"]))
-            prev = h
-        if cambios:
-            with _lock:
-                CON.executemany("UPDATE audit SET prev=?, hash=? WHERE id=?", cambios)
+    with _CHAIN_LOCK, _lock:
+        try:
+            CON.execute("BEGIN IMMEDIATE")
+            filas = CON.execute("SELECT id, ts, user, action, details, ip, prev, hash FROM audit ORDER BY id").fetchall()
+            con_hash = sum(bool(f["hash"]) for f in filas)
+            if filas and not con_hash and not legacy_detectado:
+                CON.rollback()
+                print("[SEGURIDAD] Auditoría sin hashes con columnas existentes: no se modificó; preserve evidencia y revise la cadena.", flush=True)
+                return 0
+            if con_hash and con_hash != len(filas):
+                CON.rollback()
+                print("[SEGURIDAD] Auditoría con hashes ausentes en historial mixto: no se modificó; preserve evidencia y revise la cadena.", flush=True)
+                return 0
+            if con_hash:
                 CON.commit()
-    return len(cambios)
+                return 0
+            prev, cambios = "", []
+            for fila in filas:
+                h = _hash_auditoria(prev, fila["ts"], fila["user"], fila["action"], fila["details"], fila["ip"])
+                cambios.append((prev, h, fila["id"]))
+                prev = h
+            if cambios:
+                CON.executemany("UPDATE audit SET prev=?, hash=? WHERE id=?", cambios)
+            CON.commit()
+            return len(cambios)
+        except Exception:
+            CON.rollback()
+            raise
 
 
 def audit(user, action, details="", ip=""):
     """Añade una línea al registro de seguridad, encadenada a la anterior."""
     with _CHAIN_LOCK:
         with _lock:
-            ultima = CON.execute("SELECT hash FROM audit ORDER BY id DESC LIMIT 1").fetchone()
-            prev = (ultima["hash"] if ultima else "") or ""
-            ts = now()
-            h = _hash_auditoria(prev, ts, user, action, details, ip)
-            CON.execute("INSERT INTO audit(ts,user,action,details,ip,prev,hash) VALUES(?,?,?,?,?,?,?)",
-                        (ts, user, action, details, ip, prev, h))
-            CON.commit()
+            # El bloqueo de Python solo protege este proceso. Reservar el escritor de
+            # SQLite ANTES de leer la cabeza evita que dos procesos enlacen a la misma.
+            try:
+                CON.execute("BEGIN IMMEDIATE")
+                ultima = CON.execute("SELECT hash FROM audit ORDER BY id DESC LIMIT 1").fetchone()
+                prev = (ultima["hash"] if ultima else "") or ""
+                ts = now()
+                h = _hash_auditoria(prev, ts, user, action, details, ip)
+                CON.execute("INSERT INTO audit(ts,user,action,details,ip,prev,hash) VALUES(?,?,?,?,?,?,?)",
+                            (ts, user, action, details, ip, prev, h))
+                CON.commit()
+            except Exception:
+                CON.rollback()
+                raise
 
 
 def verificar_auditoria(desde=1, hasta=None):

@@ -88,6 +88,7 @@ jobs:
           bash tools/ci_paso.sh node tools/test_etiquetas_precio_w26.mjs
           bash tools/ci_paso.sh node tools/test_limpieza_cliente.mjs
           bash tools/ci_paso.sh node tools/test_cola_concurrente.mjs
+          bash tools/ci_paso.sh node tools/test_csv_seguro.mjs
           bash tools/ci_paso.sh node tools/test_margenes_movil_a25.mjs
           bash tools/ci_paso.sh node tools/test_pinar_municipios.mjs
           bash tools/ci_paso.sh node tools/test_rate_chart.mjs
@@ -143,6 +144,8 @@ jobs:
           bash tools/ci_paso.sh python3 tools/test_compresion.py
           bash tools/ci_paso.sh python3 tools/test_delta_estado.py
           bash tools/ci_paso.sh python3 tools/test_auditoria_encadenada.py
+          bash tools/ci_paso.sh python3 tools/test_auditoria_concurrencia.py
+          bash tools/ci_paso.sh python3 tools/test_auditoria_migracion_segura.py
           bash tools/ci_paso.sh python3 tools/test_anclaje_auditoria.py
           bash tools/ci_paso.sh python3 tools/test_sello_tiempo.py
           bash tools/ci_paso.sh python3 tools/test_impresiones.py

@@ -1,3 +1,4 @@
+import { csvCell } from "./csv-safe.js";
 import { favoritesFor, toggleFavorite } from "./favorites.js";
 import { pinModalBars } from "./modal-layout.js";
 import { mountCoach, clearCoach } from "./coach.js";
@@ -5367,7 +5368,7 @@ function onClick(e) {
   else if (d.reset2fa) confirmModal("¿Quitar la verificación en dos pasos a este usuario? Deberá volver a activarla.", () => store.reset2fa(Number(d.reset2fa)).then((r) => result(r, "2FA eliminada")));
   else if (d.auditTab) { ui.auditTab = d.auditTab; ui.secLog = null; ui.prints = null; render(); }
   else if (d.killSession) api("/sessions/" + d.killSession, { method: "DELETE" }).then(() => { ui.sec.sessions = null; toast("Sesión cerrada", "ok"); });
-  else if (d.bkDl) api("/backups/" + encodeURIComponent(d.bkDl)).then((r) => { if (r.error) return toast(r.error, "err"); download(d.bkDl.replace(".bak", ".json"), JSON.stringify(r, null, 2), "application/json"); });
+  else if (d.bkDl) confirmModal("<b>Descarga sin cifrar.</b> El archivo JSON puede contener información privada y financiera. Guárdalo en un lugar protegido; la copia no incluye el registro de seguridad del servidor ni sus anclajes. ¿Deseas continuar?", () => api("/backups/" + encodeURIComponent(d.bkDl)).then((r) => { if (r.error) return toast(r.error, "err"); download(d.bkDl.replace(".bak", ".json"), JSON.stringify(r, null, 2), "application/json"); }));
   else if (d.bkTest) {
     t.disabled = true;
     api("/backups/rehearse", { method: "POST", timeout: 120000, body: { name: d.bkTest } }).then(r => {
@@ -5921,8 +5922,8 @@ function onClick(e) {
     store.emit(); toast("Gracias: encuesta guardada solo en este equipo.", "ok");
   }
   else if (act === "survey-export") {
-    const rows = [["fecha", "rol", "valoracion", "comentario"], ...(store.state.surveys || []).map((s) => [s.date, s.role, s.score, `"${String(s.comment || "").replace(/"/g, '""')}"`])];
-    download(`encuesta_novagest_${todayISO()}.csv`, "\uFEFF" + rows.map((r) => r.join(";")).join("\n"), "text/csv");
+    const rows = [["fecha", "rol", "valoracion", "comentario"], ...(store.state.surveys || []).map((s) => [s.date, s.role, s.score, s.comment || ""])];
+    download(`encuesta_novagest_${todayISO()}.csv`, "\uFEFF" + rows.map((r) => r.map((v) => csvCell(v, ";")).join(";")).join("\n"), "text/csv");
   }
   else if (act === "export-mov") exportMovements();
   else if (act === "export-inv") exportInventory();
@@ -6177,7 +6178,7 @@ function exportCredits() {
   download("fiados.csv", "\uFEFF" + lines.join("\n"), "text/csv");
   toast(`${store.activeCredits().length} fiados exportados`, "ok");
 }
-function csv(v) { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }
+function csv(v) { return csvCell(v); }
 /**
  * Exporta una hoja de cálculo .xlsx con el lector de Excel que ya usa la app (W-07).
  *

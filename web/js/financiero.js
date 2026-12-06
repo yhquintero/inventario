@@ -1,3 +1,4 @@
+import { csvCell } from "./csv-safe.js";
 /**
  * NEBULA QUANTUM COCKPIT · Módulo Económico, Contable y Financiero de NovaGest
  *
@@ -1562,7 +1563,7 @@ function exportarCsvEjecutivo() {
     ["BANCARIZACION", "Indice Bancarizacion %", fe.indice_bancarizacion_pct],
     ["SELLO_ECC", "SHA256", d.sello_ecc?.sha256 || ""],
   ];
-  const csv = "\ufeff" + filas.map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
+  const csv = "\ufeff" + filas.map((r) => r.map((v) => csvCell(v)).join(",")).join("\n");
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
