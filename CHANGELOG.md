@@ -1324,3 +1324,8 @@ compatibilidad con los datos y licencias existentes.
 
 - Acceso reducido a un icono con texto al enfocar o pasar el puntero, desplazable con ratón/tacto y con botones de posición accesibles. La posición se guarda en el navegador.
 - Nuevas guías de clientes, almacenes, seguridad, mantenimiento y vaciado respetan los permisos y no ejecutan acciones. Seguimiento parcial UX-03/UX-05 en la hoja de ruta; validación humana y de navegador sigue pendiente.
+
+## Mejora continua · estado del aviso
+
+- Centro de operaciones muestra una muestra administrativa del estado del aviso con hora de consulta y horario, diferenciando inicio futuro, publicación, final estimado y mantenimiento todavía activo. No presenta una muestra antigua como actual cuando cambia el estado conocido.
+- Pruebas de estados y permisos, y documentación de límites y propuestas adicionales. La verificación visual real y los demás paquetes de la hoja de ruta siguen pendientes.

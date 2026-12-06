@@ -50,6 +50,8 @@ with tempfile.TemporaryDirectory(prefix='ng-operations-') as tmp:
     assert call('PUT','/api/state', {'version':3,'state':state}, 'VENDEDOR').status == 423
     assert not s.maintenance_blocks('GET','/api/state',user)
     assert call('GET','/api/maintenance/status').result == {'ok':True,'enabled':True,'plan':None}
+    assert call('GET','/api/operations/status').result['noticeStatus']['state'] == 'not_published'
+    assert 'noticeStatus' not in call('GET','/api/operations/status',role='JEFE').result
     assert call('GET','/api/state',role='VENDEDOR').status == 423
     assert call('GET','/api/state').status == 200
     state = json.loads(s.q('SELECT data FROM app_state WHERE id=1',one=True)['data'])
@@ -85,9 +87,11 @@ with tempfile.TemporaryDirectory(prefix='ng-operations-') as tmp:
     plan = {'startsAt':s.now()-60,'endsAt':s.now()+3600,'message':'Aviso de prueba'}
     assert call('POST','/api/operations/maintenance-plan',plan).status == 200
     assert call('GET','/api/maintenance/status').result['plan']['message'] == plan['message']
+    assert call('GET','/api/operations/status').result['noticeStatus']['state'] == 'published'
     assert call('POST','/api/operations/maintenance', {'enabled':False,'reason':'finished'}).status == 200
     assert call('GET','/api/maintenance/status').result['plan'] is None
     assert call('GET','/api/operations/status').result['maintenance']['plan'] is None
+    assert call('GET','/api/operations/status').result['noticeStatus']['state'] == 'not_published'
     # The old stored row is still present: legacy installs are handled too.
     assert s.q('SELECT 1 FROM maintenance_plan WHERE id=1',one=True)
     # Republishing an identical notice is an explicit new decision.
@@ -98,6 +102,12 @@ with tempfile.TemporaryDirectory(prefix='ng-operations-') as tmp:
     assert call('POST','/api/operations/maintenance', {'enabled':True,'reason':'test future'}).status == 200
     assert call('POST','/api/operations/maintenance', {'enabled':False,'reason':'finished early'}).status == 200
     assert call('GET','/api/maintenance/status').result['plan']['message'] == future['message']
+    assert call('GET','/api/operations/status').result['noticeStatus']['state'] == 'scheduled'
+    with patch.object(s, 'now', return_value=future['endsAt']+1):
+        assert call('GET','/api/operations/status').result['noticeStatus']['state'] == 'expired'
+        s.q('UPDATE operation_control SET enabled=1 WHERE id=1')
+        assert call('GET','/api/operations/status').result['noticeStatus']['state'] == 'overdue_active'
+        s.q('UPDATE operation_control SET enabled=0 WHERE id=1')
     assert call('POST','/api/operations/maintenance-plan',{'clear':True}).status == 200
     assert call('GET','/api/maintenance/status').result['plan'] is None
     assert s.q("SELECT 1 FROM audit WHERE action='MAINTENANCE_PREFLIGHT'",one=True), 'Reopening must record server-side preflight'
