@@ -60,8 +60,12 @@ try {
         await page.locator('.ng-coach > section').waitFor();
         await page.locator('.ng-coach > section details summary').click();
         await page.getByRole('button',{name:'Arriba izquierda'}).click();
+        // Un fotograma de margen: el movimiento se aplica en el manejador del
+        // clic y no debe medirse a mitad de la escritura de estilos.
+        await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
         const moved = await page.locator('.ng-coach').boundingBox();
-        assert.ok(moved.x < 12 && moved.y < 12, 'Keyboard-accessible positioning');
+        assert.ok(moved.x < 12 && moved.y < 12,
+          `Keyboard-accessible positioning (x=${Math.round(moved.x)}, y=${Math.round(moved.y)})`);
         await page.keyboard.press('Escape');
         const start = await icon.boundingBox();
         await page.mouse.move(start.x+28,start.y+28); await page.mouse.down();
