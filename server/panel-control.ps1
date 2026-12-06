@@ -1054,21 +1054,27 @@ $script:reiniciosTrabajador = 0
 $script:avisoBandejaMostrado = $false
 
 $script:colores = @{
-    Fondo      = [System.Drawing.Color]::FromArgb(245, 247, 251)
-    Encabezado = [System.Drawing.Color]::FromArgb(15, 23, 42)
-    Texto      = [System.Drawing.Color]::FromArgb(24, 32, 46)
-    TextoSuave = [System.Drawing.Color]::FromArgb(100, 110, 128)
-    Tarjeta    = [System.Drawing.Color]::White
-    Verde      = [System.Drawing.Color]::FromArgb(22, 128, 61)
-    VerdeFondo = [System.Drawing.Color]::FromArgb(220, 245, 228)
-    Ambar      = [System.Drawing.Color]::FromArgb(146, 102, 0)
-    AmbarFondo = [System.Drawing.Color]::FromArgb(255, 244, 208)
-    Rojo       = [System.Drawing.Color]::FromArgb(163, 27, 27)
-    RojoFondo  = [System.Drawing.Color]::FromArgb(255, 228, 228)
-    Azul       = [System.Drawing.Color]::FromArgb(30, 78, 160)
-    AzulFondo  = [System.Drawing.Color]::FromArgb(226, 236, 253)
-    Gris       = [System.Drawing.Color]::FromArgb(90, 98, 112)
-    GrisFondo  = [System.Drawing.Color]::FromArgb(233, 236, 242)
+    Fondo      = [System.Drawing.Color]::FromArgb(8, 15, 32)
+    Encabezado = [System.Drawing.Color]::FromArgb(12, 23, 46)
+    Texto      = [System.Drawing.Color]::FromArgb(235, 241, 255)
+    TextoSuave = [System.Drawing.Color]::FromArgb(164, 184, 213)
+    Tarjeta    = [System.Drawing.Color]::FromArgb(17, 30, 51)
+    Verde      = [System.Drawing.Color]::FromArgb(123, 234, 194)
+    VerdeFondo = [System.Drawing.Color]::FromArgb(15, 57, 49)
+    Ambar      = [System.Drawing.Color]::FromArgb(255, 213, 128)
+    AmbarFondo = [System.Drawing.Color]::FromArgb(63, 46, 18)
+    Rojo       = [System.Drawing.Color]::FromArgb(255, 173, 181)
+    RojoFondo  = [System.Drawing.Color]::FromArgb(66, 27, 40)
+    Azul       = [System.Drawing.Color]::FromArgb(143, 220, 255)
+    AzulFondo  = [System.Drawing.Color]::FromArgb(22, 52, 78)
+    Gris       = [System.Drawing.Color]::FromArgb(184, 199, 224)
+    GrisFondo  = [System.Drawing.Color]::FromArgb(31, 44, 66)
+}
+
+# Respetar el modo de alto contraste de Windows, también en indicadores de estado.
+if ([System.Windows.Forms.SystemInformation]::HighContrast) {
+    foreach ($name in @('Fondo','Encabezado','Tarjeta','VerdeFondo','AmbarFondo','RojoFondo','AzulFondo','GrisFondo')) { $script:colores[$name] = [System.Drawing.SystemColors]::Window }
+    foreach ($name in @('Texto','TextoSuave','Verde','Ambar','Rojo','Azul','Gris')) { $script:colores[$name] = [System.Drawing.SystemColors]::WindowText }
 }
 
 # -------------------------------- servicios ---------------------------------
@@ -1416,7 +1422,19 @@ function New-Boton {
     $boton.Text = $Texto
     $boton.Location = New-Object System.Drawing.Point -ArgumentList $X, $Y
     $boton.Size = New-Object System.Drawing.Size -ArgumentList $Ancho, $Alto
-    $boton.UseVisualStyleBackColor = $true
+    $boton.UseVisualStyleBackColor = $false
+    $boton.FlatStyle = 'Flat'
+    $boton.FlatAppearance.BorderColor = $script:colores.Gris
+    $boton.BackColor = $script:colores.Tarjeta
+    $boton.ForeColor = $script:colores.Texto
+    $boton.AccessibleName = $Texto
+    if ($Texto -match 'Iniciar|Abrir') {
+        $boton.BackColor = $script:colores.AzulFondo
+        $boton.ForeColor = $script:colores.Azul
+    } elseif ($Texto -match 'Detener|Salir') {
+        $boton.BackColor = $script:colores.RojoFondo
+        $boton.ForeColor = $script:colores.Rojo
+    }
     return $boton
 }
 
@@ -1426,7 +1444,7 @@ function New-IconoDibujado {
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.SmoothingMode = 'AntiAlias'
     $g.Clear([System.Drawing.Color]::Transparent)
-    $brocha = New-Object System.Drawing.SolidBrush -ArgumentList ([System.Drawing.Color]::FromArgb(15, 23, 42))
+    $brocha = New-Object System.Drawing.SolidBrush -ArgumentList ([System.Drawing.Color]::FromArgb(12, 23, 46))
     $g.FillEllipse($brocha, 0, 0, $Tam - 1, $Tam - 1)
     $brocha.Dispose()
     $fuente = New-Object System.Drawing.Font -ArgumentList 'Segoe UI', ([float]($Tam * 0.40)), ([System.Drawing.FontStyle]::Bold), ([System.Drawing.GraphicsUnit]::Pixel)
@@ -1561,6 +1579,7 @@ function New-VentanaPanel {
     $form.AutoScaleMode = 'None'
     $form.Font = New-Object System.Drawing.Font -ArgumentList 'Segoe UI', 9
     $form.BackColor = $script:colores.Fondo
+    $form.ForeColor = $script:colores.Texto
     $form.Icon = $script:icono
 
     # El tamaño final se fija ANTES de añadir los controles: los anclados abajo
@@ -1582,9 +1601,9 @@ function New-VentanaPanel {
     $cabecera.Anchor = 'Top,Left,Right'
 
     $titulo = New-Object System.Windows.Forms.Label
-    $titulo.Text = 'NovaGest  ·  Panel de Control Visual'
+    $titulo.Text = 'NovaGest  ·  Centro de control'
     $titulo.Font = New-Object System.Drawing.Font -ArgumentList 'Segoe UI', 14, ([System.Drawing.FontStyle]::Bold)
-    $titulo.ForeColor = [System.Drawing.Color]::White
+    $titulo.ForeColor = $script:colores.Texto
     $titulo.AutoSize = $true
     $titulo.Location = New-Object System.Drawing.Point -ArgumentList 18, 10
 
@@ -1596,8 +1615,8 @@ function New-VentanaPanel {
     $script:lblCabecera.Location = New-Object System.Drawing.Point -ArgumentList 20, 46
 
     $subtitulo = New-Object System.Windows.Forms.Label
-    $subtitulo.Text = 'Los servicios se ejecutan en segundo plano. Icono de la bandeja: clic = abrir el panel · clic derecho = menú de control.'
-    $subtitulo.ForeColor = [System.Drawing.Color]::FromArgb(170, 186, 210)
+    $subtitulo.Text = 'OPERACIÓN LOCAL  /  Servicios, seguridad y diagnóstico · El estado se comprueba en segundo plano.'
+    $subtitulo.ForeColor = $script:colores.TextoSuave
     $subtitulo.AutoSize = $true
     $subtitulo.Location = New-Object System.Drawing.Point -ArgumentList 20, 74
 
@@ -1614,7 +1633,7 @@ function New-VentanaPanel {
 
     # ----------------------------- acciones globales -----------------------------
     $lblAcciones = New-Object System.Windows.Forms.Label
-    $lblAcciones.Text = 'Acciones sobre todos los servicios'
+    $lblAcciones.Text = 'CONTROL DE SERVICIOS  ·  Acciones manuales'
     $lblAcciones.Font = New-Object System.Drawing.Font -ArgumentList 'Segoe UI', 10, ([System.Drawing.FontStyle]::Bold)
     $lblAcciones.ForeColor = $script:colores.Texto
     $lblAcciones.AutoSize = $true
@@ -1658,7 +1677,7 @@ function New-VentanaPanel {
 
     # --------------------------------- registro ---------------------------------
     $lblRegistro = New-Object System.Windows.Forms.Label
-    $lblRegistro.Text = 'Registro del panel'
+    $lblRegistro.Text = 'DIAGNÓSTICO  ·  Actividad reciente'
     $lblRegistro.Font = New-Object System.Drawing.Font -ArgumentList 'Segoe UI', 10, ([System.Drawing.FontStyle]::Bold)
     $lblRegistro.ForeColor = $script:colores.Texto
     $lblRegistro.AutoSize = $true
@@ -1668,7 +1687,8 @@ function New-VentanaPanel {
     $script:txtRegistro.Multiline = $true
     $script:txtRegistro.ReadOnly = $true
     $script:txtRegistro.ScrollBars = 'Vertical'
-    $script:txtRegistro.BackColor = [System.Drawing.Color]::White
+    $script:txtRegistro.BackColor = $script:colores.Tarjeta
+    $script:txtRegistro.ForeColor = $script:colores.Texto
     $script:txtRegistro.Font = New-Object System.Drawing.Font -ArgumentList 'Consolas', 8.5
     $script:txtRegistro.Location = New-Object System.Drawing.Point -ArgumentList 18, ($y + 152)
     $script:txtRegistro.Size = New-Object System.Drawing.Size -ArgumentList 804, $altoRegistro
@@ -1689,6 +1709,8 @@ function New-VentanaPanel {
     # ------------------------------- barra de estado -------------------------------
     $barra = New-Object System.Windows.Forms.StatusStrip
     $barra.SizingGrip = $false
+    $barra.BackColor = $script:colores.Encabezado
+    $barra.ForeColor = $script:colores.Texto
     $script:lblBarraEstado = New-Object System.Windows.Forms.ToolStripStatusLabel
     $script:lblBarraEstado.Text = 'Estado: comprobando…'
     $script:lblBarraUrls = New-Object System.Windows.Forms.ToolStripStatusLabel
@@ -1728,7 +1750,8 @@ function Mostrar-RegistroServicio {
     $txt.ScrollBars = 'Both'
     $txt.WordWrap = $false
     $txt.Font = New-Object System.Drawing.Font -ArgumentList 'Consolas', 8.5
-    $txt.BackColor = [System.Drawing.Color]::White
+    $txt.BackColor = $script:colores.Tarjeta
+    $txt.ForeColor = $script:colores.Texto
     $txt.Text = (Get-TextoRegistro $Srv)
     $txt.Location = New-Object System.Drawing.Point -ArgumentList 14, 14
     $txt.Size = New-Object System.Drawing.Size -ArgumentList 752, 470

@@ -72,7 +72,7 @@ param(
     [string]$Datos = "",
     [string]$WhatsApp = "",
     [string]$Clave = "",
-    [switch]$SoloLocal,
+    [switch]$SoloLocal = $true,
     [bool]$AbrirNavegador = $true,
     [switch]$SinNavegador,
     [switch]$ReutilizarCert,
@@ -346,7 +346,7 @@ $env:PYTHONIOENCODING = 'utf-8'
 
 $argList = @($herramienta, '--port', "$Puerto",
              '--ssl-cert', $cert, '--ssl-key', $key)
-if ($SoloLocal) { $argList += @('--host', '127.0.0.1') }
+if ($SoloLocal) { $argList += @('--host', '127.0.0.1') } else { $argList += @('--host', '0.0.0.0') }
 if ($Datos -ne "") { $argList += @('--data', $Datos) }
 if ($WhatsApp -ne "") { $argList += @('--whatsapp', $WhatsApp) }
 if ($Clave -ne "") { $argList += @('--clave', $Clave) }

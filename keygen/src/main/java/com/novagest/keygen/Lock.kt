@@ -17,8 +17,7 @@ class BiometricGate(private val context: Context) {
 
     fun canAuthenticate(): Boolean {
         val manager = BiometricManager.from(context)
-        val flags = BiometricManager.Authenticators.BIOMETRIC_STRONG or
-            BiometricManager.Authenticators.BIOMETRIC_WEAK
+        val flags = BiometricManager.Authenticators.BIOMETRIC_STRONG
         return manager.canAuthenticate(flags) == BiometricManager.BIOMETRIC_SUCCESS
     }
 
@@ -46,6 +45,7 @@ class BiometricGate(private val context: Context) {
             }
         )
         val info = BiometricPrompt.PromptInfo.Builder()
+            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
             .setTitle("NovaGest Keygen")
             .setSubtitle("Confirma tu identidad para emitir licencias")
             .setNegativeButtonText("Cancelar")
@@ -56,10 +56,11 @@ class BiometricGate(private val context: Context) {
 
 /** Preferencia del bloqueo (un booleano, sin datos sensibles). */
 class LockPrefs(context: Context) {
+    private val defaultEnabled = BiometricGate(context).canAuthenticate()
     private val prefs = context.getSharedPreferences("keygen_lock", Context.MODE_PRIVATE) // nosec: solo un booleano de bloqueo, sin datos sensibles
 
     var enabled: Boolean
-        get() = prefs.getBoolean("enabled", false)
+        get() = prefs.getBoolean("enabled", defaultEnabled)
         set(value) {
             prefs.edit().putBoolean("enabled", value).apply()
         }

@@ -38,8 +38,11 @@ android {
 
     buildTypes {
         release {
-            // Herramienta interna: sin ofuscación, así el APK es fácil de auditar.
-            isMinifyEnabled = false
+            // Defensa en profundidad; R8 no impide por completo la ingeniería inversa.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            isDebuggable = false
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfigs.findByName("release")?.let { signingConfig = it }
         }
     }

@@ -19,6 +19,7 @@ with tempfile.TemporaryDirectory(prefix='ng-operations-') as tmp:
     class H:
         def __init__(self, method, path, payload, role):
             self.command, self.path, self.payload, self.role = method, path, payload, role
+            self.headers = {}
         def auth(self): return {**user, 'role':self.role}
         def body(self, **kw): return self.payload
         def err(self, code, message): self.status, self.result = code, {'error':message}
@@ -31,6 +32,18 @@ with tempfile.TemporaryDirectory(prefix='ng-operations-') as tmp:
     assert call('POST','/api/operations/maintenance', {'enabled':True,'reason':'test'}, 'JEFE').status == 403
     assert call('POST','/api/operations/maintenance', {'enabled':True,'reason':'test'}).status == 200
     assert s.q('SELECT enabled FROM operation_control WHERE id=1', one=True)['enabled'] == 1
+    # Regression: expiry + maintenance must not trap users before admin login.
+    assert not s.maintenance_blocks('POST','/api/license/request',None)
+    assert call('POST','/api/license/verify', {'key':'invalid'}).result['valid'] is False
+    assert call('POST','/api/license/activate', {'key':'invalid'}).status == 400
+    expired=s.create_license_token({**s.generate_license_payload(), 'expires_at':s.now()-60})
+    assert call('POST','/api/license/verify', {'key':expired}).result['expired'] is True
+    assert call('POST','/api/license/activate', {'key':expired}).status == 400
+    valid=s.create_license_token(s.generate_license_payload())
+    assert call('POST','/api/license/verify', {'key':valid}).result['valid'] is True
+    assert call('POST','/api/license/activate', {'key':valid}).status == 200
+    assert s.get_active_license_info()['valid']
+    assert s.maintenance_enabled(), 'License activation must not reopen the business'
     assert call('PUT','/api/state', {'version':3,'state':state}).status == 423
     assert call('PUT','/api/state', {'version':3,'state':state}, 'VENDEDOR').status == 423
     assert not s.maintenance_blocks('GET','/api/state',user)

@@ -714,6 +714,7 @@ def init_db():
     CREATE TABLE IF NOT EXISTS operation_control(id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL DEFAULT 0, reason TEXT DEFAULT '', updated_by TEXT DEFAULT '', updated_at INTEGER DEFAULT 0);
     INSERT OR IGNORE INTO operation_control(id) VALUES(1);
     CREATE TABLE IF NOT EXISTS maintenance_plan(id INTEGER PRIMARY KEY CHECK(id=1), starts INTEGER NOT NULL, ends INTEGER NOT NULL, message TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS maintenance_ack(user_id INTEGER NOT NULL, username TEXT NOT NULL, notice_id TEXT NOT NULL, ack_at INTEGER NOT NULL, PRIMARY KEY(user_id,notice_id));
     CREATE TABLE IF NOT EXISTS critical_requests(id TEXT PRIMARY KEY, kind TEXT NOT NULL, target TEXT NOT NULL, label TEXT NOT NULL, requester TEXT NOT NULL, approver TEXT, expires INTEGER NOT NULL, consumed INTEGER DEFAULT 0);
     CREATE TABLE IF NOT EXISTS rehearsal_results(name TEXT PRIMARY KEY, digest TEXT NOT NULL, tested_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS health_events(id INTEGER PRIMARY KEY, code TEXT NOT NULL, active INTEGER NOT NULL, observed_at INTEGER NOT NULL, message TEXT NOT NULL);
@@ -1622,6 +1623,7 @@ RATE_LIMITS = {
 }
 # 2FA obligatoria para ADMINISTRADOR (con vía de activación: ver route()).
 REQUIRE_ADMIN_TOTP = os.environ.get("REQUIRE_ADMIN_TOTP", "1") == "1"
+ALLOW_LEGACY_QUESTION_RECOVERY = os.environ.get("ALLOW_LEGACY_QUESTION_RECOVERY", "0") == "1"
 TOTP_GRACE_PATHS = {"/api/me", "/api/logout", "/api/2fa/setup", "/api/2fa/enable", "/api/password", "/api/sessions", "/api/legal"}
 
 
@@ -1894,7 +1896,11 @@ def maintenance_blocks(method, path, user):
     control = q("SELECT enabled FROM operation_control WHERE id=1", one=True)
     if not control or not control["enabled"]:
         return False
-    if path in ("/api/login", "/api/logout", "/api/logout-all", "/api/devices/report"):
+    # License renewal must remain reachable before login. These handlers still
+    # validate signatures/expiry; they must never reopen operational writes.
+    if path in ("/api/license/verify", "/api/license/activate", "/api/license/request"):
+        return False
+    if path in ("/api/login", "/api/logout", "/api/logout-all", "/api/devices/report", "/api/operations/acknowledge"):
         return False
     if user and user["role"] == "ADMINISTRADOR" and (path in TOTP_GRACE_PATHS or path in ("/api/operations/maintenance-plan", "/api/operations/maintenance", "/api/operations/requests", "/api/operations/approve", "/api/operations/check-approval", "/api/operations/checklist", "/api/project/reset", "/api/backups", "/api/backups/rehearse") or path == "/api/backups/:id"):
         return False
@@ -1909,7 +1915,7 @@ def route(method, path, need=True, roles=None):
                 u = h.auth()
                 if not u: return h.err(401, "Sesión caducada. Vuelve a entrar.")
                 if roles and u["role"] not in roles: return h.err(403, "No tienes permiso.")
-                if u["role"] != "ADMINISTRADOR" and path not in ("/api/logout", "/api/logout-all", "/api/operations/status", "/api/devices/report") and maintenance_enabled():
+                if u["role"] != "ADMINISTRADOR" and path not in ("/api/logout", "/api/logout-all", "/api/operations/status", "/api/devices/report", "/api/operations/acknowledge") and maintenance_enabled():
                     return h.send_json(423, {"error": "Web en mantenimiento activo. Solo los Administradores tienen acceso. Tus cambios pendientes se conservan.", "maintenance": True})
                 # 2FA obligatoria para ADMINISTRADOR: sin activarla solo puede
                 # entrar, ver sus datos, cambiar contraseña y activar el 2FA.
@@ -2354,7 +2360,10 @@ def license_health(info=None):
 
 def public_maintenance_plan():
     row = q("SELECT starts,ends,message FROM maintenance_plan WHERE id=1", one=True)
-    return {"startsAt": row["starts"], "endsAt": row["ends"], "message": row["message"]} if row else None
+    if not row: return None
+    plan = {"startsAt": row["starts"], "endsAt": row["ends"], "message": row["message"]}
+    plan["noticeId"] = hashlib.sha256(json.dumps(plan,sort_keys=True).encode()).hexdigest()
+    return plan
 
 
 @route("GET", "/api/maintenance/status", need=False)
@@ -2377,7 +2386,7 @@ def health(h, u, _):
     respuesta = {"ok": True, "app": "NovaGest", "version": APP_VERSION, "https": h.secure(),
                  "apiRevision": 2, "codeFingerprint": LOADED_CODE_FINGERPRINT,
                  "restartRequired": server_code_fingerprint() != LOADED_CODE_FINGERPRINT,
-                 "capabilities": ["reset-preview", "reset-totp", "operations", "rehearsal", "critical-approvals"],
+                 "capabilities": ["reset-preview", "reset-totp", "operations", "rehearsal", "critical-approvals", "license-maintenance-recovery"],
                  "instanceId": SERVER_INSTANCE_ID, "time": now(), "salud": {"estado": "ok", "uptimeSegundos": int(time.time() - STARTED_AT),
                                              "latenciaMs": latencia}}
     sesion = h.auth()
@@ -2679,8 +2688,26 @@ def maintenance_plan_set(h, u, _):
         if type(start) is not int or type(end) is not int or not now()-86400 <= start <= now()+90*86400 or not max(start,now()) < end <= start+7*86400 or not isinstance(message,str) or not 1 <= len(message.strip()) <= 300:
             return h.err(400, "Indique inicio y fin estimados válidos (máximo siete días) y un aviso público de 1–300 caracteres.")
         q("INSERT OR REPLACE INTO maintenance_plan VALUES(1,?,?,?)", (start,end,message.strip()))
-    audit(u["username"], "MAINTENANCE_PLAN", "Aviso público actualizado", h.ip())
+    audit(u["username"], "MAINTENANCE_PLAN", json.dumps(public_maintenance_plan(),ensure_ascii=False), h.ip())
     h.send_json(200, {"ok": True, "plan": public_maintenance_plan()})
+
+
+@route("POST", "/api/operations/acknowledge")
+def acknowledge_maintenance(h, u, _):
+    plan = public_maintenance_plan()
+    if not plan or h.body().get("noticeId") != plan["noticeId"]:
+        return h.err(409, "El aviso cambió. Actualiza antes de confirmar su lectura.")
+    q("INSERT OR IGNORE INTO maintenance_ack VALUES(?,?,?,?)", (u["user_id"],u["username"],plan["noticeId"],now()))
+    q("DELETE FROM maintenance_ack WHERE ack_at<?", (now()-90*86400,))
+    h.send_json(200, {"ok": True, "noticeId": plan["noticeId"]})
+
+
+@route("GET", "/api/operations/maintenance-history", roles={"ADMINISTRADOR"})
+def maintenance_history(h, u, _):
+    events = q("SELECT ts,user,action,details FROM audit WHERE action IN ('MAINTENANCE','MAINTENANCE_PLAN') ORDER BY id DESC LIMIT 50")
+    plan = public_maintenance_plan()
+    acknowledgements = q("SELECT username,ack_at FROM maintenance_ack WHERE notice_id=? ORDER BY ack_at DESC", (plan["noticeId"],)) if plan else []
+    h.send_json(200, {"ok": True, "events":[dict(row) for row in events], "acknowledgements":[dict(row) for row in acknowledgements]})
 
 
 @route("GET", "/api/security/overview")
@@ -2750,6 +2777,8 @@ def change_pw(h, u, _):
 
 @route("GET", "/api/question", need=False)
 def question(h, _, __):
+    if not ALLOW_LEGACY_QUESTION_RECOVERY:
+        return h.send_json(200, {"question": None, "assisted": True, "message": "Solicita recuperación a un Administrador autorizado. No se revelan preguntas ni existencia de cuentas."})
     un = parse_qs(urlparse(h.path).query).get("u", [""])[0]
     r = q("SELECT question FROM users WHERE username=? AND active=1", (un,), one=True)
     h.send_json(200, {"question": r["question"] if r else "¿Ciudad de la tienda?"})  # La pregunta personalizada puede revelar existencia; sustituir por recuperación no enumerable.
@@ -2757,6 +2786,8 @@ def question(h, _, __):
 
 @route("POST", "/api/recover", need=False)
 def recover(h, _, __):
+    if not ALLOW_LEGACY_QUESTION_RECOVERY:
+        return h.err(403, "La recuperación mediante preguntas está deshabilitada. Contacta con un Administrador autorizado; no compartas contraseñas ni códigos.")
     b = h.body()
     k = f"recover|{h.ip()}"
     f = q("SELECT * FROM fails WHERE k=?", (k,), one=True)

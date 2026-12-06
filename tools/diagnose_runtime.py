@@ -66,6 +66,15 @@ def main():
         return 2
     print(code + ': ' + message)
     print('Instancia:', health.get('instanceId','sin identificador'), '| versión declarada:', health.get('version','desconocida'))
+    print('Renovación durante mantenimiento:', 'compatible' if 'license-maintenance-recovery' in health.get('capabilities', []) else 'NO CONFIRMADA: actualizar y reiniciar servidor')
+    print('Reloj del servidor (Unix):', health.get('time', 'desconocido'))
+    for path, fields in (('/api/license/status', ('valid','expiresAt','daysLeft')), ('/api/maintenance/status', ('enabled',))):
+        try:
+            with opener.open(args.url.rstrip('/') + path, timeout=10) as response:
+                status = json.loads(response.read(256 * 1024))
+            print(path, {field: status.get(field) for field in fields})
+        except (OSError, ValueError):
+            print(path, 'NO VERIFICADO')
     print('Este diagnóstico no borra datos, no envía credenciales y no detiene procesos.')
     return 0 if code == 'MATCH' else 1
 

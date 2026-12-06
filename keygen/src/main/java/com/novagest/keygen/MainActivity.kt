@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -76,12 +77,21 @@ import androidx.compose.ui.unit.dp
 import java.net.URLEncoder
 
 class MainActivity : androidx.fragment.app.FragmentActivity() {
+    private val backgroundEpoch = mutableIntStateOf(0)
+
+    override fun onStop() {
+        super.onStop()
+        backgroundEpoch.intValue++
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        window.decorView.filterTouchesWhenObscured = true
         enableEdgeToEdge()
         setContent {
             KeygenTheme {
-                KeygenRoot()
+                KeygenRoot(backgroundEpoch.intValue)
             }
         }
     }
@@ -105,14 +115,14 @@ private data class VerifyResult(val ok: Boolean, val message: String, val payloa
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun KeygenRoot() {
+fun KeygenRoot(backgroundEpoch: Int = 0) {
     val context = LocalContext.current
     val secretStore = remember { SecretStore(context) }
     val historyStore = remember { HistoryStore(context) }
     val lockPrefs = remember { LockPrefs(context) }
 
     // Bloqueo opcional: si está activo, no se llega ni al formulario sin la huella.
-    var locked by remember { mutableStateOf(lockPrefs.enabled) }
+    var locked by remember(backgroundEpoch) { mutableStateOf(lockPrefs.enabled) }
     if (locked) {
         KeygenLockScreen { locked = false }
         return
@@ -292,7 +302,7 @@ fun KeygenRoot() {
                             Text("Bloquear al abrir")
                             Text(
                                 if (canBiometric) {
-                                    "Pide huella o rostro al abrir la app. Se aplica la próxima vez que entres."
+                                    "Pide biometría fuerte al abrir y al volver desde segundo plano."
                                 } else {
                                     "Este teléfono no tiene huella ni rostro configurado."
                                 },
@@ -373,14 +383,9 @@ private fun KeygenLockScreen(onUnlocked: () -> Unit) {
         Button(onClick = { tryUnlock() }, modifier = Modifier.fillMaxWidth()) {
             Text("Desbloquear")
         }
-        // Si el teléfono se quedó sin huellas configuradas, el bloqueo no se puede cumplir:
-        // se ofrece quitarlo (hace falta tener el teléfono en la mano, que ya era el supuesto).
         if (!gate.canAuthenticate()) {
-            Spacer(Modifier.height(4.dp))
-            TextButton(onClick = {
-                lockPrefs.enabled = false
-                onUnlocked()
-            }) { Text("Quitar el bloqueo") }
+            Spacer(Modifier.height(8.dp))
+            Text("Configura una biometría fuerte en los ajustes del dispositivo. El bloqueo no se puede quitar desde esta pantalla.", textAlign = TextAlign.Center)
         }
         error?.let {
             Spacer(Modifier.height(12.dp))
