@@ -223,6 +223,16 @@ test("Transfermóvil tiene pestaña propia junto a Cuentas & Cobro QR ECC", () =
   assert.match(finance, /\["tm-reveal", "tm-invoice", "tm-copy-number"\]/, "cada acción debe pasar por el revelado auditado");
   assert.match(transfer, /data-fin-act="tm-reveal-all"/);
   assert.match(transfer, /data-fin-act="tm-hide-all"/);
+  assert.match(transfer, /data-fin-act="tm-add"/);
+  assert.match(transfer, /data-fin-act="tm-edit"/);
+  assert.match(transfer, /data-fin-act="tm-delete"/);
+  assert.match(transfer, /data-fin-act="tm-delete-all"/);
+  assert.match(transfer, /data-fin-act="tm-export-trm"/);
+  assert.ok(transfer.indexOf('data-fin-act="tm-delete-all"') < transfer.indexOf('data-fin-act="tm-export-trm"'));
+  assert.ok(transfer.indexOf('data-fin-act="tm-export-trm"') < transfer.indexOf('data-fin-act="tm-export"'));
+  const bankServer = readFileSync(join(root, "server/financiero.py"), "utf8");
+  for (const route of ["/api/fin/bank-references", "/api/fin/bank-references/:id"]) assert.ok(bankServer.includes(route));
+  assert.match(bankServer, /fin_bancos_eliminar_todos/);
   assert.match(finance, /st\.revealedBankRefs\[x\.id\] = response/, "el estado del número revelado se conserva por ID");
   assert.match(finance, /st\.revealedBankRefs = \{\}/, "ocultar todos o recargar debe borrar el estado de revelado");
   assert.match(finance, /bankRevealGeneration/, "ocultar todos debe cancelar un revelado masivo pendiente");

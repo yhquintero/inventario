@@ -1993,6 +1993,30 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
                 records.append((kind, payload))
         return records
 
+    def normalize_bank_record(body):
+        if not isinstance(body, dict):
+            raise ValueError("Registro bancario inválido")
+        kind = body.get("kind")
+        row = {k: v for k, v in body.items() if k != "kind"}
+        exchange = {
+            "schema": bank_schema,
+            "own_accounts": [row] if kind == "own_card" else [],
+            "beneficiaries": [row] if kind == "beneficiary" else [],
+        }
+        records = normalize_bank_rows(exchange)
+        if len(records) != 1:
+            raise ValueError("Selecciona un tipo de cuenta válido")
+        return records[0]
+
+    def bank_duplicate(cur, kind, account_number, exclude_id=None):
+        for row in cur.execute("SELECT id,kind,payload FROM fin_bank_refs WHERE kind=?", (kind,)):
+            if exclude_id and row["id"] == exclude_id:
+                continue
+            payload = bank_payload(row)
+            if payload.get("account_number") == account_number:
+                return True
+        return False
+
     def bank_payload(row):
         payload = json.loads(decrypt_bank_data(bytes(row["payload"])).decode("utf-8"))
         if not isinstance(payload, dict):
@@ -2091,6 +2115,110 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
         skipped_rows = body.get("unreadable", 0) if isinstance(body, dict) else 0
         skipped_rows = max(0, min(1000, int(skipped_rows))) if isinstance(skipped_rows, int) and not isinstance(skipped_rows, bool) else 0
         return h.send_json(200, {"ok": True, "inserted": inserted, "duplicates": duplicates, "unreadable": skipped_rows})
+
+    @route("POST", "/api/fin/bank-references", roles=roles_mut)
+    def fin_bank_ref_create(h, u, ident):
+        if not callable(encrypt_bank_data) or not callable(decrypt_bank_data) or not callable(transaction):
+            return h.err(503, "Gestión cifrada de cuentas no disponible.")
+        try:
+            kind, payload = normalize_bank_record(h.body())
+            cipher = encrypt_bank_data(json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+        except (ValueError, TypeError, UnicodeError) as exc:
+            return h.err(400, str(exc)[:180])
+        except Exception:
+            return h.err(503, "No se pudo preparar el registro cifrado.")
+        ref_id = uuid.uuid4().hex
+
+        def create(cur):
+            if bank_duplicate(cur, kind, payload["account_number"]):
+                return False
+            cur.execute("INSERT INTO fin_bank_refs(id,kind,payload,created_at,created_by) VALUES(?,?,?,?,?)",
+                        (ref_id, kind, sqlite3.Binary(cipher), now(), u["username"]))
+            return True
+
+        try:
+            inserted = transaction(create)
+        except Exception:
+            return h.err(500, "No se pudo guardar la cuenta; no se completó ningún cambio.")
+        if not inserted:
+            return h.err(409, "Ya existe una cuenta con ese número y tipo.")
+        audit(u["username"], "fin_banco_crear", f"{kind} id={ref_id}", _ip_of(h))
+        return h.send_json(201, {"ok": True, "id": ref_id})
+
+    @route("PUT", "/api/fin/bank-references/:id", roles=roles_mut)
+    def fin_bank_ref_update(h, u, ident):
+        if not re.fullmatch(r"[a-f0-9]{32}", str(ident or "")):
+            return h.err(404, "Cuenta o beneficiario no encontrado.")
+        if not callable(encrypt_bank_data) or not callable(decrypt_bank_data) or not callable(transaction):
+            return h.err(503, "Gestión cifrada de cuentas no disponible.")
+        try:
+            kind, payload = normalize_bank_record(h.body())
+            cipher = encrypt_bank_data(json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+        except (ValueError, TypeError, UnicodeError) as exc:
+            return h.err(400, str(exc)[:180])
+        except Exception:
+            return h.err(503, "No se pudo preparar el registro cifrado.")
+
+        def update(cur):
+            existing = cur.execute("SELECT id FROM fin_bank_refs WHERE id=?", (ident,)).fetchone()
+            if not existing:
+                return "missing"
+            if bank_duplicate(cur, kind, payload["account_number"], exclude_id=ident):
+                return "duplicate"
+            cur.execute("UPDATE fin_bank_refs SET kind=?,payload=? WHERE id=?",
+                        (kind, sqlite3.Binary(cipher), ident))
+            return "updated"
+
+        try:
+            result = transaction(update)
+        except Exception:
+            return h.err(500, "No se pudo actualizar la cuenta; no se completó ningún cambio.")
+        if result == "missing":
+            return h.err(404, "Cuenta o beneficiario no encontrado.")
+        if result == "duplicate":
+            return h.err(409, "Ya existe otra cuenta con ese número y tipo.")
+        audit(u["username"], "fin_banco_actualizar", f"{kind} id={ident}", _ip_of(h))
+        return h.send_json(200, {"ok": True, "id": ident})
+
+    @route("DELETE", "/api/fin/bank-references/:id", roles=roles_mut)
+    def fin_bank_ref_delete(h, u, ident):
+        if not re.fullmatch(r"[a-f0-9]{32}", str(ident or "")):
+            return h.err(404, "Cuenta o beneficiario no encontrado.")
+        if not callable(transaction):
+            return h.err(503, "Eliminación de cuentas no disponible.")
+
+        def remove_one(cur):
+            row = cur.execute("SELECT kind FROM fin_bank_refs WHERE id=?", (ident,)).fetchone()
+            if not row:
+                return None
+            cur.execute("DELETE FROM fin_bank_refs WHERE id=?", (ident,))
+            return row["kind"]
+
+        try:
+            kind = transaction(remove_one)
+        except Exception:
+            return h.err(500, "No se pudo eliminar la cuenta.")
+        if kind is None:
+            return h.err(404, "Cuenta o beneficiario no encontrado.")
+        audit(u["username"], "fin_banco_eliminar", f"{kind} id={ident}", _ip_of(h))
+        return h.send_json(200, {"ok": True, "id": ident})
+
+    @route("DELETE", "/api/fin/bank-references", roles=roles_mut)
+    def fin_bank_refs_delete_all(h, u, ident):
+        if not callable(transaction):
+            return h.err(503, "Eliminación de cuentas no disponible.")
+
+        def remove_all(cur):
+            count = cur.execute("SELECT COUNT(*) FROM fin_bank_refs").fetchone()[0]
+            cur.execute("DELETE FROM fin_bank_refs")
+            return int(count)
+
+        try:
+            deleted = transaction(remove_all)
+        except Exception:
+            return h.err(500, "No se pudo vaciar el directorio; la operación fue revertida.")
+        audit(u["username"], "fin_bancos_eliminar_todos", f"registros={deleted}", _ip_of(h))
+        return h.send_json(200, {"ok": True, "deleted": deleted})
 
     # ---------------- QR de Cobro Autenticado con Curva Elíptica ECDSA P-256 ----------------
     @route("GET", "/api/fin/qr", roles=roles_read)
