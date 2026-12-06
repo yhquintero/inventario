@@ -44,6 +44,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.novagest.inventario.BuildConfig
 import com.novagest.inventario.R
 import com.novagest.inventario.domain.model.AppResult
 import com.novagest.inventario.domain.model.UserAccount
@@ -232,13 +233,20 @@ fun LoginScreen(vm: AuthViewModel = hiltViewModel(), onLogged: (UserAccount) -> 
             Text(it, color = MaterialTheme.colorScheme.error)
         }
         Spacer(Modifier.height(24.dp))
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp)) {
-                Text("Cuentas de demostración", style = MaterialTheme.typography.titleMedium)
-                Text("admin / Admin123!  ·  Administrador", style = MaterialTheme.typography.bodyMedium)
-                Text("jefe / Jefe123!  ·  Jefe", style = MaterialTheme.typography.bodyMedium)
-                Text("economico / Eco123!  ·  Económico", style = MaterialTheme.typography.bodyMedium)
-                Text("almacenero / Alma123!  ·  Almacenero", style = MaterialTheme.typography.bodyMedium)
+        if (BuildConfig.DEBUG) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Cuentas de demostración · solo servidor local con NOVAGEST_DEMO_USERS=1", style = MaterialTheme.typography.titleMedium)
+                    Text("admin / Admin123!  ·  Administrador", style = MaterialTheme.typography.bodyMedium)
+                    Text("jefe / Jefe123!  ·  Jefe", style = MaterialTheme.typography.bodyMedium)
+                    Text("economico / Eco123!  ·  Económico", style = MaterialTheme.typography.bodyMedium)
+                    Text("almacenero / Alma123!  ·  Almacenero", style = MaterialTheme.typography.bodyMedium)
+                    Text("supervisor / Super123!!  ·  Supervisor", style = MaterialTheme.typography.bodyMedium)
+                    Text("contador / Contador123!  ·  Contador", style = MaterialTheme.typography.bodyMedium)
+                    Text("auditor / Auditor123!  ·  Auditor", style = MaterialTheme.typography.bodyMedium)
+                    Text("vendedor / Vende123!!  ·  Vendedor", style = MaterialTheme.typography.bodyMedium)
+                    Text("Solo para datos ficticios locales. No conectes estas cuentas a datos reales ni a una red pública.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
             }
         }
     }

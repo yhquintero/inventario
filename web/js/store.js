@@ -267,6 +267,7 @@ export function warehouseIcon(name, location, customIcon = "") {
 }
 export const WAREHOUSE_KINDS = { CREACION: "Almacén creado", VALORES: "Valores importados", TRASPASO: "Traspaso", AJUSTE: "Ajuste", ELIMINACION: "Almacén eliminado", DESHACER: "Deshacer", LIMPIEZA: "Inventario limpiado" };
 const THEME = "novagest.theme";
+const PALETTE = "novagest.paleta";
 const WAREHOUSE = "novagest.warehouse";
 // Migra las preferencias heredadas de la marca anterior (tema y almacén en uso)
 try {
@@ -276,13 +277,32 @@ try {
   }
 } catch {}
 
+/**
+ * Identificador único de un registro.
+ *
+ * Usa `crypto.getRandomValues` (no `Math.random`): los identificadores viajan al
+ * servidor y a las auditorías, y con un generador predecible se puede adivinar
+ * el de un registro ajeno o forzar una colisión entre dos equipos. El decimal de
+ * `Date.now()` evita además que dos registros creados en el mismo milisegundo en
+ * el mismo equipo compartan identificador (antes solo cabía esperar 36^8).
+ */
 function uid(prefix = "id") {
-  return prefix + "_" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  let azar = "";
+  if (globalThis.crypto?.getRandomValues) {
+    const bytes = crypto.getRandomValues(new Uint8Array(12));
+    azar = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  } else {
+    // Navegador muy antiguo sin Web Crypto: se mantiene un valor improbable.
+    azar = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+  }
+  return `${prefix}_${Date.now().toString(36)}${azar.slice(0, 16)}`;
 }
 
 function emptyState() {
   return {
     products: [],
+    services: [],
+    serviceJobs: [],
     movements: [],
     cuadres: [],
     audit: [],
@@ -299,6 +319,7 @@ function emptyState() {
     surveys: [],
     settings: {
       theme: "system",
+      palette: "nebula",
       businessName: "NovaGest",
       defaultCupUsd: 750,
       defaultMxnUsd: 20,
@@ -316,7 +337,7 @@ function emptyState() {
     users: [],
   };
 }
-const SHARED = ["resetEpoch", "products", "movements", "cuadres", "audit", "rates", "priceHistory", "weekly", "settings", "warehouses", "warehouseEntries", "customers", "credits", "fichas", "ipvControls", "surveys"];
+const SHARED = ["resetEpoch", "products", "services", "serviceJobs", "movements", "cuadres", "audit", "rates", "priceHistory", "weekly", "settings", "warehouses", "warehouseEntries", "customers", "credits", "fichas", "ipvControls", "surveys"];
 
 /* ------------------------------------------------------------------
  * Tamaño del estado que viaja al servidor.
@@ -555,6 +576,8 @@ class Store {
     const keep = { session: this.state.session, users: this.state.users };
     this.state = { ...emptyState(), ...s, ...keep, settings: { ...emptyState().settings, ...(s.settings || {}) } };
     this.state.settings.theme = localStorage.getItem(THEME) || this.state.settings.theme;
+    // La paleta elegida en este equipo gana sobre lo que traiga el servidor (V-07).
+    try { this.state.settings.palette = localStorage.getItem(PALETTE) || this.state.settings.palette; } catch {}
     this.version = r.version;
     this.closedDays = r.closedDays || this.closedDays;
     if (this.ensureWarehouses()) for (const p of this.state.products) this.recalcProduct(p.id);
@@ -633,6 +656,14 @@ class Store {
       this.version = r.version;
       this.lastSaved = Date.now();
       this.setSync("ok");
+      // La guarda del servidor puede haber recalculado existencias o importes.
+      // Se avisa una sola vez por sesión de guardado para no repetir el mensaje.
+      const rep = r.integrity?.repaired || 0;
+      if (rep && this._repairedNotice !== r.version) {
+        this._repairedNotice = r.version;
+        this.onNotice(`El servidor comprobó los datos y corrigió las existencias de ${rep} producto(s) con el libro de movimientos.`, "info");
+        this._rev++;
+      }
       if (this.dirty) {
         // La respuesta confirma solo el estado enviado, no cambios posteriores.
         // Conserva la versión más reciente antes de iniciar el siguiente envío.
@@ -823,6 +854,7 @@ class Store {
 
   async init() {
     this.state.settings.theme = localStorage.getItem(THEME) || this.state.settings.theme;
+    try { this.state.settings.palette = localStorage.getItem(PALETTE) || this.state.settings.palette; } catch {}
     const me = await api("/me");
     if (me.status === 200 && me.user) {
       setToken(true);
@@ -1582,6 +1614,103 @@ class Store {
     return { ok: true };
   }
 
+  saveService(input) {
+    if (!can(this.state.session?.role, "INVENTORY_EDIT")) return { error: "Tu rol no puede administrar el catálogo de servicios." };
+    if (!input || typeof input !== "object") return { error: "Datos del servicio inválidos." };
+    const name = String(input.name || "").replace(/\s+/g, " ").trim();
+    const category = String(input.category || "Otros servicios informáticos").trim().slice(0, 80);
+    const description = String(input.description || "").trim();
+    const included = String(input.included || "").trim();
+    const duration = String(input.duration || "").trim();
+    const currency = String(input.currency || "USD").toUpperCase();
+    const price = input.price === "" || input.price == null ? null : Number(input.price);
+    const status = input.status === "ACTIVE" ? "ACTIVE" : "DRAFT";
+    if (name.length < 2 || name.length > 120) return { error: "El nombre debe tener entre 2 y 120 caracteres." };
+    if (!category || category.length > 80) return { error: "La categoría del servicio no es válida." };
+    if (description.length > 1200 || included.length > 1600 || duration.length > 100) return { error: "Uno de los campos supera el límite permitido." };
+    if (!/^(USD|CUP|MLC|EUR)$/.test(currency)) return { error: "Moneda no admitida. Elige USD, CUP, MLC o EUR." };
+    if (price !== null && (!Number.isFinite(price) || price < 0 || price > 1e12)) return { error: "La tarifa debe ser un número no negativo y válido." };
+    const duplicate = (this.state.services || []).find((item) => !item.deletedAt && item.id !== input.id
+      && normName(item.name) === normName(name) && normName(item.category) === normName(category));
+    if (duplicate) return { error: `Ya existe «${duplicate.name}» en ${duplicate.category}.` };
+
+    const now = Date.now();
+    const who = this.state.session?.displayName || "sistema";
+    if (!input.id) {
+      if ((this.state.services || []).length >= 5000) return { error: "El catálogo llegó a su límite de 5 000 registros." };
+      const service = { id: uid("srv"), name, category, description, included, duration, currency, price,
+        status, createdAt: now, updatedAt: now, createdBy: who, deletedAt: null };
+      (this.state.services ||= []).unshift(service);
+      this.audit("SERVICE_CREATE", "service", `${name} · ${category}`, service.id);
+      this.emit();
+      return { ok: true, id: service.id };
+    }
+    const service = (this.state.services || []).find((item) => item.id === input.id && !item.deletedAt);
+    if (!service) return { error: "Servicio no encontrado." };
+    Object.assign(service, { name, category, description, included, duration, currency, price, status, updatedAt: now, updatedBy: who });
+    this.audit("SERVICE_UPDATE", "service", `${name} · ${category}`, service.id);
+    this.emit();
+    return { ok: true, id: service.id };
+  }
+
+  deleteService(id) {
+    if (!can(this.state.session?.role, "INVENTORY_EDIT")) return { error: "Tu rol no puede administrar el catálogo de servicios." };
+    const service = (this.state.services || []).find((item) => item.id === id && !item.deletedAt);
+    if (!service) return { error: "Servicio no encontrado." };
+    service.deletedAt = Date.now();
+    service.deletedBy = this.state.session?.displayName || "sistema";
+    this.audit("SERVICE_ARCHIVE", "service", `${service.name} · ${service.category}`, service.id);
+    this.emit();
+    return { ok: true };
+  }
+
+  saveServiceJob(input) {
+    if (!can(this.state.session?.role, "INVENTORY_EDIT")) return { error: "Tu rol no puede gestionar trabajos de servicios." };
+    if (!input || typeof input !== "object") return { error: "Datos del trabajo inválidos." };
+    const service = (this.state.services || []).find((item) => item.id === input.serviceId && !item.deletedAt);
+    if (!service) return { error: "Servicio no encontrado o archivado." };
+    const customer = (this.state.customers || []).find((item) => item.id === input.customerId && !item.deletedAt);
+    if (!customer) return { error: "Selecciona un cliente activo." };
+    const hours = Number(input.hours);
+    const quoteAmount = input.quoteAmount === "" || input.quoteAmount == null ? null : Number(input.quoteAmount);
+    const deliverables = String(input.deliverables || "").trim();
+    const status = ["PLANNED", "IN_PROGRESS", "COMPLETED"].includes(input.status) ? input.status : "PLANNED";
+    if (!Number.isFinite(hours) || hours < 0 || hours > 100000) return { error: "Las horas deben ser un número entre 0 y 100 000." };
+    if (deliverables.length < 2 || deliverables.length > 2000) return { error: "Describe los entregables (2–2 000 caracteres)." };
+    if (quoteAmount !== null && (!Number.isFinite(quoteAmount) || quoteAmount < 0 || quoteAmount > 1e12)) return { error: "El importe de cotización no es válido." };
+    const currency = String(input.currency || service.currency || "USD").toUpperCase();
+    if (!/^(USD|CUP|MLC|EUR)$/.test(currency)) return { error: "Moneda no admitida." };
+    const now = Date.now();
+    const actor = this.state.session?.displayName || "sistema";
+    if (!input.id) {
+      if ((this.state.serviceJobs || []).length >= 10000) return { error: "Se alcanzó el límite de 10 000 trabajos." };
+      const job = { id: uid("sj"), serviceId: service.id, customerId: customer.id, hours, deliverables,
+        quoteAmount, currency, status, createdAt: now, updatedAt: now, createdBy: actor, deletedAt: null };
+      (this.state.serviceJobs ||= []).unshift(job);
+      this.audit("SERVICE_JOB_CREATE", "serviceJob", service.name, job.id);
+      this.emit();
+      return { ok: true, id: job.id };
+    }
+    const job = (this.state.serviceJobs || []).find((item) => item.id === input.id && !item.deletedAt);
+    if (!job) return { error: "Trabajo no encontrado." };
+    Object.assign(job, { serviceId: service.id, customerId: customer.id, hours, deliverables, quoteAmount, currency, status,
+      updatedAt: now, updatedBy: actor });
+    this.audit("SERVICE_JOB_UPDATE", "serviceJob", service.name, job.id);
+    this.emit();
+    return { ok: true, id: job.id };
+  }
+
+  deleteServiceJob(id) {
+    if (!can(this.state.session?.role, "INVENTORY_EDIT")) return { error: "Tu rol no puede gestionar trabajos de servicios." };
+    const job = (this.state.serviceJobs || []).find((item) => item.id === id && !item.deletedAt);
+    if (!job) return { error: "Trabajo no encontrado." };
+    job.deletedAt = Date.now();
+    job.deletedBy = this.state.session?.displayName || "sistema";
+    this.audit("SERVICE_JOB_ARCHIVE", "serviceJob", job.id, job.id);
+    this.emit();
+    return { ok: true };
+  }
+
   saveProduct(p) {
     const name = String(p.name || "").replace(/\s+/g, " ").trim().toUpperCase();
     const key = normName(name);
@@ -1700,6 +1829,9 @@ class Store {
       unitCostUsd: data.type === "VENTA" ? Number(old?.unitCostUsd ?? prod.precioCostoUsd) || 0 : 0,
       center: data.center || "TIENDA", domicilioCup: Number(data.domicilioCup) || 0, notes: data.notes || "",
     };
+    // Importe y costo congelados en la línea (misma fórmula que la guarda del servidor).
+    fields.importeUsd = data.type === "VENTA" ? round2(q * (Number(fields.unitPriceUsd) || 0)) : 0;
+    fields.costoUsd = data.type === "VENTA" ? round2(q * (Number(fields.unitCostUsd) || 0)) : 0;
     let mov, oldProductId = null;
     if (data.id) {
       mov = this.state.movements.find((m) => m.id === data.id);
@@ -1785,19 +1917,23 @@ class Store {
         if (mw !== wid) continue;
         m.stockInicial = stock;
         m.stockFinal = stockFinal(stock, m.type, m.quantity);
-        m.importeUsd = m.type === "VENTA"
-          ? (m.importedAmountUsd != null ? round2(m.importedAmountUsd) : importeUsd(m.type, m.quantity, m.unitPriceUsd))
-          : 0;
+        // Misma fórmula que la guarda del servidor (server/guarda.py): si aquí se
+        // calculara distinto, cada guardado vendría "descuadrado" y el servidor
+        // tendría que repararlo. La comisión no depende del tipo de movimiento:
+        // es un dato del producto que se captura en ese momento.
+        const importeCalculado = m.importedAmountUsd != null
+          ? m.importedAmountUsd
+          : round2((Number(m.quantity) || 0) * (Number(m.unitPriceUsd) || 0));
+        m.importeUsd = m.type === "VENTA" ? round2(importeCalculado) : 0;
         if (m.type === "VENTA") {
           if (m.unitCostUsd == null) m.unitCostUsd = Number(prod.precioCostoUsd) || 0;
           m.costoUsd = round2(m.quantity * (Number(m.unitCostUsd) || 0));
-          m.comisionCup = m.importedCommissionCup != null
-            ? round2(m.importedCommissionCup)
-            : (!soloGestor || m.center === "GESTOR" ? round2(m.quantity * (prod.comisionCup || 0)) : 0);
         } else {
           m.costoUsd = 0;
-          m.comisionCup = 0;
         }
+        m.comisionCup = m.importedCommissionCup != null
+          ? round2(m.importedCommissionCup)
+          : (!soloGestor || m.center === "GESTOR" ? round2((Number(m.quantity) || 0) * (Number(prod.comisionCup) || 0)) : 0);
         if (m.stockFinal < -1e-9 && !err) err = `Stock insuficiente de ${prod.name} en «${this.warehouseName(wid)}» el ${m.date} (quedaría en ${m.stockFinal}).`;
         stock = m.stockFinal;
       }
@@ -1964,10 +2100,18 @@ class Store {
       const prod = this.state.products.find((p) => p.id === it.productId);
       const mid = uid("m");
       movementIds.push(mid);
+      const cantidad = Number(it.qty), precio = Number(it.price);
+      const costoUnit = Number(prod.precioCostoUsd) || 0;
       this.state.movements.unshift({
-        id: mid, saleId, date, productId: prod.id, productName: prod.name, type: "VENTA", quantity: Number(it.qty),
+        id: mid, saleId, date, productId: prod.id, productName: prod.name, type: "VENTA", quantity: cantidad,
         warehouseId: wid,
-        unitPriceUsd: Number(it.price), center, domicilioCup: i === 0 ? Number(domicilioCup) || 0 : 0,
+        unitPriceUsd: precio, center, domicilioCup: i === 0 ? Number(domicilioCup) || 0 : 0,
+        // Importe y costo se congelan en la línea, como exige la guarda del servidor
+        // (`importe = cantidad × precio`): así el informe no tiene que recalcularlos
+        // con el catálogo de hoy ni cambia si mañana sube el precio (V-06).
+        importeUsd: round2(cantidad * precio),
+        costoUsd: round2(cantidad * costoUnit),
+        unitCostUsd: costoUnit,
         notes: notes || "Punto de venta", userName: this.state.session?.displayName, createdAt: Date.now() + i, deletedAt: null,
         ...(isFiado ? { paymentType: "FIADO", customerId, customerName: customer.name } : { paymentType: "CONTADO" }),
       });
@@ -2619,7 +2763,11 @@ class Store {
 
   saveSettings(s) {
     if (s.theme) localStorage.setItem(THEME, s.theme);
-    const onlyTheme = Object.keys(s).every((k) => k === "theme");
+    // La paleta se recuerda también en este equipo (V-07): si el servidor aún no
+    // tiene el ajuste, al abrir se ve la última elegida y no un salto de color.
+    if (s.palette) { try { localStorage.setItem(PALETTE, s.palette); } catch {} }
+    // Cambiar solo la apariencia no ensucia el historial de auditoría.
+    const onlyTheme = Object.keys(s).every((k) => k === "theme" || k === "palette");
     this.state.settings = { ...this.state.settings, ...s };
     if (onlyTheme) return this.emit(false);
     this.audit("SETTINGS", "settings", JSON.stringify(s));

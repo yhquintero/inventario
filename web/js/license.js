@@ -21,12 +21,17 @@ function deviceId() {
   try {
     let id = localStorage.getItem(LS_DEVICE);
     if (!id) {
-      id = "web-" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+      // Identificador de dispositivo con Web Crypto: es el que viaja en la solicitud
+      // de licencia y no debe poder adivinarse ni repetirse entre equipos.
+      const azar = globalThis.crypto?.getRandomValues
+        ? Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("")
+        : Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+      id = "web-" + azar.slice(0, 16);
       localStorage.setItem(LS_DEVICE, id);
     }
     return id;
   } catch {
-    return "web-" + Math.random().toString(36).slice(2, 8);
+    return "web-" + Math.random().toString(36).slice(2, 8); // sin almacenamiento: solo de sesión
   }
 }
 

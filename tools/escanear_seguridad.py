@@ -71,12 +71,38 @@ REGLAS = [
     ("WEB-004", "MEDIA", "CWE-79", "eval / new Function / document.write",
      r'\beval\(|new Function\(|document\.write', {".js", ".mjs"},
      "Prohibido: elimina cualquier eval; usa JSON.parse y DOM seguro."),
+    # Solo los cuerpos de petición (lectura de la red o del fichero subido por el
+    # usuario) deben usar `parse_constant`: lo que ya está en la propia base es de
+    # confianza y pasa antes por guarda.sanear().
+    ("INP-001", "ALTA", "CWE-1321", "Cuerpo de petición JSON sin rechazar NaN/Infinity",
+     r'json\.loads\((?=[^;\n]*(?:self\.rfile|request\.body|rfile|sys\.stdin))(?![^;\n]*parse_constant)',
+     {".py"},
+     "Usa parse_constant=... al leer JSON de la red: NaN/Infinity son válidos en Python pero el "
+     "navegador los convierte en null y todos los totales quedan mal sin error visible."),
+    ("INP-003", "ALTA", "CWE-20", "Estado servido sin sanear",
+     r'def state_get\(',
+     {"server/novagest_server.py"},
+     "Sirve el estado a través de guarda.sanear(): una base restaurada o editada por detrás no "
+     "debe poder romper a todos los clientes con un NaN o un número gigante."),
+    ("INP-002", "CRÍTICA", "CWE-20", "Mutación de estado sin guarda de integridad",
+     r'@route\("(?:PUT|POST)", "/api/state"\)',
+     {"server/novagest_server.py"},
+     "Todo guardado del estado debe pasar por guarda.validar() y auditar el rechazo; sin esta "
+     "capa el cliente puede inventar existencias, importes, fechas e identificadores."),
+    ("JSN-001", "MEDIA", "CWE-330", "Identificador generado con Math.random",
+     r'(?:id|uid|token|nonce|code)\s*[:=][^;\n]*Math\.random\(',
+     {".js", ".mjs"},
+     "Usa crypto.getRandomValues (Web Crypto). Un identificador predecible permite adivinar el "
+     "de un registro ajeno o forzar colisiones entre equipos."),
     ("KOT-001", "MEDIA", "CWE-321", "Clave criptográfica fija o débil en código",
      r'(?i)(?:val|var)\s+\w*(?:key|secret|passphrase)\s*=\s*["\'][^"\']+["\']', {".kt"},
      "Deriva la clave del Keystore (ver DatabaseKey.kt); nunca literales."),
 ]
 
 EXCLUIR_DIRS = {".git", "venv", ".venv", "node_modules", "build", ".gradle", "__pycache__", "docs", "xlsx"}
+# Fixtures de pruebas de interfaz: se ejecutan como script (no empiezan por test_) y
+# contienen a propósito credenciales y TOTP ficticios de una instalación temporal.
+EXCLUIR_FIXTURES = {"access_flow_fixture.py"}
 EXCLUIR_FILES = {"escanear_seguridad.py", "test_escanear_seguridad.py", "auditoria_seguridad.py", "xlsx.full.min.js", "qrcode.mjs"}
 
 
@@ -95,7 +121,7 @@ def escanear() -> list[dict]:
             rel = path.relative_to(ROOT)
             if any(part in EXCLUIR_DIRS for part in rel.parts):
                 continue
-            if path.name in EXCLUIR_FILES or path.suffix not in exts:
+            if path.name in EXCLUIR_FILES or path.name in EXCLUIR_FIXTURES or path.suffix not in exts:
                 continue
             rels = str(rel)
             es_test = (
@@ -133,6 +159,10 @@ def escanear() -> list[dict]:
                     continue  # trust-anchors user es necesario para mkcert en LAN
                 if rid == "WEB-003" and "X-CP" in texto:
                     continue
+                if rid == "INP-003" and "guarda.sanear(" in texto:
+                    continue  # el handler sirve el estado ya saneado
+                if rid == "SRV-003" and re.search(r'(?i)sin mostrarla|no se imprime|oculta', linea):
+                    continue  # el mensaje avisa de que NO se muestra el secreto
                 if rid == "SRV-001" and "REQUIRE_HTTPS" in texto:
                     continue
                 hallazgos.append({

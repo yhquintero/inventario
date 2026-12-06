@@ -170,6 +170,8 @@ const state = {
     { id: "p1", name: "PANEL SOLAR 500W", category: "Solar / Energía", stockInicial: 15, stockActual: 15, stocks: { w1: 12, w2: 3 }, stocksInicial: { w1: 15, w2: 0 }, precioVentaUsd: 100, precioVenta2Usd: 0, precioCostoUsd: 60, comisionCup: 5, minStock: 1, observaciones: "", barcode: "7501234567890", deletedAt: null, createdAt: 1 },
     { id: "p2", name: "NEVERA 11 PIES", category: "Refrigeración", stockInicial: 4, stockActual: 3, stocks: { w1: 3, w2: 0 }, stocksInicial: { w1: 4, w2: 0 }, precioVentaUsd: 900, precioVenta2Usd: 0, precioCostoUsd: 700, comisionCup: 20, minStock: 1, observaciones: "", deletedAt: null, createdAt: 2 },
   ],
+  services: [],
+  serviceJobs: [],
   movements: [
     { id: "m1", date: "2026-09-20", productId: "p1", productName: "PANEL SOLAR 500W", type: "VENTA", quantity: 1, unitPriceUsd: 100, importeUsd: 100, center: "TIENDA", comisionCup: 5, warehouseId: "w1", stockInicial: 13, stockFinal: 12, deletedAt: null, createdAt: 3 },
   ],
@@ -204,7 +206,47 @@ const atest = async (name, fn) => {
   catch (e) { fail++; console.log(`  ✖ ${name}\n     ${e.message}`); }
 };
 
+test("Transfermóvil tiene pestaña propia junto a Cuentas & Cobro QR ECC", () => {
+  const finance = readFileSync(join(root, "web/js/financiero.js"), "utf8");
+  const catalogStart = finance.indexOf("function renderCatalogoYQr() {");
+  const transferStart = finance.indexOf("function renderTransfermovil() {");
+  const catalogEnd = finance.indexOf("\nfunction ", catalogStart + 10);
+  const catalog = finance.slice(catalogStart, catalogEnd);
+  const transfer = finance.slice(transferStart, catalogStart);
+  assert.match(finance, /\["catalogo", "🗂️ Cuentas & Cobro QR ECC"\],\s*\["transfermovil", "🏦 Cuentas Transfermóvil"\]/, "la nueva pestaña debe estar junto a Cuentas & Cobro QR ECC");
+  assert.match(finance, /st\.tab === "transfermovil"\) contenidoTab = renderTransfermovil\(\)/, "la pestaña nueva debe mostrar su directorio dedicado");
+  assert.doesNotMatch(catalog, /Cuentas Transfermóvil|finBankDirectoryTitle|bankDirectory/, "el directorio debe salir del módulo QR");
+  assert.match(transfer, /finBankDirectoryTitle/, "el directorio debe vivir en la pestaña propia");
+  for (const heading of ["No.", "ID", "Número de la cuenta", "Moneda", "Sucursal", "Móvil / contacto"]) assert.ok(transfer.includes(`<th>${heading}</th>`));
+  assert.match(finance, /Copiar bloque para factura/);
+  assert.match(finance, /No crea ni certifica una factura fiscal/);
+  assert.match(finance, /\["tm-reveal", "tm-invoice", "tm-copy-number"\]/, "cada acción debe pasar por el revelado auditado");
+  assert.match(transfer, /data-fin-act="tm-reveal-all"/);
+  assert.match(transfer, /data-fin-act="tm-hide-all"/);
+  assert.match(transfer, /data-fin-act="tm-add"/);
+  assert.match(transfer, /data-fin-act="tm-edit"/);
+  assert.match(transfer, /data-fin-act="tm-delete"/);
+  assert.match(transfer, /data-fin-act="tm-delete-all"/);
+  assert.match(transfer, /data-fin-act="tm-export-trm"/);
+  assert.ok(transfer.indexOf('data-fin-act="tm-delete-all"') < transfer.indexOf('data-fin-act="tm-export-trm"'));
+  assert.ok(transfer.indexOf('data-fin-act="tm-export-trm"') < transfer.indexOf('data-fin-act="tm-export"'));
+  const bankServer = readFileSync(join(root, "server/financiero.py"), "utf8");
+  for (const route of ["/api/fin/bank-references", "/api/fin/bank-references/:id"]) assert.ok(bankServer.includes(route));
+  assert.match(bankServer, /fin_bancos_eliminar_todos/);
+  assert.match(finance, /st\.revealedBankRefs\[x\.id\] = response/, "el estado del número revelado se conserva por ID");
+  assert.match(finance, /st\.revealedBankRefs = \{\}/, "ocultar todos o recargar debe borrar el estado de revelado");
+  assert.match(finance, /bankRevealGeneration/, "ocultar todos debe cancelar un revelado masivo pendiente");
+  assert.match(finance, /\.filter\(Boolean\)\.join\("\\n"\)/, "el bloque copiado debe usar saltos de línea reales");
+  assert.match(finance, /Número completo revelado/);
+  const server = readFileSync(join(root, "server/novagest_server.py"), "utf8");
+  assert.match(server, /route_part\.startswith\(":"\)/, "el enrutador debe resolver parámetros dinámicos antes de sufijos fijos");
+  assert.match(server, /params\.get\("id", ident\)/, "el endpoint de revelado debe recibir el ID y no el sufijo reveal");
+});
+
 /* ----------------------------- arranque de la app ----------------------------- */
+// Igual que el navegador: `theme.js` se carga ANTES que `app.js` (index.html lo
+// encadena así con los imports). El import explícito imita ese orden y garantiza
+// que las funciones puras del tema estén evaluadas cuando la app pinta.
 await import(pathToFileURL(join(tmp, "js/app.js")).href);
 const { api } = await import(pathToFileURL(join(tmp, "js/api.js")).href);
 const legalModule = await import(pathToFileURL(join(tmp, "js/legal.js")).href);
@@ -450,6 +492,13 @@ test("los informes muestran encabezado y controles de impresión/PDF", () => {
   assert.match(weekly, /Informe semanal/);
   assert.match(weekly, /Cockpit Financiero/);
   assert.match(weekly, /Imprimir \/ PDF/);
+  // V-06: los datos ampliados llegan al informe, no solo al módulo de cálculo.
+  assert.match(weekly, /Ticket medio/, "el informe semanal muestra el ticket medio");
+  assert.match(weekly, /Venta por día de la semana/, "y el reparto por día de la semana");
+  assert.match(weekly, /Venta por franja del día/, "y el reparto por franja horaria");
+  assert.match(weekly, /Venta por vendedor/, "y quién vende");
+  assert.match(weekly, /Venta por medio de pago/, "y cuánto va fiado");
+  assert.match(weekly, /Esta semana frente a la anterior/, "y la comparación con la semana previa");
   const reports = go("reports");
   assert.match(reports, /Comprobación de inventario/);
   assert.match(reports, /data-period="anual"/);
@@ -457,6 +506,28 @@ test("los informes muestran encabezado y controles de impresión/PDF", () => {
   assert.match(reports, /id="reportDate"/);
   assert.match(reports, />PDF</);
   assert.match(reports, /sticky-data-wrap reports-table-scroll/);
+});
+
+test("el informe mensual pinta el ritmo del mes y los datos ampliados", () => {
+  const html = go("monthly");
+  assert.match(html, /Informe mensual/);
+  assert.match(html, /Ritmo del mes/, "falta el ritmo del mes");
+  assert.match(html, /Avance de la meta/, "falta el avance de la meta");
+  assert.match(html, /Semana anterior/, "falta la comparación de semanas");
+  assert.match(html, /Ticket medio/, "falta el ticket medio");
+  assert.match(html, /Venta por categoría/, "falta el desglose por categoría");
+  assert.match(html, /Venta por franja del día/, "falta la franja horaria");
+});
+
+test("el Panel muestra las tarjetas nuevas del Dashboard", () => {
+  const html = go("home");
+  assert.match(html, /Ticket medio \(30 días\)/, "falta la tarjeta del ticket medio");
+  assert.match(html, /Mejor día de la semana/, "falta el mejor día de la semana");
+  assert.match(html, /Mejor franja/, "falta la mejor franja horaria");
+  assert.match(html, /Venta por vendedor \(30 días\)/, "falta el desglose por vendedor");
+  assert.match(html, /Cuentas Transfermóvil/, "falta el acceso directo al módulo de importación");
+  assert.match(html, /data-nav="finanzas"/, "el acceso debe llevar a Económico y financiero");
+  assert.match(html, /dashboard-appearance-chip/, "el Panel debe indicar paleta y modo activos");
 });
 
 test("el Panel muestra totales por categoría y por almacén", () => {
@@ -567,6 +638,58 @@ test("Inventario muestra el almacén en uso y el botón de importar", () => {
   assert.match(html, /PANEL SOLAR 500W/);
   assert.match(html, /sticky-data-wrap inventory-table-scroll/);
   assert.match(html, /data-act="print"/);
+});
+
+test("Servicios informáticos: explorar y agregar sin mezclar servicios con stock", () => {
+  const originalServices = store.state.services;
+  const originalServiceJobs = store.state.serviceJobs;
+  const originalRole = store.state.session.role;
+  const stock = store.state.products[0].stockActual;
+  try {
+    store.state.services = [];
+    const html = go("inventory");
+    assert.match(html, /＋ Nuevo servicio/);
+    assert.match(html, /Ver \d+ ideas de servicios y agregarlas al catálogo/);
+    assert.match(html, /Revisión y diagnóstico/);
+    assert.match(html, /Arquitectura y puesta en marcha/);
+    assert.match(html, /cracks, activadores no autorizados ni elusión de licencias/);
+    assert.match(html, /data-service-add="revision-puesto"/);
+    assert.match(html, /id="savedServiceSearch"/);
+    assert.match(html, /id="serviceStatusFilter"/);
+
+    const template = { name: "Revisión inicial de computadora o portátil", category: "Revisión y diagnóstico", description: "Inspección de equipo" };
+    const created = store.saveService({ ...template, status: "DRAFT", currency: "USD", price: null });
+    assert.equal(created.error, undefined);
+    assert.equal(store.state.services[0].name, "Revisión inicial de computadora o portátil");
+    assert.equal(store.state.services[0].status, "DRAFT");
+    assert.equal(store.state.products[0].stockActual, stock, "guardar servicios no altera existencias de productos");
+    assert.match(store.saveService({ name: store.state.services[0].name, category: store.state.services[0].category }).error, /Ya existe/);
+    // Regresión del sink de precio: el atributo del modal debe escaparse.
+    assert.ok(readFileSync(join(root, "web/js/app.js"), "utf8").includes('value="${esc(source.price ?? "")}"'));
+    const job = store.saveServiceJob({ serviceId: created.id, customerId: "c1", hours: 2.5,
+      deliverables: "Equipo configurado y prueba de aceptación", quoteAmount: 150, currency: "USD", status: "PLANNED" });
+    assert.equal(job.error, undefined);
+    const jobHtml = go("inventory");
+    assert.match(jobHtml, /María Pérez/);
+    assert.match(jobHtml, /Imprimir cotización/);
+    assert.match(jobHtml, /data-service-status="DRAFT"/);
+    const serviceUi = readFileSync(join(root, "web/js/app.js"), "utf8");
+    assert.match(serviceUi, /function serviceJobModal\(/);
+    assert.match(serviceUi, /function printServiceQuote\(/);
+    assert.match(serviceUi, /no es factura fiscal/i);
+    assert.equal(store.deleteServiceJob(job.id).ok, true);
+    assert.equal(store.deleteService(created.id).ok, true);
+    assert.ok(store.state.services[0].deletedAt, "archivar conserva el registro con marca de borrado lógico");
+
+    store.state.session.role = "VENDEDOR";
+    assert.doesNotMatch(go("inventory"), /＋ Nuevo servicio|data-service-add=/, "los roles sin permiso no reciben controles de edición");
+    assert.match(store.saveService({ name: "Servicio bloqueado", category: "Otro" }).error, /no puede administrar/);
+  } finally {
+    store.state.services = originalServices;
+    store.state.serviceJobs = originalServiceJobs;
+    store.state.session.role = originalRole;
+    go("inventory");
+  }
 });
 
 test("Catálogo completo: no muestra productos eliminados y el stock cero es neutral", () => {

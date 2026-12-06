@@ -104,9 +104,9 @@ NovaGest admite dos escenarios relacionados, pero no equivalentes:
 
 1. Conecta la laptop/PC y los teléfonos a la misma Wi-Fi o hotspot. Ejecuta `powershell -ExecutionPolicy Bypass -File .\\server\\iniciar-https.ps1`.
 2. El script abre el puerto 8443 en el Firewall, crea certificado HTTPS con los nombres/IP disponibles y muestra las URL del equipo. Desde otro equipo **usa la URL HTTPS con IP que imprime**, por ejemplo `https://192.168.1.20:8443`; no uses `localhost` (en el teléfono, `localhost` significa el propio teléfono).
-3. El script indica la ubicación de la CA raíz pública de mkcert. Para Android/iOS que necesiten confiar en ese certificado local, instala **solo el certificado público de CA** siguiendo el menú que muestra el script. **Nunca copies ni compartas `rootCA-key.pem`**. NovaGest Android confía en certificados de usuario para este flujo.
+3. El script indica la ubicación de la CA raíz pública de mkcert. Para desarrollo Android instala **solo el certificado público de CA** y usa una compilación `debug`; esa variante acepta la CA de usuario y HTTP de laboratorio. **Nunca copies ni compartas `rootCA-key.pem`**. La compilación `release` solo confía en CA del sistema y bloquea HTTP: para distribuirla, usa un certificado TLS de una CA reconocida, no una CA local instalada por el usuario.
 4. Abre `https://<IP-impresa>:8443/api/health` desde el móvil. Debe responder el estado de NovaGest; luego abre la raíz de esa misma IP e inicia sesión con tu usuario.
-5. En Android, escribe exactamente esa URL HTTPS en **Servidor**. La app bloquea HTTP sin cifrar. La Web PWA debe abrirse al menos una vez desde esa URL para instalarse/guardar su shell offline.
+5. En Android, escribe exactamente esa URL HTTPS en **Servidor**. La app bloquea HTTP en `release`; la Web PWA debe abrirse al menos una vez desde esa URL para instalarse/guardar su shell offline.
 
 Si la IP cambia por DHCP, vuelve a ejecutar el script y usa la URL/certificado actualizados. Para servidor Linux/macOS, usa un reverse proxy HTTPS confiable (por ejemplo, Caddy con DNS/certificado apropiados para la red); no publiques el puerto HTTP 8080 como sustituto de HTTPS.
 
@@ -298,6 +298,8 @@ Los dos límites de tamaño se ajustan sin tocar el código:
 |---|---|---|
 | `MAX_STATE_MB` | `32` | Tamaño máximo del cuerpo que se acepta al guardar el estado (`PUT /api/state`) |
 | `MAX_BODY_MB` | `48` | Tope general del resto de peticiones |
+| `REQUEST_TIMEOUT_SECONDS` | `60` | Segundos máximos sin actividad en una conexión HTTP (acotado entre 5 y 300) |
+| `MAX_CONCURRENT_REQUESTS` | `64` | Solicitudes/conexiones atendidas en paralelo por proceso (acotado entre 8 y 512); el exceso recibe HTTP 503 con `Retry-After` |
 | `ENTRIES_BUDGET_MB` | `2` | Presupuesto del historial de entradas (Entradas) que se guarda en el estado |
 
 ```bash
@@ -306,7 +308,12 @@ MAX_STATE_MB=64 MAX_BODY_MB=80 ENTRIES_BUDGET_MB=4 python3 server/novagest_serve
 ```
 
 Si una petición se pasa del tope, el servidor responde **413** con un mensaje que dice el
-máximo permitido; la app no se queda «colgada» esperando.
+máximo permitido; la app no se queda «colgada» esperando. El timeout limita el tiempo de
+inactividad de cada conexión para evitar hilos retenidos por clientes lentos. El cupo de
+concurrencia limita los hilos por proceso y devuelve **503 + `Retry-After: 5`** cuando se llena;
+los clientes deben reintentar con espera exponencial. Ajusta ambos según los recursos reales del
+servidor y el tamaño de la instalación; detrás de un proxy inverso, aplica límites equivalentes
+en el proxy y conserva `TRUST_PROXY=0` salvo que este sea el único acceso de red.
 
 ### El estado se recorta solo
 
@@ -329,3 +336,13 @@ anteriores o mover las fotos a un almacén externo.
 ## Producción
 
 En la primera ejecución configura `NOVAGEST_DEMO_USERS=0` y `NOVAGEST_ADMIN_PASSWORD` con una contraseña propia (mínimo 10 caracteres); el servidor no crea cuentas demo por defecto. Para pruebas locales, habilita las cuentas conocidas solo de forma explícita con `NOVAGEST_DEMO_USERS=1`. Antes de usar datos reales, sigue la lista de endurecimiento de [SECURITY.md](../SECURITY.md#-recomendaciones-para-producción): verificación en dos pasos para el Administrador, solo HTTPS, claves de cifrado fuera del servidor y copias replicadas fuera del equipo.
+
+Antes de producción, ejecuta el pre-vuelo **local y de solo lectura**:
+
+```bash
+python3 tools/preflight_produccion.py --data-dir "${DATA_DIR:-data}"
+# Si TLS termina en un proxy inverso, valida además su CIDR de confianza:
+python3 tools/preflight_produccion.py --data-dir "${DATA_DIR:-data}" --behind-proxy
+```
+
+El comando no modifica la base ni imprime los secretos. Un resultado exitoso no certifica el TLS público, firewall/WAF, permisos del sistema operativo fuera de `DATA_DIR` ni configuración del proveedor; esos puntos requieren verificación operativa aparte.

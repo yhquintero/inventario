@@ -49,7 +49,7 @@ TIPOS_ENTIDAD_INFO: dict[str, dict[str, str]] = {
     "TCP": {
         "etiqueta": "Trabajador por Cuenta Propia (TCP · Cuba)",
         "marco_sugerido": "CUBA_NCIF",
-        "regimen": "NCIF Simplificada + Régimen General ONAT (Ventas 10 %, Ingresos Personales progresivo, Cuenta Fiscal Bancarizada)",
+        "regimen": "NCIF Simplificada + régimen TCP ONAT pendiente de parametrizar por modalidad, actividad y período vigente",
     },
     "CNA": {
         "etiqueta": "Cooperativa No Agropecuaria (CNA · Cuba)",
@@ -304,14 +304,14 @@ def calcular_liquidacion_tributaria(
     tributos_operativos_onat = money(imp_ventas + imp_ft + contrib_ss + contrib_terr)
 
     base_imponible_cuba = money(max(0.0, utilidad_antes_impuestos))
-    if tipo == "TCP":
-        # Escala progresiva simplificada de ingresos personales netos para TCP
-        imp_utilidades_cuba = money(base_imponible_cuba * 0.25)
-    else:
-        imp_utilidades_cuba = money(base_imponible_cuba * (pct_util / 100.0))
+    # El régimen TCP no puede aproximarse con una tasa plana: la declaración depende
+    # del régimen/actividad, bases, gastos deducibles, período y modelo vigente. Hasta
+    # configurar y validar esos datos, se devuelve null (sin base), nunca un 0 ficticio.
+    tcp_pendiente = tipo == "TCP"
+    imp_utilidades_cuba = None if tcp_pendiente else money(base_imponible_cuba * (pct_util / 100.0))
 
-    total_onat_usd = money(tributos_operativos_onat + imp_utilidades_cuba)
-    total_onat_cup = money(total_onat_usd * tasa_op)
+    total_onat_usd = None if tcp_pendiente else money(tributos_operativos_onat + imp_utilidades_cuba)
+    total_onat_cup = None if total_onat_usd is None else money(total_onat_usd * tasa_op)
 
     # 2. Cálculo Internacional (NIIF / IVA + Impuesto Sociedades)
     pct_iva = float(perfil.get("iva_pct", 16.0))
@@ -321,13 +321,19 @@ def calcular_liquidacion_tributaria(
     imp_renta_intl = money(max(0.0, utilidad_antes_impuestos) * (pct_util / 100.0))
     total_intl = money(iva_neto + imp_renta_intl)
 
-    conceptos_cuba = [
+    conceptos_cuba = ([{
+        "codigo": "PENDIENTE",
+        "concepto": "Régimen TCP: modelo, base y tributos por validar",
+        "periodicidad": "Sin cálculo hasta configurar actividad, modalidad y período vigentes",
+        "monto": None,
+        "monto_cup": None,
+    }] if tcp_pendiente else [
         {"codigo": "ONAT-0114022", "concepto": f"Impuesto sobre las Ventas / Servicios ({pct_ventas:.1f} %)", "periodicidad": "Mensual (antes del día 20)", "monto": imp_ventas, "monto_cup": money(imp_ventas * tasa_op)},
         {"codigo": "ONAT-0201022", "concepto": f"Contribución Territorial Desarrollo Local ({pct_terr:.1f} %)", "periodicidad": "Mensual (antes del día 20)", "monto": contrib_terr, "monto_cup": money(contrib_terr * tasa_op)},
-        {"codigo": "ONAT-0610322", "concepto": f"Impuesto por Utilización de Fuerza de Trabajo ({pct_ft:.1f} %)", "periodicidad": "Mensual / Trimestral", "monto": imp_ft, "monto_cup": money(imp_ft * tasa_op)},
+        {"codigo": "ONAT-0610322", "concepto": "Impuesto por Utilización de Fuerza de Trabajo", "periodicidad": "Revisar régimen y período", "monto": imp_ft, "monto_cup": money(imp_ft * tasa_op)},
         {"codigo": "ONAT-0820132", "concepto": f"Contribución a la Seguridad Social ({pct_ss:.1f} %)", "periodicidad": "Mensual", "monto": contrib_ss, "monto_cup": money(contrib_ss * tasa_op)},
         {"codigo": "ONAT-0111022", "concepto": f"Provisión Impuesto s/ Utilidades o Ingresos ({pct_util:.1f} %)", "periodicidad": "Pago a cuenta trimestral / DJ Anual", "monto": imp_utilidades_cuba, "monto_cup": money(imp_utilidades_cuba * tasa_op)},
-    ]
+    ])
 
     conceptos_intl = [
         {"codigo": "VAT-OUT", "concepto": f"IVA Trasladado / Débito Fiscal ({pct_iva:.1f} %)", "periodicidad": "Mensual", "monto": iva_debito},
@@ -343,10 +349,11 @@ def calcular_liquidacion_tributaria(
         "marco_activo": marco,
         "tipo_entidad": tipo,
         "impuesto_utilidades_estimado": impuesto_utilidades_activo,
-        "tasa_efectiva_pct": money((total_onat_usd / ingresos_operativos) * 100.0) if ingresos_operativos > 0 else 0.0,
+        "tasa_efectiva_pct": None if total_onat_usd is None else (money((total_onat_usd / ingresos_operativos) * 100.0) if ingresos_operativos > 0 else 0.0),
         "cuba_onat": {
+            "estado_modelo": "PENDIENTE_VALIDACION" if tcp_pendiente else "ESTIMACION",
             "conceptos": conceptos_cuba,
-            "tributos_operativos": tributos_operativos_onat,
+            "tributos_operativos": None if tcp_pendiente else tributos_operativos_onat,
             "impuesto_utilidades": imp_utilidades_cuba,
             "total_usd": total_onat_usd,
             "total_cup": total_onat_cup,

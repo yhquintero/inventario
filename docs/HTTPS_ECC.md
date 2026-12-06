@@ -11,6 +11,12 @@ Fecha: 2026-12-04. Alcance: Web servida por NovaGest y License Studio (Keygen We
 
 No existe un certificado «seguro para siempre». ECC no garantiza seguridad poscuántica. Una CA puede firmar un certificado cuyo sujeto tiene clave EC usando una clave de CA de otro algoritmo; eso no convierte la clave pública del servidor en RSA.
 
+### Distinguir la CA local del certificado HTTPS del servidor
+
+Si el visor muestra `O=mkcert development certificate`, está mostrando la **autoridad raíz local de desarrollo** de mkcert, no necesariamente el certificado hoja que presenta el servidor. El `OU` derivado de la cuenta de Windows puede mostrar caracteres acentuados escapados como bytes UTF-8 (por ejemplo `\C3\A1`); no significa por sí mismo que TLS esté roto. La CA raíz es el ancla de confianza: reemplazarla obliga a distribuir e instalar la nueva raíz en cada dispositivo y a reemitir los certificados hoja. No se debe rotar solo por estética.
+
+Para la conexión HTTPS, la identidad que importa es el nombre/IP de la URL, incluido en `subjectAltName` (SAN). Poner el nombre de una persona como `CN` no hace válido `https://<IP>` ni `https://<dominio>`; el nombre del titular puede ser metadata del certificado, pero nunca sustituye el SAN. mkcert sirve para desarrollo local y no equivale a un certificado públicamente confiable. En producción se debe usar un dominio controlado por el titular y una CA pública, por ejemplo ACME.
+
 ## Cambios aplicados
 
 `server/tls_ecc.py:create_ecc_ssl_context`, usado por servidor y License Studio:

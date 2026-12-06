@@ -28,6 +28,11 @@
         <p>Esta aplicación necesita JavaScript para funcionar. Actívalo en tu navegador y recarga la página.</p>
       </div>
     </noscript>
+    <!-- Defensas de navegador independientes de la app: retira nodos de script
+         inyectados y cancela enlaces a otro esquema/origen. La CSP sigue siendo
+         la primera barrera; esto es la segunda y no rompe nada de lo que la app
+         crea (nunca genera script/iframe/object). -->
+    <script src="./js/defensas.js" defer></script>
     <script type="module" src="./js/app.js"></script>
   </body>
 </html>

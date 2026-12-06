@@ -7,6 +7,7 @@ import com.novagest.inventario.data.local.entity.ExchangeRateEntity
 import com.novagest.inventario.data.local.entity.MovementEntity
 import com.novagest.inventario.data.local.entity.ProductEntity
 import com.novagest.inventario.data.local.entity.SettingsEntity
+import com.novagest.inventario.BuildConfig
 import com.novagest.inventario.data.local.entity.UserEntity
 import com.novagest.inventario.domain.model.MovementType
 import com.novagest.inventario.domain.model.SaleCenter
@@ -176,12 +177,20 @@ object DatabaseSeeder {
                 securityAnswerHash = PasswordHasher.hash(answer.lowercase().trim(), ansSalt) + ":" + ansSalt
             )
         }
-        return listOf(
+        val users = mutableListOf(
             user("admin", "Yosvany Hernández", "admin@novagest.app", "ADMINISTRADOR", "Admin123!", "¿Ciudad de la tienda?", "pinar"),
             user("jefe", "Jefe de Tienda", "jefe@novagest.app", "JEFE", "Jefe123!", "¿Ciudad de la tienda?", "pinar"),
             user("economico", "Área Económica", "economia@novagest.app", "ECONOMICO", "Eco123!", "¿Ciudad de la tienda?", "pinar"),
             user("almacenero", "Almacén Central", "almacen@novagest.app", "ALMACENERO", "Alma123!", "¿Ciudad de la tienda?", "pinar")
         )
+        // Los roles y claves de fixture adicionales existen únicamente en APKs de depuración.
+        if (BuildConfig.DEBUG) users += listOf(
+            user("supervisor", "Supervisor de Pruebas", "supervisor@novagest.app", "SUPERVISOR", "Super123!!", "¿Ciudad de la tienda?", "pinar"),
+            user("contador", "Contabilidad de Pruebas", "contador@novagest.app", "CONTADOR", "Contador123!", "¿Ciudad de la tienda?", "pinar"),
+            user("auditor", "Auditor de Pruebas", "auditor@novagest.app", "AUDITOR", "Auditor123!", "¿Ciudad de la tienda?", "pinar"),
+            user("vendedor", "Vendedor de Pruebas", "vendedor@novagest.app", "VENDEDOR", "Vende123!!", "¿Ciudad de la tienda?", "pinar")
+        )
+        return users
     }
 
     fun categorize(name: String): String {

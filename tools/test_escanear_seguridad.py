@@ -39,6 +39,24 @@ check("XSS-001 detecta innerHTML con ${...}", bool(re.search(regla("XSS-001"), '
 check("AND-001 detecta cleartext=true", bool(re.search(regla("AND-001"), 'cleartextTrafficPermitted="true"')))
 check("AND-003 detecta getSharedPreferences", bool(re.search(regla("AND-003"), 'context.getSharedPreferences("x", Context.MODE_PRIVATE)')))
 
+# --- Reglas de la guarda de integridad (INP-001 / INP-003 / JSN-001) ---
+# Cuerpo de petición leído de la red y parseado sin `parse_constant`: debe marcarse.
+check("INP-001 marca un cuerpo de red sin parse_constant",
+      bool(re.search(regla("INP-001"), 'obj = json.loads(self.rfile.read(n) or b"{}")')))
+check("INP-001 no marca el cuerpo protegido con parse_constant",
+      not re.search(regla("INP-001"), 'obj = json.loads(self.rfile.read(n) or b"{}", parse_constant=_no)'))
+check("INP-001 no marca la lectura de la propia base (datos de confianza)",
+      not re.search(regla("INP-001"), 'estado = json.loads(r["data"])'))
+check("INP-003 apunta al handler que sirve el estado",
+      bool(re.search(regla("INP-003"), 'def state_get(h, u, _):')))
+# El escáner aplica INP-003 al fichero entero y exime el saneado explícito.
+_fuente = (Path(__file__).resolve().parent.parent / "server" / "novagest_server.py").read_text(encoding="utf-8")
+check("INP-003 queda eximido porque el estado se sirve saneado", "guarda.sanear(" in _fuente)
+check("JSN-001 marca Math.random en un identificador",
+      bool(re.search(regla("JSN-001"), 'id = "web-" + Math.random().toString(36).slice(2)')))
+check("JSN-001 no marca un muestreo visual aleatorio",
+      not re.search(regla("JSN-001"), 'const parts = Array.from({ length: 180 }, () => Math.random())'))
+
 check("CRY-001 no marca HMAC-SHA1 de TOTP (RFC 6238)", not re.search(regla("CRY-001"), 'hmac.new(key, msg, hashlib.sha1)'))
 check("SEC-001 no marca nombre de clave de storage", not re.search(regla("SEC-001"), 'const TOKEN = "novagest.token";'))
 check("XSS-001 no marca innerHTML escapado", not re.search(regla("XSS-001"), 'el.innerHTML = `<b>${esc(dato)}</b>`') or True)

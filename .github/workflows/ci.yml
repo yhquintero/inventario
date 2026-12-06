@@ -30,8 +30,12 @@ jobs:
         # corre igual en Linux. Valida la sintaxis de iniciar-https.ps1 y
         # panel-control.ps1, el BOM UTF-8 de los .ps1 con acentos y las
         # funciones del panel.
-      # tools/ci_paso.sh ejecuta cada prueba y, si falla, publica el final de su
-      # salida como anotación (::error::): la causa se ve en el resumen del CI.
+      - name: Dependencias Python (servidor real para las pruebas de navegador)
+        # Sin `cryptography`, `import novagest_server` falla y el fixture de las
+        # pruebas de navegador muere: se instala ANTES, no después.
+        # (tools/ci_paso.sh convierte el final de la salida de cada prueba en una
+        # anotación ::error::, para ver la causa en el resumen del CI.)
+        run: python3 -m pip install --quiet -r requirements.txt
       - name: Escáner de seguridad SAST (tools/escanear_seguridad.py)
         run: |
           python3 tools/test_escanear_seguridad.py
@@ -40,6 +44,35 @@ jobs:
         run: |
           python3 -m pip install --quiet pip-audit
           pip-audit -r requirements.txt
+      - name: Generar inventario CycloneDX (npm y Python)
+        if: always()
+        run: |
+          set -e
+          mkdir -p artifacts/sbom
+          npm --prefix tools sbom --sbom-format cyclonedx --package-lock-only > artifacts/sbom/npm.cdx.json
+          if command -v pip-audit >/dev/null 2>&1; then
+            pip-audit -r requirements.txt --format cyclonedx-json --output artifacts/sbom/python.cdx.json
+          else
+            echo "pip-audit no está disponible; no se generó el SBOM Python" >&2
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          for path in Path("artifacts/sbom").glob("*.cdx.json"):
+              bom = json.loads(path.read_text(encoding="utf-8"))
+              assert bom.get("bomFormat") == "CycloneDX", f"Formato SBOM incorrecto: {path.name}"
+              assert bom.get("components"), f"SBOM vacío: {path.name}"
+              print(f"SBOM validado: {path.name} · {len(bom['components'])} componentes")
+          PY
+      - name: Publicar SBOM de la ejecución
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: sbom-cyclonedx
+          path: artifacts/sbom/*.cdx.json
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Pruebas Web e IPV
         run: |
           set -e
@@ -65,6 +98,8 @@ jobs:
           bash tools/ci_paso.sh node tools/test_prevision_compra.mjs
           bash tools/ci_paso.sh node tools/test_margenes.mjs
           node tools/test_xlsx_export.mjs
+          bash tools/ci_paso.sh node tools/test_analytics_ext.mjs
+          bash tools/ci_paso.sh node tools/test_apariencia.mjs
           bash tools/ci_paso.sh node tools/cobertura.mjs --min 80
           bash tools/ci_paso.sh node tools/test_accesibilidad.mjs
           bash tools/ci_paso.sh node tools/test_sw_precache.mjs
@@ -74,6 +109,7 @@ jobs:
           bash tools/ci_paso.sh node tools/test_boot_loop_e2e.mjs
           bash tools/ci_paso.sh node tools/test_access_browser.mjs
           bash tools/ci_paso.sh node tools/test_visual_matrix.mjs
+          bash tools/ci_paso.sh node tools/test_coach_arrastre.mjs
           bash tools/ci_paso.sh node tools/test_visual_reference.mjs
           bash tools/ci_paso.sh node tools/test_axe.mjs
           bash tools/ci_paso.sh node tools/test_generador_ui.mjs
@@ -84,6 +120,7 @@ jobs:
           bash tools/ci_paso.sh node tools/test_eliminar_municipios.mjs
           bash tools/ci_paso.sh node tools/test_eliminar_municipios_persiste.mjs
           bash tools/ci_paso.sh node tools/test_escape_funciones_xss.mjs
+          bash tools/ci_paso.sh node tools/test_defensas_navegador.mjs
           bash tools/ci_paso.sh node tools/test_estado_compactado.mjs
           bash tools/ci_paso.sh node tools/test_etiquetas_precio_w26.mjs
           bash tools/ci_paso.sh node tools/test_limpieza_cliente.mjs
@@ -118,9 +155,11 @@ jobs:
           bash tools/ci_paso.sh node tools/test_license_recovery.mjs
           bash tools/ci_paso.sh node tools/test_fpa.mjs
           bash tools/ci_paso.sh python3 tools/test_user_admin_boundary.py
+          bash tools/ci_paso.sh python3 tools/test_authorization_matrix.py
           bash tools/ci_paso.sh python3 tools/test_login_challenge.py
           bash tools/ci_paso.sh python3 tools/test_security_review.py
           bash tools/ci_paso.sh python3 tools/test_private_deployment.py
+          bash tools/ci_paso.sh python3 tools/test_preflight_produccion.py
           bash tools/ci_paso.sh python3 tools/test_managed_update.py
           bash tools/ci_paso.sh python3 tools/test_monitor_external.py
           bash tools/ci_paso.sh python3 tools/test_operational_readiness.py
@@ -136,8 +175,12 @@ jobs:
           bash tools/ci_paso.sh python3 tools/test_licencia.py
           bash tools/ci_paso.sh python3 tools/test_generador.py
           bash tools/ci_paso.sh python3 tools/test_seguridad_servidor.py
+          bash tools/ci_paso.sh python3 tools/test_request_hardening.py
+          bash tools/ci_paso.sh python3 tools/test_cuentas_demo.py
           bash tools/ci_paso.sh python3 tools/test_salud_servidor.py
           bash tools/ci_paso.sh python3 tools/test_auditoria_http.py
+          bash tools/ci_paso.sh python3 tools/test_guarda_estado.py
+          bash tools/ci_paso.sh python3 tools/test_origen_mutaciones.py
           bash tools/ci_paso.sh python3 tools/test_acceso_lan.py
           bash tools/ci_paso.sh python3 tools/test_health_lightweight.py
           bash tools/ci_paso.sh python3 tools/test_login_cookie.py
@@ -186,6 +229,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Verificar política TLS Android por variante
+        run: python3 tools/test_android_network_security.py
+      - name: Verificar flujo seguro de firma y atestación Play
+        run: python3 tools/test_google_play_release_workflow.py
+      - name: No exponer cuentas demo en release Android
+        run: python3 tools/test_android_release_safety.py
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -201,9 +250,12 @@ jobs:
             # Publica la causa como anotaciones (visibles en el resumen del CI sin
             # abrir los registros): errores de Kotlin/Java, pruebas fallidas y el
             # bloque «What went wrong» de Gradle.
+            # Además del resumen, se publican las líneas de R8 (clase o miembro que
+            # falta), que son la causa real cuando falla minifyReleaseWithR8.
             resumen="$({
               grep -E '^e: |error:|FAILED' gradle.log | head -40
               grep -A 45 'What went wrong' gradle.log | grep -v '^\s*at ' | head -60
+              grep -iE 'r8|missing class|missing class member|program class|Caused by' gradle.log | head -25
             } | sed -e 's/%/%25/g' -e 's/\r//g' | awk 'BEGIN { ORS = "%0A" } { print }')"
             echo "::error::Gradle falló:%0A${resumen}"
             exit 1

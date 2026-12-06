@@ -1,5 +1,9 @@
 package com.novagest.inventario.ui.finance
 
+import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,6 +32,7 @@ import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.PointOfSale
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -39,13 +44,16 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,12 +65,16 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.novagest.inventario.data.backup.TransfermovilImport
 import com.novagest.inventario.data.repository.CuadreRepository
 import com.novagest.inventario.data.repository.ExchangeRepository
 import com.novagest.inventario.data.repository.MovementRepository
@@ -76,14 +88,18 @@ import com.novagest.inventario.domain.usecase.CuadreCalculator
 import com.novagest.inventario.ui.components.KpiCard
 import com.novagest.inventario.ui.components.SectionTitle
 import com.novagest.inventario.ui.components.Sparkline
+import com.novagest.inventario.ui.theme.NovaPalette
 import com.novagest.inventario.util.Dates
 import com.novagest.inventario.util.Money
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import javax.inject.Inject
 import kotlin.math.abs
@@ -91,8 +107,6 @@ import kotlin.math.max
 import kotlin.math.min
 
 data class FinPaletteSpec(
-    val id: String,
-    val label: String,
     val bgTop: Color,
     val bgBottom: Color,
     val surface: Color,
@@ -105,11 +119,19 @@ data class FinPaletteSpec(
     val textSecondary: Color
 )
 
-private val FIN_PALETTES = listOf(
-    FinPaletteSpec("quantum", "Quantum", Color(0xFF070B1E), Color(0xFF0E1634), Color(0xFF121C3E), Color(0xFF2B4378), Color(0xFF00F0FF), Color(0xFF00FFA3), Color(0xFFFBBF24), Color(0xFFFF2E93), Color(0xFFF1F5FF), Color(0xFF98A8D4)),
-    FinPaletteSpec("aurora", "Aurora", Color(0xFF041418), Color(0xFF09252B), Color(0xFF0E3038), Color(0xFF1F6F66), Color(0xFF2DD4BF), Color(0xFF10F5A0), Color(0xFFFACC15), Color(0xFFFB7185), Color(0xFFECFEFF), Color(0xFF99D6CE)),
-    FinPaletteSpec("obsidian", "Obsidian", Color(0xFF0E0D12), Color(0xFF17141F), Color(0xFF1F1B29), Color(0xFF6B5326), Color(0xFFF5C451), Color(0xFF34D399), Color(0xFFF59E0B), Color(0xFFF43F5E), Color(0xFFFAF7F0), Color(0xFFBDB5A6)),
-    FinPaletteSpec("crystal", "Crystal", Color(0xFFF3F7FD), Color(0xFFE6EEF9), Color(0xFFFFFFFF), Color(0xFFCBD8EE), Color(0xFF0284C7), Color(0xFF059669), Color(0xFFD97706), Color(0xFFE11D48), Color(0xFF0F172A), Color(0xFF475569))
+data class BankReferenceLine(
+    val id: String,
+    val title: String,
+    val maskedAccount: String,
+    val detail: String,
+    val accountNumber: String = ""
+)
+
+data class BankReferencesSnapshot(
+    val ownAccounts: List<BankReferenceLine> = emptyList(),
+    val beneficiaries: List<BankReferenceLine> = emptyList(),
+    val feedback: String? = null,
+    val loading: Boolean = false
 )
 
 data class RemoteFinSnapshot(
@@ -122,19 +144,37 @@ data class RemoteFinSnapshot(
     val gastosCaja: Double = 0.0,
     val ebitda: Double = 0.0,
     val utilidadAntesImp: Double = 0.0,
-    val impuestoEstimado: Double = 0.0,
-    val utilidadLibre: Double = 0.0,
+    val impuestoEstimado: Double? = null,
+    val utilidadLibre: Double? = null,
     val totalActivos: Double = 0.0,
     val totalPasivos: Double = 0.0,
     val totalPatrimonio: Double = 0.0,
     val efectivoFinal: Double = 0.0,
     val bancarizacionPct: Double = 0.0,
-    val onatTotalCup: Double = 0.0,
+    val onatTotalCup: Double? = null,
+    val taxModelPending: Boolean = false,
     val niifTotalUsd: Double = 0.0,
     val selloAlg: String = "",
     val selloHash: String = "",
     val feedback: String? = null
 )
+
+private fun readBoundedTransferFile(context: Context, uri: Uri): ByteArray {
+    val stream = context.contentResolver.openInputStream(uri) ?: throw IllegalArgumentException("No se pudo abrir el archivo seleccionado.")
+    stream.use { input ->
+        val output = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            total += count
+            require(total <= 5 * 1024 * 1024) { "El archivo supera el límite de 5 MB." }
+            output.write(buffer, 0, count)
+        }
+        return output.toByteArray()
+    }
+}
 
 @HiltViewModel
 class FinanceViewModel @Inject constructor(
@@ -149,6 +189,138 @@ class FinanceViewModel @Inject constructor(
 
     private val _remote = MutableStateFlow(RemoteFinSnapshot())
     val remote: StateFlow<RemoteFinSnapshot> = _remote
+    private val _bankReferences = MutableStateFlow(BankReferencesSnapshot())
+    val bankReferences: StateFlow<BankReferencesSnapshot> = _bankReferences
+    private var bankRevealGeneration = 0
+
+    fun bankDirectoryConnected(): Boolean = sync.isConnected()
+
+    suspend fun revealBankReference(id: String): String? {
+        if (!sync.isConnected() || id.isBlank()) return null
+        val generation = bankRevealGeneration
+        _bankReferences.value = _bankReferences.value.copy(loading = true, feedback = null)
+        val response = sync.apiCall("/fin/bank-references/${Uri.encode(id)}/reveal")
+        if (generation != bankRevealGeneration) return null
+        if (!response.ok) {
+            _bankReferences.value = _bankReferences.value.copy(loading = false, feedback = response.error)
+            return null
+        }
+        val account = response.body.optString("account_number")
+        if (!account.matches(Regex("\\d{8,20}"))) {
+            _bankReferences.value = _bankReferences.value.copy(loading = false, feedback = "El número devuelto no pasó la validación y no se mostrará.")
+            return null
+        }
+        fun reveal(rows: List<BankReferenceLine>) = rows.map { if (it.id == id) it.copy(accountNumber = account) else it }
+        _bankReferences.value = _bankReferences.value.copy(
+            ownAccounts = reveal(_bankReferences.value.ownAccounts),
+            beneficiaries = reveal(_bankReferences.value.beneficiaries),
+            feedback = "Número revelado. Ocúltalo al terminar.",
+            loading = false,
+        )
+        return account
+    }
+
+    fun hideBankReference(id: String) {
+        bankRevealGeneration++
+        fun hide(rows: List<BankReferenceLine>) = rows.map { if (it.id == id) it.copy(accountNumber = "") else it }
+        _bankReferences.value = _bankReferences.value.copy(
+            ownAccounts = hide(_bankReferences.value.ownAccounts),
+            beneficiaries = hide(_bankReferences.value.beneficiaries),
+            feedback = "Número oculto.",
+        )
+    }
+
+    fun hideAllBankNumbers() {
+        bankRevealGeneration++
+        _bankReferences.value = _bankReferences.value.copy(
+            ownAccounts = _bankReferences.value.ownAccounts.map { it.copy(accountNumber = "") },
+            beneficiaries = _bankReferences.value.beneficiaries.map { it.copy(accountNumber = "") },
+        )
+    }
+
+    fun refreshBankReferences(successMessage: String? = null) {
+        hideAllBankNumbers()
+        if (!sync.isConnected()) {
+            _bankReferences.value = BankReferencesSnapshot(feedback = "Conéctate al servidor NovaGest para importar o exportar datos.")
+            return
+        }
+        viewModelScope.launch {
+            _bankReferences.value = _bankReferences.value.copy(loading = true, feedback = null)
+            val response = sync.apiCall("/fin/bank-references")
+            if (!response.ok) {
+                _bankReferences.value = _bankReferences.value.copy(loading = false, feedback = response.error)
+                return@launch
+            }
+            fun lines(key: String, own: Boolean): List<BankReferenceLine> {
+                val array = response.body.optJSONArray(key) ?: JSONArray()
+                return (0 until array.length()).mapNotNull { i ->
+                    val row = array.optJSONObject(i) ?: return@mapNotNull null
+                    val account = row.optString("account_number")
+                    BankReferenceLine(
+                        id = row.optString("id"),
+                        title = row.optString(if (own) "alias" else "display_name").ifBlank { if (own) "Cuenta propia" else "Beneficiario" },
+                        maskedAccount = row.optString("masked_account").ifBlank { "•••• " + row.optString("last4", account.takeLast(4)) },
+                        detail = if (own) row.optString("currency").ifBlank { "Moneda no indicada" } else "Beneficiario"
+                    )
+                }
+            }
+            _bankReferences.value = BankReferencesSnapshot(
+                ownAccounts = lines("own_accounts", true),
+                beneficiaries = lines("beneficiaries", false),
+                feedback = successMessage,
+                loading = false
+            )
+        }
+    }
+
+    fun importTransfermovil(data: TransfermovilImport) {
+        if (!sync.isConnected()) {
+            _bankReferences.value = _bankReferences.value.copy(feedback = "Conéctate al servidor NovaGest para guardar la importación.")
+            return
+        }
+        viewModelScope.launch {
+            _bankReferences.value = _bankReferences.value.copy(loading = true, feedback = null)
+            val response = sync.apiCall("/fin/bank-references/import", "POST", data.toJson())
+            if (!response.ok) {
+                _bankReferences.value = _bankReferences.value.copy(loading = false, feedback = response.error)
+                return@launch
+            }
+            val inserted = response.body.optJSONObject("inserted") ?: JSONObject()
+            val duplicates = response.body.optJSONObject("duplicates") ?: JSONObject()
+            val newCount = inserted.optInt("own_card") + inserted.optInt("beneficiary")
+            val duplicateCount = duplicates.optInt("own_card") + duplicates.optInt("beneficiary")
+            refreshBankReferences("Importación: $newCount nuevo(s), $duplicateCount duplicado(s), ${response.body.optInt("unreadable")} fila(s) ilegible(s).")
+        }
+    }
+
+    suspend fun exportBankReferences(): String? {
+        if (!sync.isConnected()) {
+            _bankReferences.value = _bankReferences.value.copy(feedback = "Conéctate al servidor NovaGest para exportar.")
+            return null
+        }
+        val response = sync.apiCall("/fin/bank-references/export")
+        if (!response.ok) {
+            _bankReferences.value = _bankReferences.value.copy(feedback = response.error)
+            return null
+        }
+        val ownIn = response.body.optJSONArray("own_accounts") ?: JSONArray()
+        val beneficiariesIn = response.body.optJSONArray("beneficiaries") ?: JSONArray()
+        val own = JSONArray()
+        for (i in 0 until ownIn.length()) {
+            val row = ownIn.optJSONObject(i) ?: continue
+            own.put(JSONObject().put("alias", row.optString("alias")).put("account_number", row.optString("account_number"))
+                .put("currency", row.optString("currency")).put("branch", row.optString("branch"))
+                .put("notification_mobile", row.optString("notification_mobile")))
+        }
+        val beneficiaries = JSONArray()
+        for (i in 0 until beneficiariesIn.length()) {
+            val row = beneficiariesIn.optJSONObject(i) ?: continue
+            beneficiaries.put(JSONObject().put("display_name", row.optString("display_name"))
+                .put("account_number", row.optString("account_number")).put("mobile", row.optString("mobile")))
+        }
+        return JSONObject().put("schema", "novagest.transfermovil-import.v1").put("source", "NovaGest")
+            .put("own_accounts", own).put("beneficiaries", beneficiaries).toString(2)
+    }
 
     fun refreshRemoteDossier() {
         if (!sync.isConnected()) return
@@ -174,14 +346,15 @@ class FinanceViewModel @Inject constructor(
                 gastosCaja = er.optDouble("gastos_operativos_caja", 0.0),
                 ebitda = er.optDouble("ebitda", 0.0),
                 utilidadAntesImp = er.optDouble("utilidad", 0.0),
-                impuestoEstimado = er.optDouble("impuesto_utilidades_estimado", 0.0),
-                utilidadLibre = er.optDouble("utilidad_despues_impuestos", 0.0),
+                impuestoEstimado = if (er.isNull("impuesto_utilidades_estimado")) null else er.optDouble("impuesto_utilidades_estimado").takeIf { it.isFinite() },
+                utilidadLibre = if (er.isNull("utilidad_despues_impuestos")) null else er.optDouble("utilidad_despues_impuestos").takeIf { it.isFinite() },
                 totalActivos = bg.optDouble("total_activos", 0.0),
                 totalPasivos = bg.optDouble("total_pasivos", 0.0),
                 totalPatrimonio = bg.optDouble("total_patrimonio", 0.0),
                 efectivoFinal = fe.optDouble("efectivo_final", 0.0),
                 bancarizacionPct = fe.optDouble("indice_bancarizacion_pct", 0.0),
-                onatTotalCup = onat.optDouble("total_cup", 0.0),
+                onatTotalCup = if (onat.isNull("total_cup")) null else onat.optDouble("total_cup").takeIf { it.isFinite() },
+                taxModelPending = onat.optString("estado_modelo") == "PENDIENTE_VALIDACION",
                 niifTotalUsd = niif.optDouble("total", 0.0),
                 selloAlg = sello.optString("algoritmo", "ECDSA-P256-SHA256"),
                 selloHash = sello.optString("sha256", "")
@@ -224,20 +397,72 @@ class FinanceViewModel @Inject constructor(
 }
 
 @Composable
-fun FinanceScreen(user: UserAccount, vm: FinanceViewModel = hiltViewModel()) {
+fun FinanceScreen(user: UserAccount, paletteId: String, vm: FinanceViewModel = hiltViewModel()) {
     val movs by vm.movs.collectAsState()
     val rates by vm.rates.collectAsState()
     val cuadres by vm.cuadres.collectAsState()
     val remote by vm.remote.collectAsState()
+    val bank by vm.bankReferences.collectAsState()
 
-    LaunchedEffect(Unit) { vm.refreshRemoteDossier() }
+    LaunchedEffect(Unit) {
+        vm.refreshRemoteDossier()
+        if (RolePermissions.can(user.role, Permission.FINANCE_EDIT)) vm.refreshBankReferences()
+    }
+    DisposableEffect(Unit) {
+        onDispose { vm.hideAllBankNumbers() }
+    }
 
     val canFinanceEdit = RolePermissions.can(user.role, Permission.FINANCE_EDIT)
     val canRateEdit = RolePermissions.can(user.role, Permission.EXCHANGE_EDIT)
 
-    var paletteId by remember { mutableStateOf("quantum") }
-    val pal = FIN_PALETTES.firstOrNull { it.id == paletteId } ?: FIN_PALETTES.first()
+    val colors = MaterialTheme.colorScheme
+    val pal = FinPaletteSpec(
+        bgTop = colors.background,
+        bgBottom = colors.surfaceVariant,
+        surface = colors.surface,
+        border = colors.outlineVariant,
+        cyan = colors.primary,
+        emerald = colors.tertiary,
+        amber = colors.secondary,
+        rose = colors.error,
+        textPrimary = colors.onSurface,
+        textSecondary = colors.onSurfaceVariant
+    )
     var activeTab by remember { mutableStateOf("cockpit") }
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    var invoiceReference by remember { mutableStateOf("") }
+    var transferPreview by remember { mutableStateOf<TransfermovilImport?>(null) }
+    var transferError by remember { mutableStateOf<String?>(null) }
+    var showExportWarning by remember { mutableStateOf(false) }
+    var pendingExport by remember { mutableStateOf<String?>(null) }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                transferPreview = withContext(Dispatchers.IO) {
+                    TransfermovilImport.parse(readBoundedTransferFile(context, uri))
+                }
+                transferError = null
+            } catch (error: Exception) {
+                transferError = error.message?.take(180) ?: "No se pudo leer el respaldo."
+                transferPreview = null
+            }
+        }
+    }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val payload = pendingExport
+        pendingExport = null
+        if (uri != null && payload != null) scope.launch {
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                    ?: throw IllegalStateException("No se pudo crear el archivo de exportación.")
+                transferError = "JSON exportado. Contiene números bancarios completos; guárdalo en privado."
+            } catch (error: Exception) {
+                transferError = error.message?.take(180) ?: "No se pudo escribir el archivo."
+            }
+        }
+    }
 
     // Cálculos locales en tiempo real cuando está sin conexión
     val ventasLocales = movs.filter { it.type == MovementType.VENTA }
@@ -251,8 +476,9 @@ fun FinanceScreen(user: UserAccount, vm: FinanceViewModel = hiltViewModel()) {
     val cos = if (remote.loaded) remote.costos else costoLocal
     val gas = if (remote.loaded) remote.gastosCaja else gastosLocal
     val ebitda = if (remote.loaded) remote.ebitda else (ing - cos - gas)
-    val trib = if (remote.loaded) remote.impuestoEstimado else max(0.0, ebitda * 0.35)
-    val neta = if (remote.loaded) remote.utilidadLibre else (ebitda - trib)
+    // Sin un modelo tributario validado, no convertir el impuesto desconocido en cero ni inventar una tasa.
+    val trib = if (remote.loaded) remote.impuestoEstimado else null
+    val neta = if (remote.loaded) remote.utilidadLibre else null
 
     var simVolPct by remember { mutableFloatStateOf(0f) }
     var pair by remember { mutableStateOf("CUP/USD") }
@@ -263,6 +489,50 @@ fun FinanceScreen(user: UserAccount, vm: FinanceViewModel = hiltViewModel()) {
     var smartChannel by remember { mutableStateOf("banco") }
     var smartAmount by remember { mutableStateOf("") }
     var smartDesc by remember { mutableStateOf("") }
+
+    if (showExportWarning) {
+        AlertDialog(
+            onDismissRequest = { showExportWarning = false },
+            title = { Text("Exportar datos financieros") },
+            text = { Text("El archivo incluirá números completos de cuentas y beneficiarios. Se guardará donde elijas; mantenlo privado y no lo envíes a terceros. ¿Continuar?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showExportWarning = false
+                    scope.launch {
+                        val payload = vm.exportBankReferences()
+                        if (payload != null) {
+                            pendingExport = payload
+                            exportLauncher.launch("novagest-transfermovil-export.json")
+                        }
+                    }
+                }) { Text("Continuar") }
+            },
+            dismissButton = { TextButton(onClick = { showExportWarning = false }) { Text("Cancelar") } }
+        )
+    }
+
+    transferPreview?.let { data ->
+        AlertDialog(
+            onDismissRequest = { transferPreview = null },
+            title = { Text("Revisar importación Transfermóvil") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("${data.ownAccounts.size} cuenta(s) propia(s) · ${data.beneficiaries.size} beneficiario(s) · ${data.unreadable} fila(s) ilegible(s).")
+                    Text("No se muestran números completos en la vista previa. Solo se guardarán los campos admitidos; SMS, PIN, OTP y otros secretos se descartan.")
+                    data.ownAccounts.take(3).forEach { Text("Cuenta: ${it.alias.ifBlank { "Cuenta propia" }} · •••• ${it.accountNumber.takeLast(4)} · ${it.currency}") }
+                    data.beneficiaries.take(3).forEach { Text("Beneficiario: ${it.displayName.ifBlank { "Sin nombre" }} · •••• ${it.accountNumber.takeLast(4)}") }
+                    if (data.ownAccounts.size + data.beneficiaries.size > 6) Text("Vista previa limitada; se procesarán todos los registros válidos.")
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !bank.loading, onClick = {
+                    transferPreview = null
+                    vm.importTransfermovil(data)
+                }) { Text("Confirmar importación") }
+            },
+            dismissButton = { TextButton(onClick = { transferPreview = null }) { Text("Cancelar") } }
+        )
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -288,7 +558,7 @@ fun FinanceScreen(user: UserAccount, vm: FinanceViewModel = hiltViewModel()) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            "⚡ NEBULA QUANTUM COCKPIT · ${remote.marco}",
+                            "⚡ DIRECCIÓN ECONÓMICA · ${NovaPalette.from(paletteId).icon} ${NovaPalette.from(paletteId).label} · ${remote.marco}",
                             color = pal.cyan,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold
@@ -314,18 +584,6 @@ fun FinanceScreen(user: UserAccount, vm: FinanceViewModel = hiltViewModel()) {
                         color = pal.textSecondary,
                         style = MaterialTheme.typography.bodySmall
                     )
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        FIN_PALETTES.forEach { p ->
-                            FilterChip(
-                                selected = p.id == pal.id,
-                                onClick = { paletteId = p.id },
-                                label = { Text(p.label) }
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -359,6 +617,84 @@ fun FinanceScreen(user: UserAccount, vm: FinanceViewModel = hiltViewModel()) {
             }
         }
 
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = pal.surface)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("🏦 Cuentas Transfermóvil · Importar / Exportar", color = pal.textPrimary, fontWeight = FontWeight.Bold)
+                    if (canFinanceEdit) {
+                        Text("${bank.ownAccounts.size} cuenta(s) propia(s) · ${bank.beneficiaries.size} beneficiario(s). Números ocultos por defecto; cada revelado se audita.", color = pal.textSecondary, style = MaterialTheme.typography.bodySmall)
+                        Text("Se procesa localmente el archivo. No se importan SMS, PIN, OTP ni claves. La importación se combina sin sobrescribir duplicados.", color = pal.textSecondary, style = MaterialTheme.typography.bodySmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(enabled = vm.bankDirectoryConnected() && !bank.loading, onClick = { importLauncher.launch(arrayOf("*/*")) }) {
+                                Text("Importar .TRM / JSON")
+                            }
+                            OutlinedButton(enabled = vm.bankDirectoryConnected() && !bank.loading, onClick = { showExportWarning = true }) {
+                                Text("Exportar JSON")
+                            }
+                            if (bank.loading) Text("Procesando…", color = pal.textSecondary, modifier = Modifier.align(Alignment.CenterVertically))
+                        }
+                        if (!vm.bankDirectoryConnected()) Text("Conecta la App al servidor NovaGest para habilitar la importación y exportación.", color = pal.amber, style = MaterialTheme.typography.bodySmall)
+                        bank.feedback?.let { Text(it, color = if (bank.loading) pal.textSecondary else pal.cyan, style = MaterialTheme.typography.bodySmall) }
+                        if (transferError != null) Text(transferError!!, color = pal.amber, style = MaterialTheme.typography.bodySmall)
+                        if (bank.ownAccounts.isNotEmpty()) {
+                            OutlinedTextField(
+                                value = invoiceReference,
+                                onValueChange = { invoiceReference = it.take(80) },
+                                label = { Text("Referencia de factura (opcional)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text("En una cuenta propia, copia el bloque de pago listo para pegar en la factura. NovaGest no emite ni certifica facturas fiscales.", color = pal.textSecondary, style = MaterialTheme.typography.bodySmall)
+                        }
+                        bank.ownAccounts.forEach { line ->
+                            Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+                                Text("${line.title} · ${line.accountNumber.ifBlank { line.maskedAccount }} · ${line.detail}", color = pal.textPrimary, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(enabled = !bank.loading, onClick = {
+                                        if (line.accountNumber.isNotBlank()) vm.hideBankReference(line.id)
+                                        else scope.launch { vm.revealBankReference(line.id) }
+                                    }) { Text(if (line.accountNumber.isNotBlank()) "Ocultar" else "Mostrar número") }
+                                    OutlinedButton(enabled = !bank.loading, onClick = {
+                                        scope.launch {
+                                            val number = line.accountNumber.ifBlank { vm.revealBankReference(line.id).orEmpty() }
+                                            if (number.isNotBlank()) {
+                                                val ref = invoiceReference.replace(Regex("[\\r\\n\\t]+"), " ").trim().take(80)
+                                                val details = listOf("Datos para pago por transferencia", "Titular: ${line.title}", "Cuenta: $number", "Moneda: ${line.detail}", ref.takeIf { it.isNotBlank() }?.let { "Referencia: $it" }).filterNotNull().joinToString("\n")
+                                                clipboard.setText(AnnotatedString(details))
+                                                transferError = "Bloque de pago copiado. Contiene el número completo; pégalo solo en la factura prevista."
+                                            }
+                                        }
+                                    }) { Text("Copiar para factura") }
+                                }
+                            }
+                        }
+                        bank.beneficiaries.forEach { line ->
+                            Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+                                Text("${line.title} · ${line.accountNumber.ifBlank { line.maskedAccount }}", color = pal.textPrimary, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(enabled = !bank.loading, onClick = {
+                                        if (line.accountNumber.isNotBlank()) vm.hideBankReference(line.id)
+                                        else scope.launch { vm.revealBankReference(line.id) }
+                                    }) { Text(if (line.accountNumber.isNotBlank()) "Ocultar" else "Mostrar número") }
+                                    OutlinedButton(enabled = !bank.loading, onClick = {
+                                        scope.launch {
+                                            val number = line.accountNumber.ifBlank { vm.revealBankReference(line.id).orEmpty() }
+                                            if (number.isNotBlank()) {
+                                                clipboard.setText(AnnotatedString(number))
+                                                transferError = "Número del beneficiario copiado; el portapapeles contiene datos sensibles."
+                                            }
+                                        }
+                                    }) { Text("Copiar número") }
+                                }
+                            }
+                        }
+                    } else {
+                        Text("Este módulo está disponible en Finanzas. Para importar o exportar, solicita el permiso de edición financiera al Administrador.", color = pal.textSecondary, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+
         if (activeTab == "cockpit") {
             item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -368,7 +704,14 @@ fun FinanceScreen(user: UserAccount, vm: FinanceViewModel = hiltViewModel()) {
             }
             item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    KpiCard("Utilidad Libre", Money.usd(neta), "Después de tributos", Modifier.weight(1f), tone = if (neta >= 0) pal.emerald else pal.rose, icon = Icons.Outlined.AccountBalance)
+                    KpiCard(
+                        if (neta == null) "Resultado antes de tributos" else "Utilidad Libre",
+                        neta?.let { Money.usd(it) } ?: Money.usd(if (remote.loaded) remote.utilidadAntesImp else ebitda),
+                        if (remote.taxModelPending) "Modelo TCP pendiente; neta sin base" else if (neta == null) "Neta no calculada" else "Después de tributos",
+                        Modifier.weight(1f),
+                        tone = if (neta == null) pal.amber else if (neta >= 0) pal.emerald else pal.rose,
+                        icon = Icons.Outlined.AccountBalance
+                    )
                     KpiCard("Bancarización", "${String.format("%.1f", remote.bancarizacionPct)}%", "Tesorería: ${Money.usd(remote.efectivoFinal)}", Modifier.weight(1f), tone = pal.amber, icon = Icons.Outlined.VerifiedUser)
                 }
             }
@@ -390,12 +733,12 @@ fun FinanceScreen(user: UserAccount, vm: FinanceViewModel = hiltViewModel()) {
                             costos = cos.toFloat(),
                             gastos = gas.toFloat(),
                             ebitda = ebitda.toFloat(),
-                            tributos = trib.toFloat(),
-                            neta = neta.toFloat(),
+                            tributos = trib?.toFloat(),
+                            neta = neta?.toFloat(),
                             pal = pal
                         )
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            listOf("Ingresos", "-Costos", "-Gastos", "EBITDA", "-Trib.", "Neta").forEach { lbl ->
+                            (listOf("Ingresos", "-Costos", "-Gastos", "EBITDA") + if (neta == null) listOf("Trib. —", "Neta —") else listOf("-Trib.", "Neta")).forEach { lbl ->
                                 Text(lbl, color = pal.textSecondary, style = MaterialTheme.typography.labelSmall)
                             }
                         }
@@ -405,8 +748,6 @@ fun FinanceScreen(user: UserAccount, vm: FinanceViewModel = hiltViewModel()) {
 
             // Simulador What-If táctil
             item {
-                val factor = 1.0 + (simVolPct / 100.0)
-                val simNeta = (ing * factor) - (cos * factor) - gas - max(0.0, ((ing - cos) * factor - gas) * 0.35)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -419,8 +760,8 @@ fun FinanceScreen(user: UserAccount, vm: FinanceViewModel = hiltViewModel()) {
                         Text("🎛️ Simulador Estratégico What-If (${if (simVolPct >= 0) "+" else ""}${simVolPct.toInt()}% Volumen)", color = pal.textPrimary, fontWeight = FontWeight.Bold)
                         Slider(value = simVolPct, onValueChange = { simVolPct = it }, valueRange = -40f..80f)
                         Text(
-                            "Utilidad Libre Proyectada: ${Money.usd(simNeta)} (${Money.cup(simNeta * tasaActual)})",
-                            color = if (simNeta >= 0) pal.emerald else pal.rose,
+                            "Utilidad neta proyectada: Sin base tributaria validada",
+                            color = pal.amber,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold
                         )
@@ -534,8 +875,11 @@ fun FinanceScreen(user: UserAccount, vm: FinanceViewModel = hiltViewModel()) {
                             Icon(Icons.Outlined.Gavel, contentDescription = null, tint = pal.amber)
                             Text("Liquidación Dual: Ley 113 ONAT Cuba & NIIF Internacional", color = pal.textPrimary, fontWeight = FontWeight.Bold)
                         }
-                        Text("• Total Estimado ONAT (CUP): ${Money.cup(remote.onatTotalCup)}", color = pal.textPrimary, fontFamily = FontFamily.Monospace)
-                        Text("• Total Compromiso NIIF / IVA (USD): ${Money.usd(remote.niifTotalUsd)}", color = pal.textPrimary, fontFamily = FontFamily.Monospace)
+                        Text("• Total ONAT (CUP): ${remote.onatTotalCup?.let { Money.cup(it) } ?: "Sin base"}", color = pal.textPrimary, fontFamily = FontFamily.Monospace)
+                        if (remote.taxModelPending) {
+                            Text("TCP: modelo pendiente de validar por modalidad, actividad y período. No usar esta vista para declarar o pagar.", color = pal.amber, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Text("• Total comparativo NIIF / IVA (USD): ${Money.usd(remote.niifTotalUsd)}", color = pal.textPrimary, fontFamily = FontFamily.Monospace)
                         Text("• Activos: ${Money.usd(remote.totalActivos)} · Pasivos: ${Money.usd(remote.totalPasivos)} · Patrimonio: ${Money.usd(remote.totalPatrimonio)}", color = pal.textSecondary, style = MaterialTheme.typography.bodySmall)
                         val totExtr = cuadres.fold(0.0) { acc, c -> acc + CuadreCalculator.totals(c, movs.filter { it.dateEpoch == c.dateEpoch }).extraccionTotalUsd }
                         Text("• Extracciones operativas acumuladas en caja: ${Money.usd(totExtr)}", color = pal.textSecondary, style = MaterialTheme.typography.bodySmall)
@@ -616,8 +960,8 @@ private fun WaterfallComposeChart(
     costos: Float,
     gastos: Float,
     ebitda: Float,
-    tributos: Float,
-    neta: Float,
+    tributos: Float?,
+    neta: Float?,
     pal: FinPaletteSpec
 ) {
     Canvas(
@@ -625,14 +969,16 @@ private fun WaterfallComposeChart(
             .fillMaxWidth()
             .height(150.dp)
     ) {
-        val steps = listOf(
+        val steps = mutableListOf(
             Triple(0f, ingresos, pal.cyan),
             Triple(ingresos, ingresos - costos, pal.amber),
             Triple(ingresos - costos, ebitda, pal.amber),
-            Triple(0f, ebitda, pal.emerald),
-            Triple(ebitda, neta, pal.rose),
-            Triple(0f, neta, if (neta >= 0f) pal.emerald else pal.rose)
+            Triple(0f, ebitda, pal.emerald)
         )
+        if (tributos != null && neta != null) {
+            steps += Triple(ebitda, ebitda - tributos, pal.rose)
+            steps += Triple(0f, neta, if (neta >= 0f) pal.emerald else pal.rose)
+        }
         val all = steps.flatMap { listOf(it.first, it.second, 0f) }
         val minV = all.minOrNull() ?: 0f
         val maxV = max(1f, all.maxOrNull() ?: 1f)

@@ -18,6 +18,7 @@ import { api } from "./api.js";
 import { cashScenario, budgetVariance } from "./fpa.js";
 import { can, todayISO } from "./calc.js";
 import qrcode from "../vendor/qrcode.mjs";
+import { parseTransfermovilFile, transfermovilErrorMessage } from "./transfermovil.js";
 
 export const esc = (t) =>
   String(t ?? "")
@@ -36,12 +37,16 @@ const COLUMNA_TIPO_COSTO = {
   render: (f) => esc(f.tipo_costo || "—"),
 };
 
-const PALETAS = [
-  ["quantum", "🌌 Quantum"],
-  ["aurora", "🔮 Aurora"],
-  ["obsidian", "🥂 Obsidian"],
-  ["crystal", "💎 Crystal"],
-];
+function leerPaletaGlobal() {
+  const permitidas = ["nebula", "quantum", "aurora", "obsidian", "crystal"];
+  const raiz = document.documentElement?.dataset?.palette;
+  if (permitidas.includes(raiz)) return raiz;
+  try {
+    const guardada = localStorage.getItem("novagest.paleta");
+    if (permitidas.includes(guardada)) return guardada;
+  } catch { /* el almacenamiento puede estar bloqueado */ }
+  return "nebula";
+}
 
 const TABS = [
   ["cockpit", "🚀 Cockpit Ejecutivo"],
@@ -52,23 +57,17 @@ const TABS = [
   ["planificacion", "🎯 Presupuestos & Caja 13s"],
   ["diario", "📒 Libro Diario"],
   ["catalogo", "🗂️ Cuentas & Cobro QR ECC"],
+  ["transfermovil", "🏦 Cuentas Transfermóvil"],
 ];
 
 const fmtMoney = (v, cur = "USD") => {
+  if (v === null || v === undefined || v === "") return "Sin base";
   const n = Number(v) || 0;
   const txt = n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return cur === "CUP" ? `${txt} CUP` : `$${txt}`;
 };
 
 const fmtPct = (v) => (v == null || !Number.isFinite(Number(v)) ? "—" : `${Number(v).toFixed(1)} %`);
-
-function leerPaletaInicial() {
-  try {
-    const p = localStorage.getItem("novagest.fin.palette");
-    if (p && PALETAS.some(([k]) => k === p)) return p;
-  } catch { /* ignore */ }
-  return document.documentElement.dataset.theme === "light" ? "crystal" : "quantum";
-}
 
 function inicioAnioISO() {
   return `${todayISO().slice(0, 4)}-01-01`;
@@ -78,12 +77,21 @@ function inicioMesISO() {
   return `${todayISO().slice(0, 7)}-01`;
 }
 
+function descargarLocal(nombre, texto, tipo = "application/json") {
+  const url = URL.createObjectURL(new Blob([texto], { type: `${tipo};charset=utf-8` }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = nombre;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 const st = {
   root: null,
   tab: "cockpit",
   subEstado: "balance",
   modoCaptura: "smart",
-  palette: "quantum",
+  palette: "nebula",
   boardroom: false,
   desde: inicioAnioISO(),
   hasta: todayISO(),
@@ -112,6 +120,13 @@ const st = {
   indicadores: [],
   qr: null,
   qrPago: null,
+  bankRefs: { own_accounts: [], beneficiaries: [] },
+  revealedBankRefs: {},
+  bankRevealGeneration: 0,
+  bankEdit: null,
+  invoiceReference: "",
+  invoiceCopyFallback: null,
+  transferPreview: null,
   // Estado interactivo del usuario
   smartSelected: "venta_contado",
   smartPreview: null,
@@ -228,8 +243,9 @@ function pintarWaterfall(canvas, er, imp) {
     const gasOp = Number(er?.gastos_operativos_caja) || 0;
     const ebitda = Number(er?.ebitda) || 0;
     const depFin = (Number(er?.depreciacion_amortizacion) || 0) + (Number(er?.gastos_financieros) || 0);
-    const trib = Number(imp?.impuesto_utilidades_estimado) || 0;
-    const libre = Number(er?.utilidad_despues_impuestos) || 0;
+    const tributosConocidos = imp?.impuesto_utilidades_estimado != null && er?.utilidad_despues_impuestos != null;
+    const trib = tributosConocidos ? Number(imp.impuesto_utilidades_estimado) : null;
+    const libre = tributosConocidos ? Number(er.utilidad_despues_impuestos) : null;
 
     const pasos = [
       { label: "Ingresos", ini: 0, fin: ing, val: ing, color: pal.cyan, total: true },
@@ -237,8 +253,10 @@ function pintarWaterfall(canvas, er, imp) {
       { label: "− Gastos", ini: ing - cos, fin: ebitda, val: -gasOp, color: pal.violet, total: false },
       { label: "EBITDA", ini: 0, fin: ebitda, val: ebitda, color: pal.emerald, total: true },
       { label: "− Dep/Fin", ini: ebitda, fin: ebitda - depFin, val: -depFin, color: pal.amber, total: false },
-      { label: "− Tributos", ini: ebitda - depFin, fin: libre, val: -trib, color: pal.rose, total: false },
-      { label: "Neta Libre", ini: 0, fin: libre, val: libre, color: libre >= 0 ? pal.emerald : pal.rose, total: true },
+      ...(tributosConocidos ? [
+        { label: "− Tributos", ini: ebitda - depFin, fin: libre, val: -trib, color: pal.rose, total: false },
+        { label: "Neta Libre", ini: 0, fin: libre, val: libre, color: libre >= 0 ? pal.emerald : pal.rose, total: true },
+      ] : []),
     ];
 
     const allVals = pasos.flatMap((p) => [p.ini, p.fin, 0]);
@@ -478,11 +496,15 @@ function qsRango() {
 }
 
 async function recargarDatos() {
+  st.bankRevealGeneration += 1;
+  st.revealedBankRefs = {};
+  st.invoiceCopyFallback = null;
+  st.bankEdit = null;
   st.cargando = true;
   pintarVista();
   const q = qsRango();
   try {
-    const [meRes, dossier, cuentasRes, centrosRes, plantRes, asientosRes, ratiosRes, peRes, fondoRes, presRes, recRes, pronRes, antRes, balRes, qrRes, metRes, indRes] =
+    const [meRes, dossier, cuentasRes, centrosRes, plantRes, asientosRes, ratiosRes, peRes, fondoRes, presRes, recRes, pronRes, antRes, balRes, qrRes, metRes, indRes, bankRes] =
       await Promise.all([
         api("/me").catch(() => null),
         api(`/fin/estados-completos?${q}`),
@@ -501,6 +523,7 @@ async function recargarDatos() {
         api("/fin/qr"),
         api("/fin/metricas"),
         api("/fin/indicadores"),
+        api("/fin/bank-references"),
       ]);
     const rol = meRes?.user?.role || st.userRole || "ADMINISTRADOR";
     st.userRole = rol;
@@ -519,6 +542,8 @@ async function recargarDatos() {
     st.antiguedad = antRes && !antRes.error ? antRes : null;
     st.balanza = balRes && !balRes.error ? balRes : null;
     st.qr = qrRes?.config || qrRes || {};
+    st.bankRefs = { own_accounts: bankRes?.own_accounts || [], beneficiaries: bankRes?.beneficiaries || [] };
+    st.revealedBankRefs = {}; // los números completos no sobreviven a una recarga de la vista
     st.metricas = metRes?.metricas || [];
     st.indicadores = indRes?.indicadores || [];
     if (st.dossier?.perfil?.tasa_operativa) {
@@ -562,9 +587,10 @@ function renderCockpitEjecutivo() {
   const simGas = Number(er.gastos_operativos_caja) || 0;
   const simEbitda = simIng - simCos - simGas;
   const tasaUtil = (Number(perfil.utilidades_pct) || 35) / 100;
-  const simImp = Math.max(0, simEbitda - (Number(er.depreciacion_amortizacion) || 0)) * tasaUtil;
-  const simNeta = simEbitda - (Number(er.depreciacion_amortizacion) || 0) - simImp;
-  const simNetaCup = simNeta * (Number(st.sim.tasaCup) || 320);
+  const simulacionTributariaDisponible = String(perfil.tipo_entidad || "").toUpperCase() !== "TCP" && er.utilidad_despues_impuestos != null;
+  const simImp = simulacionTributariaDisponible ? Math.max(0, simEbitda - (Number(er.depreciacion_amortizacion) || 0)) * tasaUtil : null;
+  const simNeta = simImp == null ? null : simEbitda - (Number(er.depreciacion_amortizacion) || 0) - simImp;
+  const simNetaCup = simNeta == null ? null : simNeta * (Number(st.sim.tasaCup) || 320);
 
   return `
     <div class="fin-kpi-grid">
@@ -581,8 +607,8 @@ function renderCockpitEjecutivo() {
         <div class="fin-kpi-meta"><span>EBIT: <b>${esc(fmtMoney(er.ebit))}</b></span><span>D&amp;A: ${esc(fmtMoney(er.depreciacion_amortizacion))}</span></div>
       </article>
       <article class="fin-holo-kpi ${er.utilidad >= 0 ? "tone-emerald" : "tone-rose"}">
-        <div class="fin-kpi-label"><span>Utilidad Neta Disponible</span><span class="fin-badge ${er.utilidad >= 0 ? "ok" : "bad"}">${esc(fmtPct(er.margen_neto_pct))}</span></div>
-        <div class="fin-kpi-value">${esc(fmtMoney(er.utilidad_despues_impuestos))}</div>
+        <div class="fin-kpi-label"><span>${er.utilidad_despues_impuestos == null ? "Utilidad antes de tributos" : "Utilidad neta disponible"}</span><span class="fin-badge ${er.utilidad >= 0 ? "ok" : "bad"}">${esc(fmtPct(er.margen_neto_pct))}</span></div>
+        <div class="fin-kpi-value">${esc(fmtMoney(er.utilidad_despues_impuestos ?? er.utilidad))}</div>
         <canvas class="fin-spark-canvas" data-spark="neta"></canvas>
         <div class="fin-kpi-meta"><span>Antes de trib.: <b>${esc(fmtMoney(er.utilidad))}</b></span><span>Reserva: ${esc(fmtMoney(bg.reserva_legal_sugerida))}</span></div>
       </article>
@@ -598,7 +624,7 @@ function renderCockpitEjecutivo() {
       </article>
       <article class="fin-holo-kpi tone-amber">
         <div class="fin-kpi-label"><span>Carga Fiscal Estimada</span><span class="fin-badge warn">${esc(perfil.marco || "DUAL")}</span></div>
-        <div class="fin-kpi-value">${esc(fmtMoney(imp.cuba_onat?.total_usd || imp.impuesto_utilidades_estimado))}</div>
+        <div class="fin-kpi-value">${esc(fmtMoney(imp.cuba_onat?.total_usd ?? imp.impuesto_utilidades_estimado))}</div>
         <div class="fin-kpi-meta"><span>Tasa efectiva: <b>${esc(fmtPct(imp.tasa_efectiva_pct))}</b></span><span>ONAT: ${esc(fmtMoney(imp.cuba_onat?.total_cup, "CUP"))}</span></div>
       </article>
     </div>
@@ -688,9 +714,9 @@ function renderCockpitEjecutivo() {
       <div class="fin-kpi-grid">
         <div class="fin-holo-kpi"><div class="fin-kpi-label">Ingresos Proyectados</div><div class="fin-kpi-value">${esc(fmtMoney(simIng))}</div></div>
         <div class="fin-holo-kpi tone-emerald"><div class="fin-kpi-label">EBITDA Proyectado</div><div class="fin-kpi-value">${esc(fmtMoney(simEbitda))}</div></div>
-        <div class="fin-holo-kpi tone-amber"><div class="fin-kpi-label">Impuesto Utilidades Proy.</div><div class="fin-kpi-value">${esc(fmtMoney(simImp))}</div></div>
-        <div class="fin-holo-kpi ${simNeta >= 0 ? "tone-emerald" : "tone-rose"}">
-          <div class="fin-kpi-label">Utilidad Libre Proyectada</div>
+        <div class="fin-holo-kpi tone-amber"><div class="fin-kpi-label">${simImp == null ? "Tributos: modelo pendiente" : "Impuesto Utilidades Proy."}</div><div class="fin-kpi-value">${esc(fmtMoney(simImp))}</div></div>
+        <div class="fin-holo-kpi ${simNeta == null ? "" : simNeta >= 0 ? "tone-emerald" : "tone-rose"}">
+          <div class="fin-kpi-label">${simNeta == null ? "Utilidad neta: sin base" : "Utilidad Libre Proyectada"}</div>
           <div class="fin-kpi-value">${esc(fmtMoney(simNeta))}</div>
           <div class="fin-kpi-meta"><span>Equivalente nacional:</span><b>${esc(fmtMoney(simNetaCup, "CUP"))}</b></div>
         </div>
@@ -757,7 +783,7 @@ function renderCapturaInteligente() {
             </label>
             <label>Canal de tesorería / contrapartida
               <select name="canal" class="fin-select">
-                <option value="banco">🏦 Banco / Pasarela Digital (Transfermóvil · EnZona · Zelle)</option>
+                <option value="banco">🏦 Banco / transferencia (registro manual; NovaGest no inicia ni confirma el pago)</option>
                 <option value="caja">💵 Efectivo en Caja</option>
                 <option value="credito">📋 Crédito Comercial / Devengo (CxC · CxP · ONAT)</option>
               </select>
@@ -957,8 +983,8 @@ function renderEstadosFinancieros() {
                 <tr><td>= EBIT (Resultado de Explotación)</td><td class="r fin-mono">${esc(fmtMoney(er.ebit))}</td></tr>
                 <tr><td>(−) Gastos Financieros y Bancarios</td><td class="r fin-mono">${esc(fmtMoney(-er.gastos_financieros))}</td></tr>
                 <tr class="tot-row"><td>= UTILIDAD ANTES DE IMPUESTOS</td><td class="r fin-mono">${esc(fmtMoney(er.utilidad))}</td></tr>
-                <tr><td>(−) Provisión Impuesto s/ Utilidades (${esc(d.perfil?.utilidades_pct || 35)} %)</td><td class="r fin-mono">${esc(fmtMoney(-er.impuesto_utilidades_estimado))}</td></tr>
-                <tr class="tot-row"><td>= UTILIDAD NETA DISPONIBLE</td><td class="r fin-mono">${esc(fmtMoney(er.utilidad_despues_impuestos))}</td></tr>
+                <tr><td>(−) ${er.impuesto_utilidades_estimado == null ? "Tributos · modelo pendiente de validar" : `Provisión Impuesto s/ Utilidades (${esc(d.perfil?.utilidades_pct ?? 35)} %)`}</td><td class="r fin-mono">${esc(er.impuesto_utilidades_estimado == null ? "Sin base" : fmtMoney(-er.impuesto_utilidades_estimado))}</td></tr>
+                <tr class="tot-row"><td>= ${er.utilidad_despues_impuestos == null ? "UTILIDAD NETA · SIN BASE VALIDADA" : "UTILIDAD NETA DISPONIBLE"}</td><td class="r fin-mono">${esc(fmtMoney(er.utilidad_despues_impuestos ?? er.utilidad))}</td></tr>
               </tbody>
             </table>
           </div>
@@ -1111,11 +1137,12 @@ function renderImpuestosYBancarizacion() {
       <section class="fin-glass-card">
         <div class="fin-card-head">
           <div>
-            <h3 class="fin-card-title">🇨🇺 Liquidación Tributaria Cuba · Ley 113 ONAT &amp; Bancarización BCC</h3>
+            <h3 class="fin-card-title">🇨🇺 Estimación tributaria Cuba · Ley 113 ONAT &amp; Bancarización BCC</h3>
             <span class="fin-card-sub">${esc(perfil.entidad_info?.regimen || "")}</span>
           </div>
           <span class="fin-badge warn">Tasa ${esc(cuba.tasa_conversion_cup || perfil.tasa_operativa)} CUP/USD</span>
         </div>
+        <p class="fin-card-sub" role="note">Cálculo orientativo de NovaGest; no es una declaración ni un modelo oficial de la ONAT. Para TCP, la liquidación queda sin base hasta validar modalidad, actividad, período, deducciones y formulario vigente con la documentación oficial y un contador antes de presentar o pagar.</p>
         <div class="fin-table-wrap">
           <table class="fin-table">
             <thead><tr><th>Párrafo ONAT</th><th>Tributo / Contribución</th><th>Calendario</th><th class="r">USD</th><th class="r">Equivalente CUP</th></tr></thead>
@@ -1129,7 +1156,7 @@ function renderImpuestosYBancarizacion() {
                   <td class="r fin-mono">${esc(fmtMoney(c.monto_cup, "CUP"))}</td>
                 </tr>`).join("")}
               <tr class="tot-row">
-                <td colspan="3">TOTAL OBLIGACIÓN ESTIMADA ONAT</td>
+                <td colspan="3">${cuba.estado_modelo === "PENDIENTE_VALIDACION" ? "TOTAL ONAT · PENDIENTE DE MODELO" : "TOTAL ESTIMADO ONAT"}</td>
                 <td class="r fin-mono">${esc(fmtMoney(cuba.total_usd))}</td>
                 <td class="r fin-mono">${esc(fmtMoney(cuba.total_cup, "CUP"))}</td>
               </tr>
@@ -1410,6 +1437,78 @@ function renderLibroDiario() {
   `;
 }
 
+function renderTransfermovil() {
+  const ownAccounts = st.bankRefs?.own_accounts || [];
+  const beneficiaries = st.bankRefs?.beneficiaries || [];
+  const accountRow = (x, own, rowNo) => {
+    const revealed = st.revealedBankRefs?.[x.id] || null;
+    const title = own ? (x.alias || "Cuenta propia") : (x.display_name || "Beneficiario");
+    const number = revealed?.account_number || x.masked_account || `•••• ${x.last4 || "????"}`;
+    const mobile = revealed ? (own ? revealed.notification_mobile : revealed.mobile) : "";
+    return `<tr>
+      <td>${rowNo}</td>
+      <td class="fin-mono">${esc(x.id)}</td>
+      <td>${own ? "Cuenta propia" : "Beneficiario"}</td>
+      <td><b>${esc(title)}</b></td>
+      <td class="fin-mono fin-bank-number">${esc(number)}</td>
+      <td>${own ? esc(x.currency || "No indicada") : "—"}</td>
+      <td>${own ? esc(x.branch || "—") : "—"}</td>
+      <td class="fin-mono">${revealed ? esc(mobile || "—") : "Oculto"}</td>
+      <td>${st.canEdit ? `<div class="fin-bank-actions"><button type="button" class="fin-btn-mini" data-fin-act="${revealed ? "tm-hide" : "tm-reveal"}" data-bank-id="${esc(x.id)}" aria-label="${revealed ? "Ocultar" : "Mostrar"} número para ${esc(title)}" title="${revealed ? "Ocultar número" : "Mostrar número"}">${revealed ? "🙈" : "👁"}</button>${own ? `<button type="button" class="fin-btn-mini" data-fin-act="tm-invoice" data-bank-id="${esc(x.id)}" aria-label="Copiar bloque para factura de ${esc(title)}" title="Copiar bloque para factura">🧾</button>` : `<button type="button" class="fin-btn-mini" data-fin-act="tm-copy-number" data-bank-id="${esc(x.id)}" aria-label="Copiar número de ${esc(title)}" title="Copiar número">📋</button>`}<button type="button" class="fin-btn-mini" data-fin-act="tm-edit" data-bank-id="${esc(x.id)}" aria-label="Editar ${esc(title)}" title="Editar">✏️</button><button type="button" class="fin-btn-mini danger" data-fin-act="tm-delete" data-bank-id="${esc(x.id)}" aria-label="Eliminar ${esc(title)}" title="Eliminar">🗑️</button></div>` : "—"}</td>
+    </tr>`;
+  };
+  const refsRows = [
+    ...ownAccounts.map((x, i) => accountRow(x, true, i + 1)),
+    ...beneficiaries.map((x, i) => accountRow(x, false, ownAccounts.length + i + 1)),
+  ].join("");
+  const preview = st.transferPreview;
+  const totalRefs = ownAccounts.length + beneficiaries.length;
+  const bankEdit = st.bankEdit;
+  const editingOwn = bankEdit?.kind === "own_card";
+  const bankEditor = bankEdit ? `<section class="fin-bank-editor" aria-labelledby="finBankEditorTitle">
+    <div class="fin-card-head"><h4 class="fin-card-title" id="finBankEditorTitle">${bankEdit.id ? "✏️ Editar registro bancario" : "＋ Añadir registro bancario"}</h4><button type="button" class="fin-btn-mini" data-fin-act="tm-edit-cancel" aria-label="Cerrar edición">✕</button></div>
+    <form id="finBankRecordForm" class="fin-form-grid">
+      <label>Tipo de registro<select id="finBankRecordKind" class="fin-select" ${bankEdit.id ? "disabled" : ""}><option value="own_card" ${editingOwn ? "selected" : ""}>Cuenta propia</option><option value="beneficiary" ${!editingOwn ? "selected" : ""}>Beneficiario</option></select></label>
+      ${editingOwn ? `<label>Alias<input class="fin-input" data-bank-field="alias" maxlength="160" value="${esc(bankEdit.alias || "")}" /></label>
+        <label>Número de cuenta<input class="fin-input fin-mono" data-bank-field="account_number" inputmode="numeric" autocomplete="off" maxlength="16" pattern="[0-9]{16}" value="${esc(bankEdit.account_number || "")}" required /></label>
+        <label>Moneda<select class="fin-select" data-bank-field="currency"><option value="CUP" ${bankEdit.currency === "CUP" ? "selected" : ""}>CUP</option><option value="USD" ${bankEdit.currency === "USD" ? "selected" : ""}>USD</option><option value="MLC" ${bankEdit.currency === "MLC" ? "selected" : ""}>MLC</option><option value="EUR" ${bankEdit.currency === "EUR" ? "selected" : ""}>EUR</option></select></label>
+        <label>Sucursal<input class="fin-input" data-bank-field="branch" maxlength="40" value="${esc(bankEdit.branch || "")}" /></label>
+        <label>Móvil de notificación<input class="fin-input" data-bank-field="notification_mobile" inputmode="tel" maxlength="32" value="${esc(bankEdit.notification_mobile || "")}" /></label>` : `<label>Nombre del beneficiario<input class="fin-input" data-bank-field="display_name" maxlength="160" value="${esc(bankEdit.display_name || "")}" /></label>
+        <label>Número de cuenta<input class="fin-input fin-mono" data-bank-field="account_number" inputmode="numeric" autocomplete="off" maxlength="20" pattern="[0-9]{8,20}" value="${esc(bankEdit.account_number || "")}" required /></label>
+        <label>Móvil de contacto<input class="fin-input" data-bank-field="mobile" inputmode="tel" maxlength="32" value="${esc(bankEdit.mobile || "")}" /></label>`}
+      ${bankEdit.id ? `<p class="fin-card-sub" role="note">El número se carga mediante un revelado auditado para poder editarlo.</p>` : ""}
+      <div class="fin-hero-actions"><button type="submit" class="fin-btn emerald">💾 Guardar cambios</button><button type="button" class="fin-btn ghost" data-fin-act="tm-edit-cancel">Cancelar</button></div>
+    </form>
+  </section>` : "";
+  const bankDirectory = `
+    <section class="fin-bank-directory" aria-labelledby="finBankDirectoryTitle">
+      <div class="fin-card-head">
+        <div><h3 class="fin-card-title" id="finBankDirectoryTitle">🏦 Cuentas Transfermóvil · Importar / Exportar</h3>
+          <span class="fin-card-sub">${ownAccounts.length} cuenta(s) propia(s) · ${beneficiaries.length} beneficiario(s). Números ocultos por defecto.</span></div>
+      </div>
+      <p class="fin-card-sub" role="note">Cada revelado y exportación queda auditado; no se guardan números en la bitácora. El estado de revelado se conserva por cuenta mientras la vista está abierta y se borra al recargar. Al revelar se muestran también los contactos importados. NovaGest cifra los registros en el servidor y no procesa SMS, PIN, claves ni códigos.</p>
+      ${st.canEdit ? `<div class="fin-bank-toolbar">
+        <input id="finTransferFile" type="file" accept=".trm,.txt,.json,application/json,text/plain" hidden />
+        <button type="button" class="fin-btn" data-fin-act="tm-add">＋ Añadir cuenta</button>
+        <button type="button" class="fin-btn ghost" data-fin-act="tm-select">⬆ Seleccionar respaldo .TRM / JSON</button>
+        <button type="button" class="fin-btn danger" data-fin-act="tm-delete-all" ${totalRefs ? "" : "disabled"} aria-label="Eliminar todos los datos Transfermóvil" title="Eliminar todos los datos Transfermóvil">🗑️ Eliminar todos</button>
+        <button type="button" class="fin-btn ghost" data-fin-act="tm-export-trm">⬇ Exportar .TRM</button>
+        <button type="button" class="fin-btn ghost" data-fin-act="tm-export">⬇ Exportar JSON privado</button>
+        <button type="button" class="fin-btn ghost" data-fin-act="tm-reveal-all">👁 Mostrar todos los números</button>
+        <button type="button" class="fin-btn ghost" data-fin-act="tm-hide-all">🙈 Ocultar todos</button>
+      </div><p class="fin-card-sub">El .TRM de salida es un archivo de intercambio NovaGest con estructura JSON, no un respaldo oficial emitido por Transfermóvil.</p>` : `<p class="fin-card-sub">Directorio oculto para este rol; solicita acceso financiero al Administrador.</p>`}
+      ${st.canEdit && ownAccounts.length ? `<label class="fin-inline-field">Referencia de factura (opcional)<input class="fin-input" id="finInvoiceRef" maxlength="80" value="${esc(st.invoiceReference || "")}" placeholder="Ej. Factura 104" /></label><p class="fin-card-sub">En cada cuenta propia, «Copiar bloque para factura» revela esa cuenta puntualmente, audita el acceso y copia los datos listos para pegar. No crea ni certifica una factura fiscal.</p>` : ""}
+      ${preview ? `<div class="banner info mt12" role="status"><b>Vista previa — sin guardar</b><br>${preview.own_accounts.length} cuenta(s) propia(s), ${preview.beneficiaries.length} beneficiario(s); ${preview.unreadable || 0} fila(s) omitida(s).<br>Se combinarán con los datos actuales; los duplicados se conservarán sin sobrescribir.<div class="fin-hero-actions mt8"><button type="button" class="fin-btn emerald" data-fin-act="tm-import-confirm">Confirmar importación</button><button type="button" class="fin-btn ghost" data-fin-act="tm-import-cancel">Cancelar</button></div></div>` : ""}
+      ${bankEditor}
+      <div class="fin-table-wrap fin-bank-table-wrap"><table class="fin-table fin-bank-table">
+        <thead><tr><th>No.</th><th>ID</th><th>Tipo</th><th>Alias / beneficiario</th><th>Número de la cuenta</th><th>Moneda</th><th>Sucursal</th><th>Móvil / contacto</th><th>Acciones</th></tr></thead>
+        <tbody>${refsRows || `<tr><td colspan="9" class="fin-card-sub">No hay cuentas importadas todavía.</td></tr>`}</tbody>
+      </table></div>
+      ${st.invoiceCopyFallback && st.revealedBankRefs?.[st.invoiceCopyFallback.id] ? `<pre class="fin-copy-fallback" role="status">${esc(st.invoiceCopyFallback.text)}</pre>` : ""}
+    </section>`;
+  return bankDirectory;
+}
+
 function renderCatalogoYQr() {
   const cfg = st.qr || {};
   return `
@@ -1459,15 +1558,16 @@ function renderCatalogoYQr() {
       <section class="fin-glass-card">
         <div class="fin-card-head">
           <div>
-            <h3 class="fin-card-title">🔐 Pasarela de Cobro QR con Firma ECDSA P-256 (Anti-Phishing)</h3>
-            <span class="fin-card-sub">Cada QR emitido viaja firmado con curva elíptica NIST P-256 para impedir alteración de cuentas</span>
+            <h3 class="fin-card-title">🔐 Solicitudes de cobro QR firmadas · ECDSA P-256</h3>
+            <span class="fin-card-sub">La firma detecta alteraciones del contenido emitido por NovaGest; no constituye una integración ni una confirmación bancaria.</span>
           </div>
           <span class="fin-badge ok">ECDSA-P256</span>
         </div>
+        <p class="fin-card-sub" role="note">NovaGest no se conecta a Transfermóvil ni ENZONA, no inicia transferencias y no recibe confirmaciones de pago. Verifica el abono en la aplicación o cuenta bancaria oficial antes de registrar el cobro. No cargues aquí claves, PIN, códigos SMS ni credenciales bancarias.</p>
         ${st.canEdit ? `
           <form id="finQrConfigForm" class="fin-form-grid fin-mb-sm">
             <label>Titular oficial<input type="text" name="titular" class="fin-input" value="${esc(cfg.titular || "")}" required /></label>
-            <label>Banco / Pasarela (BPA, BANDEC, Metropolitano, Zelle)<input type="text" name="banco" class="fin-input" value="${esc(cfg.banco || "")}" required /></label>
+            <label>Banco / canal de cobro (referencia)<input type="text" name="banco" class="fin-input" value="${esc(cfg.banco || "")}" required /></label>
             <label>Número de Cuenta / Tarjeta / Alias<input type="text" name="cuenta" class="fin-input fin-mono" value="${esc(cfg.cuenta || "")}" required /></label>
             <label>Moneda base<select name="moneda" class="fin-select">${["USD", "CUP", "MLC", "EUR"].map((m) => `<option value="${m}" ${(cfg.moneda || "USD") === m ? "selected" : ""}>${m}</option>`).join("")}</select></label>
             <label>Referencia fija<input type="text" name="referencia" class="fin-input" value="${esc(cfg.referencia || "")}" /></label>
@@ -1496,6 +1596,29 @@ function renderCatalogoYQr() {
 /* ======================================================================
    EXPORTACIÓN LIMPIA DE DOSSIER FINANCIERO FIRMADO (PDF / DOC / CSV-XLSX)
    ====================================================================== */
+
+async function copiarTextoPortapapeles(text) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(String(text));
+      return true;
+    }
+  } catch { /* En HTTP/LAN el navegador puede bloquear Clipboard API; probar selección clásica. */ }
+  if (typeof document.execCommand !== "function" || !document.body) return false;
+  const active = document.activeElement;
+  const buffer = document.createElement("textarea");
+  buffer.className = "fin-copy-buffer";
+  buffer.readOnly = true;
+  buffer.setAttribute("aria-hidden", "true");
+  buffer.value = String(text);
+  document.body.appendChild(buffer);
+  buffer.select();
+  let copied = false;
+  try { copied = document.execCommand("copy"); } catch { copied = false; }
+  buffer.remove();
+  active?.focus?.();
+  return copied;
+}
 
 function exportarDocumentoLimpio() {
   const d = st.dossier;
@@ -1578,6 +1701,7 @@ function exportarCsvEjecutivo() {
 
 function pintarVista() {
   if (!st.root) return;
+  st.palette = leerPaletaGlobal();
   const perfil = st.dossier?.perfil || {};
   const marcoBadge = perfil.marco === "CUBA_NCIF"
     ? "🇨🇺 NCIF Cuba · ONAT · BCC"
@@ -1593,20 +1717,19 @@ function pintarVista() {
   else if (st.tab === "ratios") contenidoTab = renderRatiosYEquilibrio();
   else if (st.tab === "planificacion") contenidoTab = renderPlanificacionYCaja();
   else if (st.tab === "diario") contenidoTab = renderLibroDiario();
-  else contenidoTab = renderCatalogoYQr();
+  else if (st.tab === "transfermovil") contenidoTab = renderTransfermovil();
+  else if (st.tab === "catalogo") contenidoTab = renderCatalogoYQr();
+  else contenidoTab = renderCockpitEjecutivo();
 
   const html = `
-    <section class="fin-cockpit ${st.boardroom ? "boardroom-mode" : ""}" data-fin-palette="${esc(st.palette)}">
+    <section class="fin-cockpit ${st.boardroom ? "boardroom-mode" : ""}">
       <header class="fin-hero-bar">
         <div class="fin-hero-title-wrap">
-          <div class="fin-eyebrow"><span class="fin-pulse-dot"></span> NEBULA QUANTUM FINANCIAL COCKPIT · ${esc(marcoBadge)}</div>
+          <div class="fin-eyebrow"><span class="fin-pulse-dot"></span> NOVAGEST · ${esc(st.palette.toUpperCase())} · ${esc(marcoBadge)}</div>
           <h2 class="fin-hero-title">Dirección Económica, Contable y Tributaria</h2>
           <p class="fin-hero-sub">${esc(perfil.entidad_info?.etiqueta || "MIPYME / Sociedad Comercial")} · Moneda funcional ${esc(perfil.moneda_funcional || "USD")} · Seguridad ECC P-256</p>
         </div>
         <div class="fin-hero-actions">
-          <div class="fin-palette-bar" role="group" aria-label="Paleta visual del cockpit">
-            ${PALETAS.map(([k, l]) => `<button type="button" class="fin-pal-chip ${st.palette === k ? "on" : ""}" data-fin-pal="${esc(k)}">${esc(l)}</button>`).join("")}
-          </div>
           ${st.canEdit ? `<button type="button" class="fin-btn emerald" data-fin-act="sync-pos" title="Contabiliza ventas y gastos operativos automáticamente">🔄 Sincronizar POS</button>` : ""}
           <button type="button" class="fin-btn ghost" data-fin-act="export-doc">⬇ Dossier .DOC</button>
           <button type="button" class="fin-btn ghost" data-fin-act="export-csv">⬇ Datos .CSV</button>
@@ -1617,8 +1740,8 @@ function pintarVista() {
 
       <div class="fin-command-strip">
         <div class="fin-filter-group">
-          <label>Desde <input type="date" id="finDesde" class="fin-input" value="${esc(st.desde)}" /></label>
-          <label>Hasta <input type="date" id="finHasta" class="fin-input" value="${esc(st.hasta)}" /></label>
+          <label>Desde <input type="date" id="finDesde" class="fin-input" value="${esc(st.desde)}" max="${esc(st.hasta || todayISO())}" /></label>
+          <label>Hasta <input type="date" id="finHasta" class="fin-input" value="${esc(st.hasta)}" min="${esc(st.desde)}" max="${todayISO()}" /></label>
           <label>Centro
             <select id="finCentro" class="fin-select">
               <option value="">Consolidado general</option>
@@ -1724,12 +1847,6 @@ function enlazarDelegacion(root) {
       pintarVista();
       return;
     }
-    if (btn.dataset.finPal) {
-      st.palette = btn.dataset.finPal;
-      try { localStorage.setItem("novagest.fin.palette", st.palette); } catch { /* ignore */ }
-      pintarVista();
-      return;
-    }
     if (btn.dataset.preset) {
       const pr = btn.dataset.preset;
       st.hasta = todayISO();
@@ -1789,7 +1906,165 @@ function enlazarDelegacion(root) {
 
     const act = btn.dataset.finAct;
     if (!act) return;
-    if (act === "reload") {
+    if (act === "tm-add") {
+      st.bankEdit = { kind: "own_card", alias: "", account_number: "", currency: "CUP", branch: "", notification_mobile: "", display_name: "", mobile: "" };
+      pintarVista();
+      root.querySelector("#finBankRecordForm")?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+      return;
+    }
+    if (act === "tm-edit-cancel") {
+      st.bankEdit = null;
+      pintarVista();
+      return;
+    }
+    if (act === "tm-edit") {
+      const id = btn.dataset.bankId;
+      const response = await api(`/fin/bank-references/${encodeURIComponent(id)}/reveal`);
+      if (response.error) return aviso(response.error, "err");
+      st.bankEdit = {
+        id, kind: response.kind, account_number: response.account_number || "",
+        alias: response.alias || "", currency: response.currency || "CUP", branch: response.branch || "",
+        notification_mobile: response.notification_mobile || "", display_name: response.display_name || "", mobile: response.mobile || "",
+      };
+      pintarVista();
+      return;
+    }
+    if (act === "tm-delete") {
+      const id = btn.dataset.bankId;
+      const item = [...(st.bankRefs?.own_accounts || []), ...(st.bankRefs?.beneficiaries || [])].find((x) => x.id === id);
+      if (!item) return aviso("Cuenta o beneficiario no encontrado.", "err");
+      const title = item.alias || item.display_name || "registro bancario";
+      if (!window.confirm(`¿Eliminar «${title}»? La acción quedará auditada y no se puede deshacer desde aquí.`)) return;
+      const response = await api(`/fin/bank-references/${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (response.error) return aviso(response.error, "err");
+      st.bankEdit = null;
+      await recargarDatos();
+      aviso("Registro eliminado de forma auditada.", "ok");
+      return;
+    }
+    if (act === "tm-delete-all") {
+      const count = (st.bankRefs?.own_accounts || []).length + (st.bankRefs?.beneficiaries || []).length;
+      if (!count) return aviso("No hay datos bancarios para eliminar.", "");
+      if (!window.confirm(`Se eliminarán ${count} cuenta(s) y beneficiario(s) de la base de datos. Esta acción no se puede deshacer desde el directorio. ¿Continuar?`)) return;
+      if (!window.confirm("Confirma por segunda vez el borrado de TODOS los datos de Cuentas Transfermóvil.")) return;
+      const response = await api("/fin/bank-references", { method: "DELETE" });
+      if (response.error) return aviso(response.error, "err");
+      st.bankEdit = null;
+      await recargarDatos();
+      aviso(`${response.deleted || 0} registro(s) bancario(s) eliminados de forma auditada.`, "ok");
+      return;
+    }
+    if (act === "tm-hide-all") {
+      st.bankRevealGeneration += 1;
+      st.revealedBankRefs = {};
+      st.invoiceCopyFallback = null;
+      pintarVista();
+      aviso("Todos los números quedaron ocultos.", "ok");
+      return;
+    }
+    if (act === "tm-reveal-all") {
+      const refs = [...(st.bankRefs?.own_accounts || []), ...(st.bankRefs?.beneficiaries || [])];
+      if (!refs.length) return aviso("No hay cuentas ni beneficiarios para mostrar.", "");
+      const pending = refs.filter((x) => !st.revealedBankRefs?.[x.id]);
+      if (!pending.length) return aviso("Todos los números ya están revelados.", "ok");
+      if (!window.confirm(`Se mostrarán ${pending.length} número(s) completo(s). Cada cuenta se revelará y auditará individualmente. ¿Continuar?`)) return;
+      const generation = ++st.bankRevealGeneration;
+      let revealedCount = 0;
+      let failedCount = 0;
+      for (let i = 0; i < pending.length; i += 8) {
+        if (generation !== st.bankRevealGeneration) return;
+        const batch = pending.slice(i, i + 8);
+        await Promise.all(batch.map(async (x) => {
+          const response = await api(`/fin/bank-references/${encodeURIComponent(x.id)}/reveal`);
+          if (generation !== st.bankRevealGeneration) return;
+          if (response.error || (!response.account_number && !response.mobile)) {
+            failedCount += 1;
+            return;
+          }
+          st.revealedBankRefs[x.id] = response;
+          revealedCount += 1;
+        }));
+      }
+      if (generation !== st.bankRevealGeneration) return;
+      st.invoiceCopyFallback = null;
+      pintarVista();
+      const summary = `${revealedCount} número(s) revelado(s) y guardados por cuenta${failedCount ? `; ${failedCount} no se pudieron mostrar` : ""}. Ocúltalos al terminar.`;
+      aviso(summary, failedCount ? "" : "ok");
+      return;
+    }
+    if (act === "tm-hide") {
+      st.bankRevealGeneration += 1;
+      delete st.revealedBankRefs[btn.dataset.bankId];
+      if (st.invoiceCopyFallback?.id === btn.dataset.bankId) st.invoiceCopyFallback = null;
+      pintarVista();
+    } else if (["tm-reveal", "tm-invoice", "tm-copy-number"].includes(act)) {
+      const id = btn.dataset.bankId;
+      const account = (st.bankRefs?.own_accounts || []).find((x) => x.id === id);
+      const beneficiary = (st.bankRefs?.beneficiaries || []).find((x) => x.id === id);
+      if (!account && !beneficiary) return aviso("Cuenta o beneficiario no encontrado.", "err");
+      const revealed = await api(`/fin/bank-references/${encodeURIComponent(id)}/reveal`);
+      if (revealed.error) return aviso(revealed.error, "err");
+      st.revealedBankRefs[id] = revealed;
+      let notice = "Número completo revelado. Ocúltalo al terminar.";
+      let noticeType = "ok";
+      if (act === "tm-invoice") {
+        const ref = String(root.querySelector("#finInvoiceRef")?.value || "").replace(/[\r\n\t]+/g, " ").trim().slice(0, 80);
+        const details = [
+          "Datos para pago por transferencia",
+          `Titular: ${account.alias || "Cuenta propia"}`,
+          `Cuenta: ${revealed.account_number}`,
+          `Moneda: ${account.currency || "No indicada"}`,
+          account.branch ? `Sucursal: ${account.branch}` : "",
+          ref ? `Referencia: ${ref}` : "",
+        ].filter(Boolean).join("\n");
+        const copied = await copiarTextoPortapapeles(details);
+        st.invoiceCopyFallback = copied ? null : { id, text: details };
+        if (copied) {
+          notice = "Bloque de pago copiado. Incluye el número bancario completo; pégalo solo en la factura prevista.";
+        } else {
+          notice = "Número revelado de forma auditada. El portapapeles no está disponible; el bloque mostrado queda disponible para copiar manualmente.";
+          noticeType = "";
+        }
+      } else if (act === "tm-copy-number") {
+        const number = revealed.account_number || revealed.mobile;
+        if (!number) {
+          notice = "No hay un número disponible para copiar; el contacto revelado permanece visible.";
+          noticeType = "";
+        } else if (await copiarTextoPortapapeles(number)) {
+          notice = "Número revelado y copiado. Ocúltalo al terminar.";
+        } else {
+          notice = "Número revelado de forma auditada. El portapapeles no está disponible; puedes copiarlo desde la tabla.";
+          noticeType = "";
+        }
+      }
+      pintarVista();
+      aviso(notice, noticeType);
+    } else if (act === "tm-select") {
+      root.querySelector("#finTransferFile")?.click();
+    } else if (act === "tm-import-cancel") {
+      st.transferPreview = null;
+      pintarVista();
+    } else if (act === "tm-import-confirm") {
+      const imported = st.transferPreview;
+      if (!imported) return;
+      const r = await api("/fin/bank-references/import", { method: "POST", body: imported, timeout: 60000 });
+      if (r.error) return aviso(r.error, "err");
+      st.transferPreview = null;
+      const inserted = r.inserted || {};
+      const duplicates = r.duplicates || {};
+      aviso(`Importación completada: ${inserted.own_card || 0} cuenta(s), ${inserted.beneficiary || 0} beneficiario(s) nuevos; ${Object.values(duplicates).reduce((a, b) => a + b, 0)} duplicados omitidos; ${r.unreadable || 0} filas ilegibles.`, "ok");
+      await recargarDatos();
+    } else if (act === "tm-export" || act === "tm-export-trm") {
+      const asTrm = act === "tm-export-trm";
+      const formato = asTrm ? "un .TRM de intercambio NovaGest (JSON)" : "un JSON privado";
+      if (!window.confirm(`Se descargará ${formato} con números completos de cuentas y beneficiarios. No es un respaldo oficial de Transfermóvil. Guárdalo en un lugar privado y elimínalo de descargas cuando termine. ¿Continuar?`)) return;
+      const r = await api("/fin/bank-references/export");
+      if (r.error) return aviso(r.error, "err");
+      const document = { schema: "novagest.transfermovil-import.v1", source: asTrm ? "NovaGest .TRM de intercambio JSON" : "NovaGest", own_accounts: (r.own_accounts || []).map(({ alias, account_number, currency, branch, notification_mobile }) => ({ alias, account_number, currency, branch, notification_mobile })), beneficiaries: (r.beneficiaries || []).map(({ display_name, account_number, mobile }) => ({ display_name, account_number, mobile })) };
+      const extension = asTrm ? "trm" : "json";
+      descargarLocal(`novagest-transfermovil-${todayISO()}.${extension}`, JSON.stringify(document, null, 2), "application/json");
+      aviso(`${asTrm ? ".TRM de intercambio NovaGest" : "JSON privado"} descargado. Contiene números bancarios completos.`, "ok");
+    } else if (act === "reload") {
       st.desde = root.querySelector("#finDesde")?.value || st.desde;
       st.hasta = root.querySelector("#finHasta")?.value || st.hasta;
       st.centro = root.querySelector("#finCentro")?.value || "";
@@ -1843,14 +2118,41 @@ function enlazarDelegacion(root) {
       if (row) row[t.dataset.lnKey] = t.value;
     } else if (t.id === "finCmdInput") {
       st.cmdText = t.value;
+    } else if (t.id === "finInvoiceRef") {
+      st.invoiceReference = t.value.slice(0, 80);
+    } else if (t.dataset.bankField && st.bankEdit) {
+      st.bankEdit[t.dataset.bankField] = t.value;
     }
   });
 
   root.addEventListener("change", (ev) => {
     const t = ev.target;
-    if (t.id === "finDesde") st.desde = t.value;
-    else if (t.id === "finHasta") st.hasta = t.value;
-    else if (t.id === "finCentro") st.centro = t.value;
+    if (t.id === "finTransferFile") {
+      const file = t.files?.[0];
+      t.value = "";
+      if (file) parseTransfermovilFile(file).then((data) => { st.transferPreview = data; pintarVista(); })
+        .catch((error) => aviso(transfermovilErrorMessage(error), "err"));
+    } else if (t.id === "finBankRecordKind" && st.bankEdit) {
+      st.bankEdit.kind = t.value;
+      pintarVista();
+    } else if (t.dataset.bankField && st.bankEdit) {
+      st.bankEdit[t.dataset.bankField] = t.value;
+    } else if (t.id === "finDesde") {
+      const hoy = todayISO();
+      st.desde = t.value > hoy ? hoy : t.value;
+      if (st.hasta && st.desde > st.hasta) st.hasta = st.desde;
+      const hasta = root.querySelector("#finHasta");
+      if (hasta) { hasta.min = st.desde; hasta.value = st.hasta; }
+      t.max = st.hasta || hoy;
+    } else if (t.id === "finHasta") {
+      const hoy = todayISO();
+      st.hasta = t.value > hoy ? hoy : t.value;
+      if (st.desde && st.hasta < st.desde) st.desde = st.hasta;
+      const desde = root.querySelector("#finDesde");
+      if (desde) { desde.max = st.hasta || hoy; desde.value = st.desde; }
+      t.min = st.desde;
+      t.max = hoy;
+    } else if (t.id === "finCentro") st.centro = t.value;
     else if (t.dataset.lnIdx != null) {
       const row = st.lineasManuales[Number(t.dataset.lnIdx)];
       if (row) {
@@ -1865,7 +2167,22 @@ function enlazarDelegacion(root) {
     const form = ev.target;
     const fd = Object.fromEntries(new FormData(form).entries());
 
-    if (form.id === "finSmartForm") {
+    if (form.id === "finBankRecordForm") {
+      if (!st.bankEdit) return;
+      const kind = st.bankEdit.kind;
+      const body = kind === "own_card"
+        ? { kind, alias: fd.alias || "", account_number: fd.account_number || "", currency: fd.currency || "", branch: fd.branch || "", notification_mobile: fd.notification_mobile || "" }
+        : { kind, display_name: fd.display_name || "", account_number: fd.account_number || "", mobile: fd.mobile || "" };
+      const editId = st.bankEdit.id;
+      const response = await api(editId ? `/fin/bank-references/${encodeURIComponent(editId)}` : "/fin/bank-references", {
+        method: editId ? "PUT" : "POST", body,
+      });
+      if (response.error) return aviso(response.error, "err");
+      st.bankEdit = null;
+      st.invoiceCopyFallback = null;
+      await recargarDatos();
+      aviso(editId ? "Registro bancario actualizado y auditado." : "Registro bancario añadido y cifrado.", "ok");
+    } else if (form.id === "finSmartForm") {
       const r = await api("/fin/operacion-guiada", {
         method: "POST",
         body: { ...fd, plantilla_id: st.smartSelected },
@@ -1939,10 +2256,14 @@ function enlazarDelegacion(root) {
   });
 }
 
+export function ocultarNumerosBancarios() {
+  st.revealedBankRefs = {};
+}
+
 export async function montarFinanzas(rootEl) {
   if (!rootEl) return;
   st.root = rootEl;
-  st.palette = leerPaletaInicial();
+  st.palette = leerPaletaGlobal();
   enlazarDelegacion(rootEl);
 
   if (typeof ResizeObserver !== "undefined" && !_resizeObs) {
@@ -1957,6 +2278,7 @@ export async function montarFinanzas(rootEl) {
 
 if (typeof window !== "undefined") {
   window.addEventListener("novagest:theme", () => {
+    st.palette = leerPaletaGlobal();
     repintarTodosLosGraficos();
   });
   // Auto-montaje cuando se abre directamente web/financiero.html

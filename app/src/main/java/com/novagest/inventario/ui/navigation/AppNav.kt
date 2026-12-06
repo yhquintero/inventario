@@ -3,6 +3,7 @@
 package com.novagest.inventario.ui.navigation
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -17,6 +18,8 @@ import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -53,12 +56,7 @@ import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.runtime.Composable
 import com.novagest.inventario.ui.components.SyncHint
-import com.novagest.inventario.ui.theme.CyanNeon
-import com.novagest.inventario.ui.theme.VioletDeep
-import com.novagest.inventario.ui.theme.nebulaBrandBrush
-import com.novagest.inventario.ui.theme.nebulaIsDark
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.getValue
@@ -87,6 +85,10 @@ import com.novagest.inventario.ui.reports.ReportsScreen
 import com.novagest.inventario.ui.settings.SettingsScreen
 import com.novagest.inventario.ui.users.UsersScreen
 import kotlinx.coroutines.launch
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 
 sealed class Dest(val route: String, val label: String, val icon: ImageVector, val permission: Permission? = null) {
     data object Home : Dest("home", "Inicio", Icons.Outlined.Home)
@@ -119,24 +121,26 @@ fun AppShell(
     user: UserAccount,
     themeMode: String,
     onToggleTheme: () -> Unit,
-    onLogout: () -> Unit
+    onLogout: () -> Unit,
+    /** V-07: paleta de la casa elegida (nebula, quantum, aurora, obsidian, crystal). */
+    palette: String = "nebula",
+    onPickPalette: (String) -> Unit = {}
 ) {
+    var paletteMenu by remember { mutableStateOf(false) }
     val nav = rememberNavController()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val back by nav.currentBackStackEntryAsState()
     val current = back?.destination?.route
 
-    // Barra inferior y encabezado aclopados al tema Nebula (claro/oscuro).
-    val dark = nebulaIsDark()
-    val barContainer = if (dark) Color(0xFF0D1230) else Color(0xFFFBFBFF)
-    val drawerAccent = if (dark) CyanNeon else VioletDeep
-    val itemIndicator = if (dark) Color(0x2E22D3EE) else Color(0xFFE7E6FF)
-    val itemMuted = if (dark) Color(0xFF8A93BC) else Color(0xFF5D6B8A)
-    val drawerHeader = if (dark)
-        Brush.linearGradient(listOf(Color(0xFF171038), Color(0xFF101E42)))
-    else
-        Brush.linearGradient(listOf(Color(0xFFEFEEFF), Color(0xFFE3F6FF)))
+    // Barra, encabezado y menú toman colores de la paleta y modo globales.
+    val colors = MaterialTheme.colorScheme
+    val barContainer = colors.surface
+    val drawerAccent = colors.primary
+    val itemIndicator = colors.secondaryContainer
+    val itemMuted = colors.onSurfaceVariant
+    val drawerHeader = Brush.linearGradient(listOf(colors.primaryContainer, colors.secondaryContainer))
+    val brandBrush = Brush.linearGradient(listOf(colors.primary, colors.tertiary))
 
     fun allowed(d: Dest) = d.permission == null || RolePermissions.can(user.role, d.permission)
     val syncVm: SyncStatusViewModel = androidx.hilt.navigation.compose.hiltViewModel()
@@ -163,7 +167,7 @@ fun AppShell(
                         androidx.compose.material3.Text(
                             "NovaGest",
                             style = androidx.compose.material3.MaterialTheme.typography.titleLarge.copy(
-                                brush = nebulaBrandBrush(),
+                                brush = brandBrush,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 3.sp
                             )
@@ -222,7 +226,7 @@ fun AppShell(
                         Text(
                             "NovaGest",
                             style = androidx.compose.material3.MaterialTheme.typography.titleLarge.copy(
-                                brush = nebulaBrandBrush(),
+                                brush = brandBrush,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 2.6.sp
                             )
@@ -257,6 +261,29 @@ fun AppShell(
                             }
                         }
                         IconButton(onClick = onToggleTheme) { Icon(Icons.Outlined.Brightness6, "Tema") }
+                        // V-07: el icono de la paleta abre la lista de las cinco con sus colores.
+                        Box {
+                            IconButton(onClick = { paletteMenu = true }) {
+                                Text(com.novagest.inventario.ui.theme.NovaPalette.from(palette).icon, fontSize = 18.sp)
+                            }
+                            DropdownMenu(expanded = paletteMenu, onDismissRequest = { paletteMenu = false }) {
+                                com.novagest.inventario.ui.theme.NovaPalette.entries.forEach { opcion ->
+                                    DropdownMenuItem(
+                                        text = { Text("${opcion.icon}  ${opcion.label}") },
+                                        trailingIcon = {
+                                            if (com.novagest.inventario.ui.theme.NovaPalette.from(palette) == opcion) {
+                                                Icon(Icons.Outlined.Check, "Elegida")
+                                            }
+                                        },
+                                        onClick = { onPickPalette(opcion.id) }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("✕ Cerrar selector") },
+                                    onClick = { paletteMenu = false }
+                                )
+                            }
+                        }
                     }
                 )
             },
@@ -307,12 +334,16 @@ fun AppShell(
                     startDestination = Dest.Home.route,
                     modifier = Modifier.weight(1f)
                 ) {
-                    composable(Dest.Home.route) { HomeScreen(user) }
+                    composable(Dest.Home.route) {
+                        HomeScreen(user, palette, themeMode, onOpenFinance = {
+                            nav.navigate(Dest.Finance.route) { launchSingleTop = true }
+                        })
+                    }
                     composable(Dest.Inventory.route) { InventoryScreen(user) }
                     composable(Dest.Movements.route) { MovementsScreen(user) }
                     composable(Dest.Reports.route) { ReportsScreen(user) }
                     composable(Dest.Cuadre.route) { CuadreScreen(user) }
-                    composable(Dest.Finance.route) { FinanceScreen(user) }
+                    composable(Dest.Finance.route) { FinanceScreen(user, palette) }
                     composable(Dest.Users.route) { UsersScreen(user) }
                     composable(Dest.Audit.route) { AuditScreen() }
                     composable(Dest.Backup.route) { BackupScreen(user) }

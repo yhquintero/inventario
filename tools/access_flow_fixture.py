@@ -4,7 +4,11 @@ from pathlib import Path
 with tempfile.TemporaryDirectory(prefix='ng-access-e2e-') as tmp:
     os.environ.update(DATA_DIR=tmp,NOVAGEST_DEMO_USERS='1',REQUIRE_ADMIN_TOTP='1',SSL_AUTO_ECC='0')
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'server'))
-    import novagest_server as s
+    try:
+        import novagest_server as s
+    except Exception as e:  # nunca imprimir credenciales: solo la causa
+        print(f"FIXTURE-ERROR {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+        raise
     s.init_db()
     user=s.q("SELECT * FROM users WHERE role='ADMINISTRADOR' LIMIT 1",one=True)
     password='Fictional-E2E-2026!'; secret='JBSWY3DPEHPK3PXP'

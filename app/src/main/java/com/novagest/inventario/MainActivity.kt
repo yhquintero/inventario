@@ -57,6 +57,11 @@ class MainActivity : FragmentActivity() {
             val authState by auth.state.collectAsState()
             val licenseState by licenseVm.state.collectAsState()
             var theme by remember { mutableStateOf("system") }
+            // V-07: la paleta es una preferencia de interfaz y se guarda en este equipo
+            // (SharedPreferences), igual que la bandera del onboarding: sin migración de
+            // esquema y disponible antes de que exista la base de datos.
+            val palettePrefs = remember { getSharedPreferences("novagest_paleta", MODE_PRIVATE) } // nosec: preferencia de color, sin datos
+            var palette by remember { mutableStateOf(palettePrefs.getString("id", "nebula") ?: "nebula") }
             var licenseOk by remember { mutableStateOf(false) }
             var onboardingDone by remember { mutableStateOf(onboardingPrefs.getBoolean("done", false)) }
             // Bloqueo al abrir: si está activo, la sesión restaurada pide huella antes de entrar.
@@ -80,7 +85,16 @@ class MainActivity : FragmentActivity() {
             // Si hay licencia válida en caché y es permanente o no expiró, permite pasar rápido
             // Pero siempre se verifica contra servidor en el ViewModel
 
-            NovaGestTheme(theme) {
+            // Cambiar la paleta sin tocar el modo (y viceversa): cada eje se guarda aparte.
+            val applyPalette: (String) -> Unit = { next ->
+                val limpia = next.lowercase()
+                if (limpia in listOf("nebula", "quantum", "aurora", "obsidian", "crystal")) {
+                    palette = limpia
+                    palettePrefs.edit().putString("id", limpia).apply()
+                }
+            }
+
+            NovaGestTheme(theme, palette) {
                 if (!onboardingDone) {
                     // Bienvenida Nebula: se muestra una sola vez por instalación.
                     com.novagest.inventario.ui.onboarding.OnboardingScreen(onDone = {
@@ -111,6 +125,8 @@ class MainActivity : FragmentActivity() {
                         AppShell(
                             user = user,
                             themeMode = theme,
+                            palette = palette,
+                            onPickPalette = applyPalette,
                             onToggleTheme = {
                                 applyTheme(
                                     when (theme) {

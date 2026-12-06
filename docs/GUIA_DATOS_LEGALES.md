@@ -29,7 +29,7 @@ Si todavía no sabes un dato, déjalo vacío. La página conservará una marca *
 | **Bases del tratamiento** | Base aplicable para cada finalidad (cuentas, prestación de licencia, seguridad, registros del negocio, obligaciones contables, etc.). No uses una única base para todos los datos sin revisión profesional. |
 | **Plazo para solicitudes de privacidad** | Canal y plazo legal para responder a solicitudes de acceso, rectificación, eliminación u otros derechos reconocidos. **No uses 30 días por defecto**: depende de la jurisdicción. |
 | **Transferencia / cambio de dispositivo** | Si la licencia se puede transferir, cómo se reemplaza un dispositivo y qué límites incluye el plan. El sistema vincula activaciones a dispositivos; describe solo la política que de verdad ofrecerás. |
-| **Pagos, moneda e impuestos** | Medios aceptados, moneda, comprobante/factura e impuestos aplicables. No publiques precios, impuestos o métodos que todavía no estén definidos. La aplicación actualmente no incluye una pasarela de pago interna. |
+| **Pagos, moneda e impuestos** | Medios aceptados, moneda, comprobante/factura e impuestos aplicables. No publiques precios, impuestos o métodos que todavía no estén definidos. El QR firmado de NovaGest es una solicitud verificable: no procesa ni confirma pagos ni integra Transfermóvil/ENZONA. |
 | **Disponibilidad, soporte y mantenimiento** | Canal y horario de soporte, ventanas de mantenimiento y cualquier nivel de disponibilidad que realmente puedas garantizar. Si no hay SLA, no prometas uno. |
 | **Ley y vías de reclamación** | Ley aplicable, tribunal/autoridad o procedimiento de reclamación que corresponda. Requiere especial revisión si se vende a clientes de varios países. |
 | **Limitaciones de responsabilidad** | Riesgos operativos reales (por ejemplo, verificar cálculos y mantener copias de seguridad) y límites permitidos por ley. Un abogado debe revisar esta cláusula; no debe excluir derechos irrenunciables. |
@@ -39,7 +39,7 @@ Si todavía no sabes un dato, déjalo vacío. La página conservará una marca *
 
 ## Datos del funcionamiento que ya se describen en los textos
 
-Según la versión actual del código, NovaGest no integra analítica ni publicidad; usa almacenamiento para sesión, preferencias y acceso sin conexión. La solicitud de licencia se registra en el servidor y WhatsApp se abre solo si la persona elige esa opción. No hay pasarela de pago dentro de la aplicación. Vuelve a comprobar estos puntos si cambian la instalación, el servidor o las integraciones.
+Según la versión actual del código, NovaGest no integra analítica ni publicidad; usa almacenamiento para sesión, preferencias y acceso sin conexión. La solicitud de licencia se registra en el servidor y WhatsApp se abre solo si la persona elige esa opción. El módulo financiero puede firmar una solicitud QR de NovaGest con ECDSA P-256, pero no transfiere fondos, no verifica el abono bancario y no tiene integración con Transfermóvil/ENZONA. Comprueba el pago directamente en el canal bancario oficial. Vuelve a revisar estos puntos si cambian la instalación, el servidor o las integraciones.
 
 ## Plantilla para preparar las respuestas
 
