@@ -630,6 +630,45 @@
   border: 1px solid var(--fq-border);
 }
 
+.fin-bank-directory {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--fq-border);
+}
+
+.fin-bank-toolbar,
+.fin-bank-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.fin-bank-toolbar { margin: 12px 0; }
+.fin-bank-actions { min-width: 190px; }
+.fin-bank-table { min-width: 980px; }
+.fin-bank-number { white-space: nowrap; }
+.fin-copy-fallback {
+  margin: 12px 0 0;
+  padding: 12px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  border: 1px solid var(--fq-border);
+  border-radius: 10px;
+  background: var(--fq-surface-2);
+  color: var(--fq-text);
+  font: inherit;
+}
+.fin-copy-buffer {
+  position: fixed;
+  inset: 0 auto auto 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
 .fin-table {
   width: 100%;
   border-collapse: collapse;

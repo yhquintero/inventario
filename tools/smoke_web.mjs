@@ -206,6 +206,22 @@ const atest = async (name, fn) => {
   catch (e) { fail++; console.log(`  ✖ ${name}\n     ${e.message}`); }
 };
 
+test("Directorio Transfermóvil queda bajo emisión QR y conserva revelado/copias seguros", () => {
+  const finance = readFileSync(join(root, "web/js/financiero.js"), "utf8");
+  const qrForm = finance.indexOf('<form id="finQrEmitirForm"');
+  const formEnd = finance.indexOf("</form>", qrForm) + "</form>".length;
+  const bankPanel = finance.indexOf("${bankDirectory}", qrForm);
+  const qrResult = finance.indexOf("${st.qrPago ?", qrForm);
+  assert.ok(qrForm >= 0 && bankPanel > formEnd && qrResult > bankPanel, "el directorio debe ir inmediatamente después del formulario QR");
+  assert.match(finance.slice(formEnd, bankPanel), /^\s*$/, "no debe intercalarse contenido entre el botón y el directorio");
+  for (const heading of ["ID", "Número de la cuenta", "Moneda", "Sucursal", "Móvil / contacto"]) assert.ok(finance.includes(`<th>${heading}</th>`));
+  assert.match(finance, /Copiar bloque para factura/);
+  assert.match(finance, /No crea ni certifica una factura fiscal/);
+  assert.match(finance, /\["tm-reveal", "tm-invoice", "tm-copy-number"\]/, "cada acción debe pasar por el revelado auditado");
+  assert.match(finance, /\.filter\(Boolean\)\.join\("\\n"\)/, "el bloque copiado debe usar saltos de línea reales");
+  assert.match(finance, /Número completo revelado/);
+});
+
 /* ----------------------------- arranque de la app ----------------------------- */
 // Igual que el navegador: `theme.js` se carga ANTES que `app.js` (index.html lo
 // encadena así con los imports). El import explícito imita ese orden y garantiza
