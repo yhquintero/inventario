@@ -1,3 +1,11 @@
+## Sin publicar · Mantenimiento inmersivo y acceso 2FA temporal
+
+- Pantalla completa «Web en modo Mantenimiento», fondo tecnológico, indicador orbital con movimiento reducido y continuación explícita para sesiones Administrador.
+- Las cinco mejoras del acceso: Cambiar de usuario, mostrar/ocultar contraseña, aviso Bloq Mayús, ayuda para códigos y desafío 2FA temporal.
+- Web conserva solo usuario y desafío durante el segundo paso, no la contraseña. Desafío aleatorio de cinco minutos, hash en memoria del servidor, un uso, vinculación a IP/cuenta y límites de intentos existentes.
+- Compatibilidad con el acceso Android anterior; Web y servidor deben actualizarse juntos. Reiniciar el proceso invalida desafíos pendientes.
+- Regresiones de desafíos, recuperación, caducidad, cambios de contraseña, intentos y flujos Chromium; precaché v79.
+
 ## Sin publicar · Identificación de cuenta en 2FA
 
 - Debajo de las instrucciones del código aparece «Usuario: nombre de usuario», únicamente cuando el servidor solicita el segundo factor tras comprobar las credenciales.

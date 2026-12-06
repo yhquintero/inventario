@@ -115,3 +115,14 @@ La pantalla de entrada anuncia **Mantenimiento activo** y reserva el acceso a cu
 La Web consulta la disponibilidad al arrancar y cada 15 segundos. Los equipos desconectados no conocen necesariamente un cambio de estado: coordine antes con los usuarios. No se borra el almacenamiento ni el trabajo pendiente. Al finalizar mantenimiento se recupera el inicio habitual. Actualice Web y servidor juntos para aplicar esta política.
 
 En la pantalla de entrada, **Gestionar licencia** muestra la gestión sin el formulario **Entrar a la tienda**; **Cerrar** restaura ambos paneles. La licencia válida continúa siendo un requisito: el modo mantenimiento no omite licenciamiento ni autenticación.
+
+
+## Pantalla completa y acceso seguro (revisión actual)
+
+Con mantenimiento activo, el inicio muestra «Web en modo Mantenimiento» con diseño oscuro, indicador orbital y respeto por la preferencia de movimiento reducido. Una sesión Administrador restaurada también muestra esta pantalla; **Continuar a la administración** permite acceder a los controles autorizados, sin desactivar mantenimiento. Las operaciones normales permanecen pausadas. El motivo interno (por ejemplo, «Seguir») no reemplaza el título público.
+
+El acceso incluye mostrar/ocultar contraseña y aviso de Bloq Mayús cuando el navegador lo informa. En 2FA aparecen **Usuario**, **Cambiar de usuario** y **¿El código no funciona?**. No se solicita compartir códigos.
+
+La Web actualizada solicita un desafío tras verificar la contraseña. Para el segundo paso conserva en memoria de la aplicación solo usuario e identificador temporal; no guarda la contraseña en el estado pendiente ni vuelve a enviarla con el código. El servidor guarda únicamente el hash del identificador y metadatos de verificación, con caducidad de cinco minutos, vinculación a IP y estado de la cuenta, uso único y bloqueo por intentos. Un cambio de contraseña/rol/2FA invalida el desafío; una cuenta desactivada no puede completarlo. Una nueva solicitud para la misma cuenta sustituye la anterior.
+
+El reinicio del proceso o un cambio de IP obliga a empezar de nuevo. El diseño es para el servidor de proceso único actual; no se ha añadido un almacén distribuido de desafíos. Android conserva su protocolo anterior por compatibilidad. La Web no vuelve al mecanismo anterior si el servidor carece de desafíos: pide actualizar ambos componentes. No se ha modificado la instalación del usuario.

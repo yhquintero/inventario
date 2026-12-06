@@ -103,7 +103,7 @@ try {
     const page = await context.newPage();
     await page.route('**/api/**', route => {
       const path = new URL(route.request().url()).pathname;
-      const body = path === '/api/maintenance/status' ? {ok:true,enabled:maintenance} : path === '/api/license/status' ? {valid:true,hasLicense:true,clientName:'Prueba',type:'FULL',daysLeft:-1,features:['*']} : path === '/api/me' ? {user:null} : path === '/api/login' ? {need2fa:true} : {ok:true};
+      const body = path === '/api/maintenance/status' ? {ok:true,enabled:maintenance} : path === '/api/license/status' ? {valid:true,hasLicense:true,clientName:'Prueba',type:'FULL',daysLeft:-1,features:['*']} : path === '/api/me' ? {user:null} : path === '/api/login' ? {need2fa:true,challengeId:'fictional-challenge'} : {ok:true};
       return route.fulfill({json:body});
     });
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
@@ -120,18 +120,54 @@ try {
     const account = 'usuario<prueba>&'; // Escaping regression, fictional API fixture only.
     await page.locator('#loginForm [name="username"]').fill(account);
     await page.locator('#loginForm [name="password"]').fill('Fictional-password-2026!');
+    await page.locator('[data-act="password-visibility"]').click();
+    assert.equal(await page.locator('#loginPassword').getAttribute('type'),'text');
+    await page.locator('[data-act="password-visibility"]').click();
+    assert.equal(await page.locator('#loginPassword').getAttribute('type'),'password');
+    await page.locator('#loginPassword').evaluate(el => el.dispatchEvent(new KeyboardEvent('keydown',{key:'A',modifierCapsLock:true,bubbles:true})));
+    assert.equal(await page.locator('#loginCapsLock').isVisible(),true);
+
     await page.locator('#loginForm button[type="submit"], #loginForm button.btn:not([type])').first().click();
     await page.locator('#code2fa').waitFor();
     assert.equal(await page.locator('#twoFactorAccount bdi').innerText(),account);
     assert.equal(await page.locator('#twoFactorAccount prueba').count(),0);
     assert.equal(await page.locator('#code2fa').getAttribute('aria-describedby'),'twoFactorAccount');
     assert.equal(await page.locator('.shell').count(),0,'2FA pending is not an authenticated session');
+    await page.locator('.two-factor-help summary').click();
+    await page.locator('#code2fa').fill('000000');
+    const requestPromise = page.waitForRequest(r => r.url().endsWith('/api/login'));
+    await page.locator('#loginForm button.btn:not([type])').first().click();
+    const payload = (await requestPromise).postDataJSON();
+    assert.equal(payload.challengeId,'fictional-challenge');
+    assert.equal('password' in payload,false,'Never retransmit the password with the code');
+    await page.locator('#code2fa').waitFor();
+
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+2),'2FA overflow');
     await page.screenshot({path:resolve(output,`two-factor-${maintenance}-${width}.png`)});
     await page.locator('[data-act="back-login"]').click();
     await page.locator('#loginForm [name="username"]').waitFor();
     assert.equal(await page.locator('#twoFactorAccount').count(),0,'Cancel must clear pending identity');
 
+    await context.close();
+  }
+  // A restored administrator session must see the maintenance landing before the app.
+  {
+    const context = await browser.newContext({viewport:{width:1280,height:900},serviceWorkers:'block'});
+    const page = await context.newPage();
+    await page.route('**/api/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      const body = path === '/api/maintenance/status' ? {ok:true,enabled:true} :
+        path === '/api/license/status' ? {valid:true,type:'FULL',daysLeft:-1,features:['*']} :
+        path === '/api/me' ? {user:{id:1,username:'admin-test',displayName:'Administrador ficticio',role:'ADMINISTRADOR',totpEnabled:true}} :
+        path === '/api/state' ? {version:1,full:true,closedDays:[],state:{products:[],movements:[],warehouses:[],settings:{theme:'dark'}}} : {ok:true};
+      return route.fulfill({json:body});
+    });
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    await page.locator('.maintenance-gate').waitFor();
+    assert.equal(await page.locator('.shell').count(),0);
+    await page.screenshot({path:resolve(output,'maintenance-admin-gate.png')});
+    await page.locator('[data-act="maintenance-enter"]').click();
+    await page.locator('.shell').waitFor();
     await context.close();
   }
   console.log(`OK — ${reports.length} role/theme/viewport views captured and geometry checked.`);
