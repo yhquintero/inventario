@@ -1,3 +1,9 @@
+## Sin publicar · Identificación de cuenta en 2FA
+
+- Debajo de las instrucciones del código aparece «Usuario: nombre de usuario», únicamente cuando el servidor solicita el segundo factor tras comprobar las credenciales.
+- Se aclara que el acceso sigue pendiente; el campo Código referencia la cuenta mediante aria-describedby. Texto escapado y preparado para nombres largos.
+- Cancelar elimina la identificación pendiente. Regresiones en Chromium para escritorio/móvil y mantenimiento normal/activo; precaché v78.
+
 ## Sin publicar · Cabecera centrada e inicio en mantenimiento
 
 - Títulos de todas las secciones y metadatos centrados en una fila superior independiente; la fecha, tasa y licencia no se fragmentan verticalmente.

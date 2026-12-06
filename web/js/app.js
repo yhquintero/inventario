@@ -825,7 +825,8 @@ function loginView() {
           ` : ui.pending2fa ? `
             <div class="h2">Verificación en dos pasos</div>
             <p class="hint">Escribe el código de 6 dígitos de tu app autenticadora (Google Authenticator, Authy…) o uno de tus códigos de recuperación.</p>
-            <label>Código<input name="code" id="code2fa" inputmode="numeric" autocomplete="one-time-code" required autofocus /></label>
+            <p class="two-factor-account" id="twoFactorAccount">Usuario: <strong><bdi>${esc(String(ui.pending2fa.u || "").trim())}</bdi></strong><span class="hint">Acceso pendiente de verificar el código.</span></p>
+            <label>Código<input name="code" id="code2fa" inputmode="numeric" autocomplete="one-time-code" aria-describedby="twoFactorAccount" required autofocus /></label>
             <button class="btn full mt16">Verificar</button>
             <button type="button" class="btn ghost full mt8" data-act="back-login">Cancelar</button>
           ` : `
