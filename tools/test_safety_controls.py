@@ -27,7 +27,8 @@ with tempfile.TemporaryDirectory(prefix='ng-safety-') as directory:
         s.ROUTES[(method,path)](h,'')
         return h
     assert call('/api/operations/requests',user={**first,'role':'JEFE'}).code == 403
-    requested = call('/api/operations/requests','POST',payload={'kind':'reset'})
+    assert call('/api/operations/requests','POST',payload={'kind':'reset','previewId':'old'}).code == 409
+    requested = call('/api/operations/requests','POST',payload={'kind':'reset','previewId':s.reset_preview()['previewId']})
     ident=requested.result['requestId']
     assert call('/api/operations/approve','POST',payload={'id':ident}).code == 403
     assert call('/api/operations/approve','POST',second,{'id':ident}).code == 200

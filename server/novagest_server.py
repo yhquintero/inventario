@@ -2582,6 +2582,10 @@ def critical_request(h, u, _):
     b = h.body()
     if b.get("kind") == "reset":
         target, label = reset_preview()["previewId"], "Vaciar datos operativos del proyecto"
+        # Los clientes antiguos pueden omitirlo; los nuevos no solicitan aprobación
+        # para una revisión distinta de la que tiene abierta el solicitante.
+        if "previewId" in b and b["previewId"] != target:
+            return h.err(409, "Los datos cambiaron. Cierre el diálogo, revise una vista previa nueva y solicite otra aprobación.")
     elif b.get("kind") == "restore" and isinstance(b.get("name"), str):
         target, label = backup_digest(read_backup(b["name"])), b["name"]
     else:

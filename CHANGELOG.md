@@ -1305,3 +1305,8 @@ compatibilidad con los datos y licencias existentes.
   tubería Excel→semilla está en sincronía con los seis libros de `xlsx/`.
 - Suites: `node tools/test_excel_sources.mjs` (10), `node tools/test_almacenes.mjs` (14),
   `node tools/smoke_web.mjs` (30) — todas en verde.
+
+## Corrección · operaciones y vaciado
+
+- Se normaliza el estado de mantenimiento entre respuestas públicas y autenticadas, evitando redibujados por diferencias booleano/entero. Se conservan borradores del centro y campos del vaciado durante un redibujado, sin guardar credenciales en almacenamiento persistente.
+- La solicitud nueva comprueba que la vista previa todavía coincide; se mantienen doble aprobación, reautenticación, copia y comprobaciones finales. Guía y límites de los cuatro proyectos pendientes: `docs/VACIADO_Y_PENDIENTES.md`.

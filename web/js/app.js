@@ -4447,11 +4447,30 @@ function render() {
   const formVals = {};
   document.querySelectorAll(".modal input, .modal select").forEach((el) => { if (el.name && el.type !== "file") formVals[el.name] = el.value; });
   const hadModal = !!$(".modal");
+  const modalScroll = $(".modal")?.scrollTop;
+  const resetStatus = $("#resetApprovalStatus")?.textContent;
+  // El centro puede redibujarse por sincronización; no perder un formulario en curso.
+  const operationsDraft = {};
+  if (ui.route === "operations") {
+    for (const id of ["maintenanceReason", "maintenanceStarts", "maintenanceEnds", "maintenanceMessage"]) {
+      const el = document.getElementById(id);
+      if (el) operationsDraft[id] = el.value;
+    }
+    operationsDraft.details = [...document.querySelectorAll(".content details")].map(el => el.open);
+  }
   app.innerHTML = shell(page());
   if (ui.route === "finanzas") montarFinanzas($("#fin-root")); // apartado «Económico y financiero» dentro de la app
   restoreSidebarScroll($(".rail nav"));
   hydrateStyles(app);
-  if (hadModal && ui.modal) document.querySelectorAll(".modal input, .modal select").forEach((el) => { if (el.name in formVals) el.value = formVals[el.name]; });
+  if (hadModal && ui.modal) {
+    document.querySelectorAll(".modal input, .modal select").forEach((el) => { if (el.name in formVals) el.value = formVals[el.name]; });
+    if ($(".modal") && modalScroll != null) $(".modal").scrollTop = modalScroll;
+    if ($("#resetApprovalStatus") && resetStatus != null) $("#resetApprovalStatus").textContent = resetStatus;
+  }
+  for (const [id, value] of Object.entries(operationsDraft)) {
+    if (id === "details") document.querySelectorAll(".content details").forEach((el, i) => { el.open = !!value[i]; });
+    else if (document.getElementById(id)) document.getElementById(id).value = value;
+  }
   if (scroll) { const c = $(".content"); if (c) c.scrollTop = scroll; }
   if (focusId) {
     const el = document.getElementById(focusId);
@@ -5735,7 +5754,7 @@ function onClick(e) {
     }).catch(() => toast("No se pudo consultar. No se ha ejecutado el vaciado.", "err"));
   }
   else if (act === "reset-request") {
-    api("/operations/requests", {method:"POST", body:{kind:"reset"}}).then(r => {
+    api("/operations/requests", {method:"POST", body:{kind:"reset", previewId:ui.resetPreview?.previewId}}).then(r => {
       if (!r.ok) return toast(r.status === 404 ? "El servidor no admite aprobaciones. Actualiza la carpeta completa, reinicia el servidor y recarga la Web." : r.error, "err");
       const input = $("#resetApproval"); if (input) input.value = r.requestId;
       toast("Solicitud creada. Otro Administrador debe aprobarla en Centro de operaciones.", "ok", false);
@@ -5841,7 +5860,7 @@ function onClick(e) {
         return toast(preview.error || "No se pudo revisar el proyecto.", "err");
       }
       ui.resetPreview = { version: preview.version, previewId: preview.previewId };
-    modal("Vaciar datos del proyecto", `<p>Se eliminarán productos, almacenes, movimientos, clientes, créditos, tasas, historiales, cuadres, fichas y operaciones financieras. Se conservan usuarios, licencias, configuración, catálogo contable y auditoría de seguridad. Se crea una copia previa verificada y se cierran todas las sesiones.</p><p>Los dispositivos con cambios offline deberán revisarlos: no se fusionarán automáticamente.</p><div class="table-wrap"><table><thead><tr><th>Datos que se vaciarán</th><th>Cantidad</th></tr></thead><tbody>${Object.entries(preview.counts).map(([key, count]) => `<tr><td>${esc(resetLabels[key] || key)}</td><td>${esc(count)}</td></tr>`).join("")}</tbody></table></div><p><button type="button" class="btn ghost" data-act="reset-request">Solicitar aprobación de otro Administrador</button></p><p class="hint">1. Solicita el ID. 2. Otra persona con cuenta Administrador entra en Centro de operaciones, actualiza y aprueba ese ID. 3. Comprueba aquí la aprobación antes de escribir tus credenciales. Caduca a los 30 minutos; si cambian los datos, hay que repetirla. No compartas contraseñas ni códigos.</p><label>ID de solicitud aprobada<input id="resetApproval" name="approvalId" autocomplete="off"></label><button type="button" class="btn ghost" data-act="reset-check">Comprobar aprobación</button><p id="resetApprovalStatus" role="status" aria-live="polite"></p><label>Contraseña actual<input id="resetPassword" type="password" autocomplete="current-password" required></label><label>Código 2FA de seis dígitos<input id="resetCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label><p class="hint">Es obligatorio tener 2FA activado. Si acabas de entrar con un código, espera al siguiente.</p><label>Escribe VACIAR PROYECTO<input id="resetConfirmation" autocomplete="off"></label><div class="row mt14"><button type="button" class="btn danger" data-act="project-reset-confirm">Crear copia y vaciar</button><button type="button" class="btn ghost" data-act="close-modal">Cancelar</button></div>`, "resetProjectForm"); render();
+    modal("Vaciar datos del proyecto", `<p>Se eliminarán productos, almacenes, movimientos, clientes, créditos, tasas, historiales, cuadres, fichas y operaciones financieras. Se conservan usuarios, licencias, configuración, catálogo contable y auditoría de seguridad. Se crea una copia previa verificada y se cierran todas las sesiones.</p><p>Los dispositivos con cambios offline deberán revisarlos: no se fusionarán automáticamente.</p><div class="table-wrap"><table><thead><tr><th>Datos que se vaciarán</th><th>Cantidad</th></tr></thead><tbody>${Object.entries(preview.counts).map(([key, count]) => `<tr><td>${esc(resetLabels[key] || key)}</td><td>${esc(count)}</td></tr>`).join("")}</tbody></table></div><p><button type="button" class="btn ghost" data-act="reset-request">Solicitar aprobación de otro Administrador</button></p><p class="hint">1. Solicita el ID. 2. Otra persona con cuenta Administrador entra en Centro de operaciones, actualiza y aprueba ese ID. 3. Comprueba aquí la aprobación antes de escribir tus credenciales. Caduca a los 30 minutos; si cambian los datos, hay que repetirla. No compartas contraseñas ni códigos.</p><label>ID de solicitud aprobada<input id="resetApproval" name="approvalId" autocomplete="off"></label><button type="button" class="btn ghost" data-act="reset-check">Comprobar aprobación</button><p id="resetApprovalStatus" role="status" aria-live="polite"></p><label>Contraseña actual<input id="resetPassword" name="resetPassword" type="password" autocomplete="current-password" required></label><label>Código 2FA de seis dígitos<input id="resetCode" name="resetCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label><p class="hint">Es obligatorio tener 2FA activado. Si acabas de entrar con un código, espera al siguiente.</p><label>Escribe VACIAR PROYECTO<input id="resetConfirmation" name="resetConfirmation" autocomplete="off"></label><div class="row mt14"><button type="button" class="btn danger" data-act="project-reset-confirm">Crear copia y vaciar</button><button type="button" class="btn ghost" data-act="close-modal">Cancelar</button></div>`, "resetProjectForm"); render();
     }).catch(() => toast("No se pudo obtener la vista previa.", "err"));
   }
   else if (act === "project-reset-confirm") {

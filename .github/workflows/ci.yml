@@ -50,6 +50,7 @@ jobs:
           bash tools/ci_paso.sh node tools/test_coach.mjs
           bash tools/ci_paso.sh node tools/test_favorites.mjs
           bash tools/ci_paso.sh node tools/test_modal_layout.mjs
+          bash tools/ci_paso.sh node tools/test_operations_refresh.mjs
           bash tools/ci_paso.sh node tools/test_charts.mjs
           bash tools/ci_paso.sh node tools/test_merge.mjs
           bash tools/ci_paso.sh node tools/test_ticket.mjs
