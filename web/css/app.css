@@ -1296,3 +1296,17 @@ html[data-texto="grande"] body, html[data-texto="muy-grande"] body { zoom: var(-
 .ng-coach li { margin-bottom:10px; }
 .ng-coach :focus-visible { outline:3px solid #22d3ee; outline-offset:3px; }
 @media print { .ng-coach { display:none; } }
+
+/* Modal viewport: fixed header/actions, independently scrollable content. */
+body:has(.modal-back) { overflow: hidden; }
+body:has(.modal-back) .ng-coach { display: none; }
+.modal-back { overscroll-behavior: contain; }
+.pinned-modal { display: flex; flex-direction: column; overflow: hidden; max-height: calc(100dvh - 32px); padding: 0; }
+.modal-flex-container { display:flex; flex-direction:column; min-height:0; overflow:hidden; }
+.modal-fixed-head, .modal-fixed-foot { flex:0 0 auto; margin:0; padding:16px 22px; background:var(--surface); }
+.modal-fixed-head { border-bottom:1px solid var(--line); }
+.modal-fixed-foot { border-top:1px solid var(--line); }
+.modal-scroll-body { padding:18px 22px; min-height:0; overflow:auto; overscroll-behavior:contain; }
+@media (max-width:600px) {
+  .modal-fixed-head, .modal-fixed-foot, .modal-scroll-body { padding:12px; }
+}

@@ -140,6 +140,7 @@ CLOSE_DAY = {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ECONOMICO"}
 # Las descargas del estado también obedecen perfiles de solo lectura. Una sección que
 # no llega al cliente se conserva sin cambios cuando este guarda su estado compartido.
 READ = {
+    "resetEpoch": set(ROLES),
     "products": set(ROLES),
     "movements": set(ROLES),
     "cuadres": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ECONOMICO", "CONTADOR", "AUDITOR", "ALMACENERO"},
@@ -1511,8 +1512,10 @@ def validate_change(old, new, role, closed):
         epochs = product.get("warehouseClearEpochs", {})
         if prior and (not isinstance(epochs, dict) or not isinstance(prior, dict) or any(epochs.get(wid) != epoch for wid, epoch in prior.items())):
             return 409, "Hay cambios pendientes anteriores a una limpieza. Recargue y revise antes de guardar."
+    if new.get("resetEpoch") != old.get("resetEpoch"):
+        return 409, "La marca de vaciado solo puede cambiarse desde la operación administrativa."
     for k in new:
-        if k not in WRITE and k not in ("backups",): return 400, f"Sección desconocida: {k}"
+        if k not in WRITE and k not in ("backups", "resetEpoch"): return 400, f"Sección desconocida: {k}"
     for sec, roles in WRITE.items():
         if json.dumps(old.get(sec), sort_keys=True) != json.dumps(new.get(sec), sort_keys=True) and role not in roles:
             return 403, f"Tu rol ({role}) no puede modificar «{sec}»."
@@ -2710,6 +2713,8 @@ def state_put(h, u, _):
             # Si alguien las incluye y altera a mano, validate_change sigue rechazando
             # el cambio porque el rol no figura en WRITE[sección].
             old = json.loads(r["data"]) or {}
+            if old.get("resetEpoch") and new.get("resetEpoch") != old["resetEpoch"]:
+                return h.err(409, "El proyecto fue vaciado. Actualice el cliente y revise sus cambios offline; no se permite restaurarlos automáticamente.")
             for k in WRITE:
                 if k not in new and k in old:
                     new[k] = old[k]
@@ -2730,6 +2735,61 @@ def state_put(h, u, _):
         index_state_changes(new, v)
     if r["data"] is None: audit(u["username"], "SEED", "Datos iniciales cargados desde el Excel", h.ip())
     h.send_json(200, {"ok": True, "version": v})
+
+
+@route("POST", "/api/project/reset", roles={"ADMINISTRADOR"})
+def reset_project(h, u, _):
+    """Borrado operativo explícito con copia verificada y barrera anti-fusión offline."""
+    if u["role"] != "ADMINISTRADOR":
+        return h.err(403, "Solo Administrador puede vaciar el proyecto.")
+    b = h.body()
+    if not isinstance(b, dict) or b.get("confirmation") != "VACIAR PROYECTO" or type(b.get("version")) is not int:
+        return h.err(400, "Confirme VACIAR PROYECTO y la versión revisada.")
+    expected = b["version"]
+    tables = {"closedDays": "closed_days", "finEntries": "fin_asientos", "finLines": "fin_lineas",
+              "finMetrics": "fin_metricas", "finRecurring": "fin_recurrentes", "finBudgets": "fin_presupuestos"}
+    with _lock:
+        row = q("SELECT version,data FROM app_state WHERE id=1", one=True)
+        if not row or row["version"] != expected:
+            return h.err(409, "Los datos cambiaron. Recargue antes de vaciar.")
+        original = json.loads(row["data"]) if row["data"] else None
+        snapshot = {key: [dict(r) for r in q("SELECT * FROM " + table)] for key, table in tables.items()}
+    try:
+        backup = make_backup("pre-reset-" + secrets.token_hex(6), u["username"])
+        verified = read_backup(backup)
+        if verified.get("version") != expected or verified.get("state") != original or any(verified.get(k) != v for k, v in snapshot.items()):
+            return h.err(409, "Los datos cambiaron durante la copia; no se borró nada.")
+    except Exception:
+        return h.err(503, "No se pudo verificar la copia previa; no se borró nada.")
+    clean = {key: [] for key in ("products", "movements", "cuadres", "audit", "rates", "priceHistory",
+             "warehouses", "warehouseEntries", "customers", "credits", "fichas", "ipvControls", "surveys")}
+    clean.update(weekly={}, settings=(original or {}).get("settings", {}), resetEpoch=secrets.token_hex(16))
+    clean, _changed = ensure_warehouses(clean)
+    with _CHAIN_LOCK, _lock:
+        try:
+            CON.execute("BEGIN IMMEDIATE")
+            row = CON.execute("SELECT version FROM app_state WHERE id=1").fetchone()
+            if not row or row["version"] != expected or any([dict(r) for r in CON.execute("SELECT * FROM " + table)] != snapshot[key] for key, table in tables.items()):
+                CON.rollback()
+                return h.err(409, "Los datos cambiaron después de la copia; no se borró nada.")
+            version = expected + DELTA_KEEP + 1  # fuerza descarga completa a clientes atrasados
+            CON.execute("UPDATE app_state SET version=?,data=?,updated_at=?,updated_by=? WHERE id=1",
+                        (version, json.dumps(clean, ensure_ascii=False), now(), u["display_name"]))
+            for table in ("fin_lineas", "fin_asientos", "fin_metricas", "fin_recurrentes", "fin_presupuestos", "closed_days", "state_records"):
+                CON.execute("DELETE FROM " + table)
+            index_state_changes(clean, version, transactional=True)
+            CON.execute("DELETE FROM sessions")
+            last = CON.execute("SELECT hash FROM audit ORDER BY id DESC LIMIT 1").fetchone()
+            prev = (last["hash"] if last else "") or ""
+            ts, ip, text = now(), h.ip(), "Vaciado operativo; copia previa: " + backup
+            digest = _hash_auditoria(prev, ts, u["username"], "PROJECT_RESET", text, ip)
+            CON.execute("INSERT INTO audit(ts,user,action,details,ip,prev,hash) VALUES(?,?,?,?,?,?,?)",
+                        (ts, u["username"], "PROJECT_RESET", text, ip, prev, digest))
+            CON.commit()
+        except Exception:
+            CON.rollback()
+            return h.err(500, "No se pudo vaciar; se revirtieron los cambios.")
+    h.send_json(200, {"ok": True, "backup": backup, "version": version})
 
 
 @route("POST", "/api/warehouses/clear", roles={"ADMINISTRADOR"})

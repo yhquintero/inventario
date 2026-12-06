@@ -35,3 +35,20 @@ with patch.object(eltoque.urllib.request, "build_opener", return_value=Blocked()
     except eltoque.RateError as e:
         assert "bloqueó" in str(e)
 print("✔ elTOQUE: siete tasas, fecha, datos incompletos y bloqueo")
+# Cache and cooldown: never substitute a stale success after provider rejection.
+eltoque._until = 0
+with patch.object(eltoque, '_fetch_rates', return_value=parsed) as upstream:
+    first = eltoque.fetch_rates()
+    first['rates']['USD'] = 1
+    assert eltoque.fetch_rates()['rates']['USD'] == values['USD']
+    assert upstream.call_count == 1
+eltoque._until = 0
+with patch.object(eltoque, '_fetch_rates', side_effect=eltoque.RateError('HTTP 429')) as upstream:
+    for _ in range(2):
+        try:
+            eltoque.fetch_rates()
+            raise AssertionError('Missing provider error')
+        except eltoque.RateError:
+            pass
+    assert upstream.call_count == 1
+print('✔ Cache defensiva y espera tras bloqueo: sin ráfagas ni tasas antiguas')

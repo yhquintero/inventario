@@ -72,6 +72,7 @@ export function mergeCollection(serverList = [], localList = []) {
 /** Una copia anterior a una limpieza no puede mezclarse automáticamente: podría
  * contener ventas o saldos pendientes que reintroducirían inventario eliminado. */
 export function hasWarehouseClearConflict(serverState = {}, localState = {}) {
+  if (serverState.resetEpoch && serverState.resetEpoch !== localState.resetEpoch) return true;
   const local = new Map((localState.products || []).filter(Boolean).map((p) => [p.id, p]));
   return (serverState.products || []).some((p) => {
     const prior = local.get(p?.id);

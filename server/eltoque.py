@@ -3,6 +3,8 @@ import datetime as dt
 from html.parser import HTMLParser
 import json
 import math
+import time
+import threading
 import urllib.error
 import urllib.request
 
@@ -95,7 +97,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def fetch_rates():
+def _fetch_rates():
     req = urllib.request.Request(URL, headers={"User-Agent": "NovaGest/1.0 (+consulta de tasas)", "Accept": "text/html"})
     try:
         with urllib.request.build_opener(NoRedirect()).open(req, timeout=12) as res:
@@ -106,8 +108,36 @@ def fetch_rates():
                 raise RateError("La respuesta de la fuente es demasiado grande.")
             return parse_rates(data.decode("utf-8", errors="replace"))
     except urllib.error.HTTPError as exc:
-        if exc.code in (403, 429, 503):
-            raise RateError("elTOQUE rechazó o bloqueó la consulta. Inténtalo más tarde o registra las tasas manualmente.") from exc
+        if exc.code == 403:
+            raise RateError("elTOQUE bloqueó el acceso desde este servidor (HTTP 403). Abre la fuente en el navegador o consulta Divisa; no se modificaron las tasas.") from exc
+        if exc.code == 429:
+            raise RateError("elTOQUE limitó las consultas (HTTP 429). Espera al menos 5 minutos antes de reintentar; no se modificaron las tasas.") from exc
+        if exc.code == 503:
+            raise RateError("elTOQUE no está disponible (HTTP 503). Usa registro manual o consulta Divisa; no se modificaron las tasas.") from exc
         raise RateError(f"elTOQUE respondió con error HTTP {exc.code}.") from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise RateError("No se pudo conectar con elTOQUE desde el servidor. Comprueba la conexión.") from exc
+
+
+# Una consulta compartida por proceso: evita ráfagas de todos los usuarios.
+_FETCH_LOCK = threading.Lock()
+_cached = None
+_until = 0.0
+_last_error = None
+
+
+def fetch_rates():
+    global _cached, _until, _last_error
+    with _FETCH_LOCK:
+        current = time.monotonic()
+        if current < _until:
+            if _last_error:
+                raise RateError(_last_error)
+            return json.loads(json.dumps(_cached))
+        try:
+            result = _fetch_rates()
+        except RateError as exc:
+            _cached, _last_error, _until = None, str(exc), current + 300
+            raise
+        _cached, _last_error, _until = result, None, current + 300
+        return json.loads(json.dumps(result))
