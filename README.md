@@ -548,3 +548,7 @@ Las mejoras y correcciones de cada versión están en [CHANGELOG.md](CHANGELOG.m
 ### Aprobación y continuidad operativa
 
 Consulta la [guía de doble aprobación, actualización firmada, monitor externo y validación](docs/APROBACION_Y_CONTINUIDAD.md). Incluye requisitos de despliegue y límites de las pruebas; no activa cambios de producción automáticamente.
+
+### Revisión de seguridad y mejora continua
+
+El [informe de seguridad](docs/INFORME_SEGURIDAD_Y_MEJORA_CONTINUA.md) describe hallazgos confirmados, correcciones, pruebas, exclusiones y requisitos pendientes de passkeys. Incluye el cambio de confianza en proxies y la operación de avisos/reapertura. No equivale a una certificación ni a una auditoría externa.

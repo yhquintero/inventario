@@ -1385,3 +1385,12 @@ body:has(.modal-back) .ng-coach { display: none; }
 #loginCapsLock { color: var(--ink); padding: 8px; border-left: 3px solid var(--gold); }
 @keyframes maintenance-orbit { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .maintenance-emblem::after { animation: none; } }
+.password-field { position: relative; display: flex; align-items: center; }
+.password-field input { width: 100%; padding-right: 50px; min-width: 0; }
+.password-eye { position: absolute; right: 3px; top: 2px; bottom: 2px; width: 44px; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
+.password-eye:hover { color: var(--primary); background: var(--primary-soft); }
+.password-eye:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.eye-slash { display: none; }
+.password-eye[aria-pressed="true"] .eye-slash { display: block; }
+#maintenanceFeedback:empty { display: none; }
+#maintenanceFeedback { font-size: 14px; line-height: 1.6; }

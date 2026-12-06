@@ -394,7 +394,7 @@ function shell(body) {
           <button class="btn ghost small" data-act="tour" aria-label="Ver la guía de uso">?</button>
           <button class="btn ghost small" data-act="theme" title="Tema: ${esc(themeLabel(store.state.settings.theme))}" aria-label="Cambiar tema (ahora: ${esc(themeLabel(store.state.settings.theme))})">${themeIcon(store.state.settings.theme)}</button>
         </div>
-        <main class="content dashboard-page" id="contenido">${kioskBarMarkup()}${hasSimulatedData() ? `<div class="banner info" role="status"><b>Datos SIMULADOS presentes.</b> Productos y movimientos marcados son ficticios, afectan existencias e informes y no representan mercancía real.</div>` : ""}${u.role === "ADMINISTRADOR" && !u.totpEnabled ? `<div class="banner" role="alert">🔐 Tu cuenta es Administrador y aún no tiene verificación en dos pasos. Actívala en <a href="#settings" data-nav="settings">Ajustes → Seguridad</a>; el servidor puede exigirla (REQUIRE_ADMIN_TOTP) y bloquear el resto de acciones hasta activarla.</div>` : ""}${store.maintenance?.enabled ? `<div class="banner" role="status">Mantenimiento activo: ${esc(store.maintenance.reason || "Operaciones pausadas")}. No registres nuevas operaciones; tus cambios pendientes permanecen en este dispositivo.</div>` : ""}${body}${legalFooter(ui.legalData || {})}</main>
+        <main class="content dashboard-page" id="contenido">${kioskBarMarkup()}${maintenanceNoticeMarkup()}${hasSimulatedData() ? `<div class="banner info" role="status"><b>Datos SIMULADOS presentes.</b> Productos y movimientos marcados son ficticios, afectan existencias e informes y no representan mercancía real.</div>` : ""}${u.role === "ADMINISTRADOR" && !u.totpEnabled ? `<div class="banner" role="alert">🔐 Tu cuenta es Administrador y aún no tiene verificación en dos pasos. Actívala en <a href="#settings" data-nav="settings">Ajustes → Seguridad</a>; el servidor puede exigirla (REQUIRE_ADMIN_TOTP) y bloquear el resto de acciones hasta activarla.</div>` : ""}${store.maintenance?.enabled ? `<div class="banner" role="status">Mantenimiento activo: ${esc(store.maintenance.reason || "Operaciones pausadas")}. No registres nuevas operaciones; tus cambios pendientes permanecen en este dispositivo.</div>` : ""}${body}${legalFooter(ui.legalData || {})}</main>
         <button type="button" class="scroll-top-btn" id="scrollTopBtn" data-act="scroll-top" title="Volver arriba" aria-label="Volver arriba" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
       </section>
     </div>
@@ -788,6 +788,18 @@ function licenseView() {
     </div>`;
 }
 
+// Only static controls plus escaped public notice and status text.
+function maintenanceGateMarkup() {
+  return `<main class="maintenance-gate"><section class="login-card"><div class="maintenance-emblem" aria-hidden="true">◇</div><span class="maintenance-badge">Mantenimiento activo</span><h1>Web en modo<br>Mantenimiento</h1>${maintenanceNoticeMarkup()}<p>Solo los Administradores tienen acceso durante el mantenimiento.</p><p>Tus cambios pendientes permanecen en este dispositivo. No borres sus datos.</p>${store.state.session.role === "ADMINISTRADOR" ? `<button class="btn" data-act="maintenance-enter">Continuar a la administración</button>` : ""}<button class="btn ghost" data-act="maintenance-refresh">Comprobar disponibilidad</button><p id="maintenanceFeedback" role="status" aria-live="polite">${esc(ui.maintenanceFeedback || "")}</p><button class="btn ghost" data-act="logout">Cerrar sesión</button></section></main>`;
+}
+
+function maintenanceNoticeMarkup() {
+  const plan = store.maintenance?.plan;
+  if (!plan || (!store.maintenance?.enabled && plan.endsAt*1000 < Date.now())) return "";
+  const stamp = value => new Date(value*1000).toLocaleString("es", {timeZoneName:"short"});
+  return `<aside class="banner maintenance-plan" role="status"><b>${store.maintenance?.enabled ? "Horario estimado" : "Mantenimiento anunciado"}</b><p>${esc(plan.message)}</p><p>Inicio: ${esc(stamp(plan.startsAt))} · Fin estimado: ${esc(stamp(plan.endsAt))}</p><small>${plan.endsAt*1000 < Date.now() ? "La estimación se ha superado. Espera una nueva confirmación del Administrador." : "Horario orientativo; no activa ni finaliza automáticamente el mantenimiento. Guarda y sincroniza antes del inicio."}</small></aside>`;
+}
+
 function loginView() {
   // Si la licencia no es válida, no muestra login, muestra licencia
   if (!ui.license.status?.valid) return licenseView();
@@ -797,11 +809,12 @@ function loginView() {
     <div class="login-wrap ${ui.license.expand ? "license-management-open" : ""} ${maintenance ? "maintenance-login" : ""}">
       ${temaPreAcceso()}
       <div class="login-hero">
-        ${maintenance ? `<div class="maintenance-emblem" aria-hidden="true">◇</div><div class="maintenance-badge" role="status">Mantenimiento activo</div><h1>Web en modo<br>Mantenimiento</h1><p>La Web está temporalmente en mantenimiento. Solo los Administradores pueden iniciar sesión para supervisar el servicio.</p><p class="hint">Tus datos y cambios pendientes se conservan. No borres el almacenamiento del navegador.</p>` : `<div class="eyebrow">Gestión comercial · Web y Android</div>
+        ${maintenance ? `<div class="maintenance-emblem" aria-hidden="true">◇</div><div class="maintenance-badge" role="status">Mantenimiento activo</div><h1>Web en modo<br>Mantenimiento</h1><p>La Web está temporalmente en mantenimiento. Solo los Administradores pueden iniciar sesión para supervisar el servicio.</p><p class="hint">Tus datos y cambios pendientes se conservan. No borres el almacenamiento del navegador.</p><button type="button" class="btn" data-act="maintenance-refresh">Comprobar disponibilidad</button><p id="maintenanceFeedback" role="status" aria-live="polite">${esc(ui.maintenanceFeedback || "")}</p>` : `<div class="eyebrow">Gestión comercial · Web y Android</div>
         <h1>Gestiona. Crece.<br>Avanza.</h1>
         <p><strong>Inventario, punto de venta, caja diaria y fiados</strong> de tu negocio en una sola aplicación: multialmacén, informes con análisis y los mismos datos en la Web y en Android.</p>
         <div class="hero-cats">${Object.values(CATEGORIES).filter((c) => c.img).slice(0, 6).map((c) => `<img src="./public/cat/${c.img}.jpg" alt="">`).join("")}</div>
         `}
+        ${maintenanceNoticeMarkup()}
         ${expiring ? `<div class="banner mt16">⚠ Licencia vence en ${ui.license.status.daysLeft} días (${LicenseManager.fmtDate(ui.license.status.expiresAt)}). Renueve pronto.</div>` : ""}
         <div class="card mt12"><div class="card-h"><span class="k">🔐 Licencia de uso</span><span class="tag entrada">${esc(ui.license.status.type)} · ${ui.license.status.daysLeft === -1 ? "Permanente" : `${ui.license.status.daysLeft} días`}</span></div>
           <p class="hint">${esc(ui.license.status.clientName)} · ${ui.license.status.daysLeft === -1 ? "Permanente" : `${ui.license.status.daysLeft} días restantes`} · el acceso se verifica siempre primero por la licencia.</p>
@@ -833,8 +846,7 @@ function loginView() {
           ` : `
             <div class="h2">${maintenance ? "Acceso de Administradores" : "Entrar a la tienda"}</div>
             <label>Usuario<input name="username" required autocomplete="username" /></label>
-            <label>Contraseña<input id="loginPassword" name="password" type="password" required autocomplete="current-password" aria-describedby="loginCapsLock" /></label>
-            <button type="button" class="btn ghost small mt8" data-act="password-visibility" aria-controls="loginPassword" aria-pressed="false">Mostrar contraseña</button>
+            <label>Contraseña<span class="password-field"><input id="loginPassword" name="password" type="password" required autocomplete="current-password" aria-describedby="loginCapsLock" /><button type="button" class="password-eye" data-act="password-visibility" aria-controls="loginPassword" aria-pressed="false" aria-label="Mostrar contraseña" title="Mostrar contraseña"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="eye-slash" d="M3 3l18 18"/></svg></button></span></label>
             <p id="loginCapsLock" class="hint" role="status" hidden>Bloq Mayús está activado.</p>
             <button class="btn full mt16">Entrar</button>
             <button type="button" class="btn ghost full mt8" data-act="recover">Olvidé mi contraseña</button>
@@ -2514,6 +2526,10 @@ function securityCard() {
   const u = store.state.session;
   const sec = ui.sec || (ui.sec = { sessions: null });
   if (!sec.sessions) { sec.sessions = []; api("/sessions").then((r) => { sec.sessions = r.sessions || []; render(); }); }
+  if (!sec.overview) {
+    sec.overview = {loading:true};
+    api("/security/overview").then(r => { sec.overview = r.ok ? r : {error:r.error || "No se pudo consultar la seguridad personal."}; render(); }).catch(() => { sec.overview={error:"Sin conexión con el servidor."}; render(); });
+  }
   let qr = "";
   if (sec.setup) {
     try { const q = qrcode(0, "M"); q.addData(sec.setup.uri); q.make(); qr = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); } catch { qr = ""; }
@@ -2524,7 +2540,7 @@ function securityCard() {
         <div class="card-h"><span class="k">Verificación en dos pasos (2FA)</span>${u.totpEnabled ? "<span class='tag entrada'>Activa</span>" : "<span class='tag salida'>Desactivada</span>"}</div>
         ${sec.codes ? `<p><b>Guarda estos códigos de recuperación</b> (cada uno sirve una vez si pierdes el teléfono):</p><div class="codes mono">${sec.codes.map((c) => `<span>${c}</span>`).join("")}</div>
           <div class="row"><button class="btn ghost small" data-act="dl-codes">Descargar</button><button class="btn small" data-act="codes-done">Ya los guardé</button></div>`
-        : sec.setup ? `<p class="hint">1) Escanea el código con Google Authenticator, Microsoft Authenticator o Authy. 2) Escribe el código de 6 dígitos.</p>
+        : sec.setup ? `<p class="hint">1) Escanea el código con Google Authenticator, Microsoft Authenticator o Authy. 2) Escribe el código de 6 dígitos. Este QR debe confirmarse desde esta sesión en diez minutos; admite cinco intentos.</p>
           <div class="qr">${qr}</div><p class="hint mono break-all">Clave manual: ${esc(sec.setup.secret)}</p>
           <form id="tfaEnable" class="row"><input name="code" inputmode="numeric" placeholder="123456" required class="mw140"><button class="btn small">Activar</button><button type="button" class="btn ghost small" data-act="tfa-cancel">Cancelar</button></form>`
         : u.totpEnabled ? `<p class="hint">Al entrar se pide un código de tu app autenticadora.</p>
@@ -2541,6 +2557,8 @@ function securityCard() {
       </form>
     </div>
     <div class="card table-wrap mt14">
+      <div class="card-h"><span class="k">Seguridad personal</span><button type="button" class="btn ghost small" data-act="security-refresh">Actualizar seguridad</button></div>
+      ${sec.overview.loading ? `<p>Consultando seguridad…</p>` : sec.overview.error ? `<p role="alert">${esc(sec.overview.error)}</p>` : `<p>Códigos de recuperación disponibles: <strong>${esc(sec.overview.recoveryRemaining)}</strong>. Nunca se muestran sus valores ni hashes.</p><details><summary>Últimos accesos y cambios de seguridad</summary>${(sec.overview.events || []).map(event => `<p>${esc(new Date(event.ts*1000).toLocaleString("es"))} · ${esc(event.action)} · ${esc(event.ip || "")}</p>`).join("") || `<p>Sin eventos recientes.</p>`}</details>`}
       <div class="card-h"><span class="k">Sesiones abiertas</span><button class="btn ghost small" data-act="logout-all">Cerrar las demás sesiones</button></div>
       <table><thead><tr><th>Dispositivo</th><th>IP</th><th>Inicio</th><th>Última actividad</th><th></th></tr></thead>
       <tbody>${sec.sessions.map((x) => `<tr><td>${esc(uaName(x.ua))} ${x.current ? "<span class='tag entrada'>Esta</span>" : ""}</td><td class="mono hint">${esc(x.ip)}</td><td class="hint">${new Date(x.created * 1000).toLocaleString("es-CU")}</td><td class="hint">${new Date(x.last_seen * 1000).toLocaleString("es-CU")}</td>
@@ -2589,7 +2607,8 @@ function operationsView() {
     <label>Motivo<input id="maintenanceReason" maxlength="300" placeholder="Preparar copia, restauración o vaciado"></label>
     <button class="btn danger" data-act="maintenance-toggle" data-enabled="${maintenance?.enabled ? "false" : "true"}">${maintenance?.enabled ? "Finalizar mantenimiento" : "Activar mantenimiento"}</button>
     <p class="hint">Restringe el acceso a Administradores, bloquea escrituras operativas y persiste tras reiniciarlo. Un equipo desconectado puede no conocer todavía el mantenimiento; coordina primero con los usuarios. Copias, ensayo y recuperación administrativa permanecen disponibles.</p>
-    <h3>Preparación y salud</h3>
+    <details class="mt14"><summary>Horario estimado y aviso previo (públicos)</summary><p class="hint">No incluya información privada. Anunciar no activa el mantenimiento; el cambio de estado sigue siendo manual. Horas en la zona local de este equipo.</p><label>Inicio previsto<input type="datetime-local" id="maintenanceStarts"></label><label>Fin estimado<input type="datetime-local" id="maintenanceEnds"></label><label>Aviso público<textarea id="maintenanceMessage" maxlength="300" rows="2"></textarea></label><div class="row mt12"><button type="button" class="btn" data-act="maintenance-plan-save">Publicar aviso</button><button type="button" class="btn ghost" data-act="maintenance-plan-clear">Retirar aviso</button></div></details>
+    <h3>Preparación y salud / reapertura</h3>
     ${data?.checklist ? `<ul><li>Copia de menos de 24 horas: ${data.checklist.backupRecent ? "Sí" : "NO"}</li><li>Última copia ensayada, con misma huella: ${data.checklist.rehearsed ? "Sí" : "NO"}</li><li>Sesiones con pendientes: ${data.checklist.pendingSessions}; sin reporte reciente: ${data.checklist.unknownSessions}</li></ul><p class="hint">${esc(data.checklist.note)}</p>` : `<p>Actualiza el centro para revisar la preparación antes de operar.</p>`}
     <details><summary>Historial persistente de alertas de salud</summary><p class="hint">Se toma una muestra cada diez minutos mientras el servidor está activo y al actualizar este centro. No envía notificaciones externas. Solo se inspecciona HTTPS local, no el certificado del proxy.</p>${(data?.events || []).map(event => `<p>${esc(timestamp(event.observed_at))} · ${event.active ? "⚠ Activa" : "✓ Sin alerta"} · ${esc(event.message)}</p>`).join("")}</details>
     <h3>Doble aprobación de operaciones críticas</h3><p class="hint">Solicita desde Inventario o Copias. Otro Administrador debe aprobar aquí en 30 minutos. La aprobación solo sirve una vez y para los datos revisados. Con una sola cuenta administrativa no se pueden ejecutar estas operaciones.</p>
@@ -4409,7 +4428,7 @@ function render() {
     return;
   }
   if (store.maintenance?.enabled && store.state.session && (store.state.session.role !== "ADMINISTRADOR" || !ui.maintenanceEntered)) {
-    app.innerHTML = `<main class="maintenance-gate"><section class="login-card"><div class="maintenance-emblem" aria-hidden="true">◇</div><span class="maintenance-badge">Mantenimiento activo</span><h1>Web en modo<br>Mantenimiento</h1><p>Solo los Administradores tienen acceso durante el mantenimiento.</p><p>Tus cambios pendientes permanecen en este dispositivo. No borres sus datos.</p>${store.state.session.role === "ADMINISTRADOR" ? `<button class="btn" data-act="maintenance-enter">Continuar a la administración</button>` : ""}<button class="btn ghost" data-act="maintenance-refresh">Comprobar disponibilidad</button><button class="btn ghost" data-act="logout">Cerrar sesión</button></section></main>`;
+    app.innerHTML = maintenanceGateMarkup();
     ensureClicks(); return;
   }
   if (!store.state.session) { app.innerHTML = loginView(); bindLogin(); ensureClicks(); return; }
@@ -4764,6 +4783,7 @@ function bindLogin() {
 }
 
 function bindApp() {
+  $("#tfaSetupConfirm")?.addEventListener("submit", e => { e.preventDefault(); $('[data-act="tfa-setup-confirm"]')?.click(); });
   $("#resetProjectForm")?.addEventListener("submit", e => e.preventDefault());
   ensureClicks();
   const contentScroller = $("#contenido");
@@ -5375,7 +5395,12 @@ function onClick(e) {
     }).catch(() => { setBusy(false); toast("No se pudo enviar la copia externa.", "err"); });
   }
   else if (act === "srv-backup") { setBusy(true, "Creando la copia cifrada"); api("/backups", { method: "POST" }).then((r) => { setBusy(false); if (r.error) return toast(r.error, "err"); ui.backups = null; ui.backupExt = undefined; toast("Copia cifrada creada", "ok"); render(); }); }
-  else if (act === "tfa-setup") api("/2fa/setup", { method: "POST" }).then((r) => { if (r.error) return toast(r.error, "err"); ui.sec.setup = r; render(); });
+  else if (act === "tfa-setup") { modal("Confirmar configuración 2FA", `<p>Confirma tu contraseña actual antes de generar un autenticador.</p><label>Contraseña<input id="tfaSetupPassword" type="password" autocomplete="current-password"></label><button type="button" class="btn" data-act="tfa-setup-confirm">Continuar</button>`, "tfaSetupConfirm"); render(); }
+  else if (act === "tfa-setup-confirm") {
+    const input = $("#tfaSetupPassword"); const password = input?.value || ""; if (input) input.value="";
+    api("/2fa/setup", {method:"POST",body:{password}}).then(r => { if (r.error) return toast(r.error,"err"); ui.modal=null; ui.sec.setup=r; render(); });
+  }
+  else if (act === "security-refresh") { ui.sec.overview = null; ui.sec.sessions = null; render(); }
   else if (act === "tfa-cancel") { ui.sec.setup = null; render(); }
   else if (act === "codes-done") { ui.sec.codes = null; render(); }
   else if (act === "dl-codes") download("novagest-codigos-2fa.txt", `Códigos de recuperación de ${store.state.session.username}\n\n${ui.sec.codes.join("\n")}\n`, "text/plain");
@@ -5504,10 +5529,10 @@ function onClick(e) {
   else if (act === "license-refresh-info") { ui.license.infoLoaded = false; loadLicenseInfo(true).then(() => toast("Listado actualizado", "ok")); }
   else if (act === "password-visibility") {
     const input = document.getElementById("loginPassword");
-    if (input) { const show = input.type === "password"; input.type = show ? "text" : "password"; t.textContent = show ? "Ocultar contraseña" : "Mostrar contraseña"; t.setAttribute("aria-pressed", String(show)); }
+    if (input) { const show = input.type === "password"; input.type = show ? "text" : "password"; t.setAttribute("aria-label", show ? "Ocultar contraseña" : "Mostrar contraseña"); t.title = show ? "Ocultar contraseña" : "Mostrar contraseña"; t.setAttribute("aria-pressed", String(show)); }
   }
   else if (act === "maintenance-enter") { ui.maintenanceEntered = true; render(); }
-  else if (act === "maintenance-refresh") { refreshMaintenance(); }
+  else if (act === "maintenance-refresh") { refreshMaintenance(true); }
   else if (act === "license-close") { ui.license.expand = false; render(); }
   else if (act === "license-copy-message") {
     const r = (ui.license.requests || []).find((x) => String(x.id) === String(ui.license.msgRequest));
@@ -5715,16 +5740,34 @@ function onClick(e) {
       toast("Solicitud creada. Otro Administrador debe aprobarla en Centro de operaciones.", "ok", false);
     });
   }
+  else if (act === "maintenance-plan-save" || act === "maintenance-plan-clear") {
+    const clear = act === "maintenance-plan-clear";
+    const startsAt = Math.floor(new Date($("#maintenanceStarts")?.value).getTime()/1000);
+    const endsAt = Math.floor(new Date($("#maintenanceEnds")?.value).getTime()/1000);
+    const message = $("#maintenanceMessage")?.value.trim();
+    if (!clear && (!Number.isFinite(startsAt) || !Number.isFinite(endsAt) || !message)) return toast("Indica fechas válidas y el aviso público.", "err");
+    api("/operations/maintenance-plan", {method:"POST",body:clear ? {clear:true} : {startsAt,endsAt,message}}).then(r => {
+      if (!r.ok) return toast(r.error || "No se pudo publicar el aviso.", "err");
+      store.maintenance = {...store.maintenance,plan:r.plan}; ui.operationsData=null;
+      toast(clear ? "Aviso retirado" : "Aviso publicado; el mantenimiento se activa manualmente.", "ok"); render();
+    }).catch(() => toast("No se pudo guardar el aviso.", "err"));
+  }
   else if (act === "maintenance-toggle") {
     const reason = $("#maintenanceReason")?.value.trim();
     if (!reason) return toast("Escribe el motivo.", "err");
     const enabled = d.enabled === "true";
-    confirmModal(enabled ? "¿Pausar todas las escrituras operativas? Coordina antes con los usuarios." : "¿Reanudar las operaciones?", () => {
+    const confirmChange = summary => { confirmModal(summary, () => {
       api("/operations/maintenance", { method: "POST", body: { enabled, reason } }).then(r => {
         if (!r.ok) return toast(r.error, "err");
         store.maintenance = r.maintenance; ui.maintenanceEntered = false; ui.operationsData = null; toast(enabled ? "Mantenimiento activado" : "Operaciones reanudadas", "ok"); render();
       });
-    });
+    }); render(); };
+    if (enabled) confirmChange("¿Pausar todas las escrituras operativas? Coordina antes con los usuarios.");
+    else api("/operations/checklist").then(r => {
+      if (!r.ok) return toast(r.error || "No se pudo revisar la reapertura. No se cambió el mantenimiento.", "err");
+      const c=r.checklist;
+      confirmChange(`<h3>Revisión previa a la reapertura</h3><ul><li>Servidor: respondió a la comprobación.</li><li>Copia reciente: ${c.backupRecent ? "Sí" : "NO"}.</li><li>Copia ensayada con la misma huella: ${c.rehearsed ? "Sí" : "NO"}.</li><li>Dispositivos con pendientes: ${esc(c.pendingSessions)}; sin reporte reciente: ${esc(c.unknownSessions)}.</li></ul><p>${c.ready ? "Comprobaciones de preparación completas." : "Hay puntos pendientes. Revisa los riesgos antes de continuar."} Esta lista no garantiza ausencia de errores.</p><p>¿Confirmas la reapertura?</p>`);
+    }).catch(() => toast("No se pudo revisar la reapertura. El mantenimiento continúa.", "err"));
   }
   else if (act === "drawer") { if (innerWidth > 860) ui.railHidden = !ui.railHidden; else ui.drawer = !ui.drawer; render(); }
   else if (act === "clear-q") { ui.q = ""; ui.movLimit = 250; render(); $("#globalSearch")?.focus(); }
@@ -6218,15 +6261,33 @@ setLicenseErrorHandler((msg) => {
 });
 store.subscribe(() => render());
 vigilarTemaDelSistema();
-async function refreshMaintenance() {
+let maintenanceCheck = null;
+async function refreshMaintenance(manual = false) {
+  const feedback = message => {
+    ui.maintenanceFeedback = message;
+    const el = document.getElementById("maintenanceFeedback");
+    if (el) el.textContent = message;
+  };
+  if (manual) {
+    feedback("Comprobando disponibilidad con el servidor…");
+    document.querySelectorAll('[data-act="maintenance-refresh"]').forEach(b => { b.disabled = true; });
+  }
   try {
-    const status = await api("/maintenance/status");
-    if (status.ok && typeof status.enabled === "boolean") {
-      const changed = !!store.maintenance?.enabled !== status.enabled;
-      store.maintenance = { ...store.maintenance, enabled: status.enabled };
-      if (changed) { ui.maintenanceEntered = false; render(); }
-    }
-  } catch { /* Preserve the last known state; the server enforces access. */ }
+    maintenanceCheck ||= api("/maintenance/status", { timeout: 10000 });
+    const status = await maintenanceCheck;
+    if (!status.ok || typeof status.enabled !== "boolean") throw new Error("unavailable");
+    const changed = !!store.maintenance?.enabled !== status.enabled;
+    const planChanged = JSON.stringify(store.maintenance?.plan) !== JSON.stringify(status.plan);
+    store.maintenance = { ...store.maintenance, enabled: status.enabled, plan: status.plan };
+    if (manual) feedback(`${status.enabled ? "El mantenimiento continúa. Solo Administradores pueden acceder." : "La Web está disponible. Mantenimiento finalizado."} Comprobado a las ${new Date().toLocaleTimeString("es")}.`);
+    if (changed || planChanged) { if (changed) ui.maintenanceEntered = false; render(); }
+    if (manual && !status.enabled) toast("Disponibilidad confirmada: mantenimiento finalizado.", "ok");
+  } catch {
+    if (manual) feedback("No se pudo verificar la disponibilidad. Revisa la conexión e inténtalo de nuevo. Se conserva el último estado conocido; no se ha desactivado el mantenimiento.");
+  } finally {
+    maintenanceCheck = null;
+    if (manual) document.querySelectorAll('[data-act="maintenance-refresh"]').forEach(b => { b.disabled = false; });
+  }
 }
 setInterval(refreshMaintenance, 15000);
 // Flujo de inicio: disponibilidad pública, licencia y después sesión.

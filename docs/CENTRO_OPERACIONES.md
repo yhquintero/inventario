@@ -126,3 +126,22 @@ El acceso incluye mostrar/ocultar contraseña y aviso de Bloq Mayús cuando el n
 La Web actualizada solicita un desafío tras verificar la contraseña. Para el segundo paso conserva en memoria de la aplicación solo usuario e identificador temporal; no guarda la contraseña en el estado pendiente ni vuelve a enviarla con el código. El servidor guarda únicamente el hash del identificador y metadatos de verificación, con caducidad de cinco minutos, vinculación a IP y estado de la cuenta, uso único y bloqueo por intentos. Un cambio de contraseña/rol/2FA invalida el desafío; una cuenta desactivada no puede completarlo. Una nueva solicitud para la misma cuenta sustituye la anterior.
 
 El reinicio del proceso o un cambio de IP obliga a empezar de nuevo. El diseño es para el servidor de proceso único actual; no se ha añadido un almacén distribuido de desafíos. Android conserva su protocolo anterior por compatibilidad. La Web no vuelve al mecanismo anterior si el servidor carece de desafíos: pide actualizar ambos componentes. No se ha modificado la instalación del usuario.
+
+
+## Avisos previos, disponibilidad y reapertura
+
+En **Centro de operaciones → Horario estimado y aviso previo** indique inicio/fin en la hora local de este equipo y un mensaje público. Publicar no cambia el estado del servidor: activar y finalizar mantenimiento siguen siendo acciones manuales. Los equipos conectados consultan el aviso aproximadamente cada 15 segundos. Retirar aviso elimina la programación informativa, no finaliza el mantenimiento. No publique datos internos ni credenciales.
+
+**Comprobar disponibilidad** informa aunque nada cambie: muestra la consulta, la hora y si sigue activo. Ante errores conserva el estado conocido y permite reintentar; no desactiva mantenimiento. Antes de **Finalizar mantenimiento**, se obtiene una lista actualizada de copia reciente/ensayo, pendientes y sesiones sin reporte. La confirmación es explícita; los avisos son informativos y no certifican la recuperación.
+
+En **Ajustes → Seguridad**, **Actualizar seguridad** consulta los últimos eventos propios y el número de códigos de recuperación restantes, además de las sesiones. No vuelve a mostrar los valores de códigos ya emitidos.
+
+### Cambio de confianza en proxies
+
+Si usa `TRUST_PROXY=1`, configure `TRUSTED_PROXY_CIDRS` con las IP/redes reales del proxy. Por defecto solo se permite `127.0.0.1/32,::1/128`. Un proxy en otra máquina o contenedor debe declararse explícitamente. No use rangos universales. Mantenga el backend aislado y pruebe IP/HTTPS efectivos antes de reabrir.
+
+### Configuración 2FA reforzada
+
+Activar 2FA solicita la contraseña actual. Un autenticador activo no puede reemplazarse mediante una sesión: primero debe desactivarse con contraseña y código válido. El alta caduca en diez minutos, está ligada a la sesión que la inició y permite cinco intentos. Reiniciar el servidor obliga a generar un QR nuevo. Habilitar/deshabilitar revoca las otras sesiones. La recuperación de contraseña consume el TOTP utilizado.
+
+Informe y trabajo pendiente, incluidas passkeys: [Revisión de seguridad y mejora continua](INFORME_SEGURIDAD_Y_MEJORA_CONTINUA.md).
