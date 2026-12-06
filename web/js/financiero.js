@@ -122,6 +122,7 @@ const st = {
   bankRefs: { own_accounts: [], beneficiaries: [] },
   revealedBankRefs: {},
   invoiceReference: "",
+  invoiceCopyFallback: null,
   transferPreview: null,
   // Estado interactivo del usuario
   smartSelected: "venta_contado",
@@ -1434,17 +1435,46 @@ function renderCatalogoYQr() {
   const ownAccounts = st.bankRefs?.own_accounts || [];
   const beneficiaries = st.bankRefs?.beneficiaries || [];
   const accountRow = (x, own) => {
-    const revealed = st.revealedBankRefs?.[x.id]?.account_number;
+    const revealed = st.revealedBankRefs?.[x.id] || null;
     const title = own ? (x.alias || "Cuenta propia") : (x.display_name || "Beneficiario");
-    const number = revealed || x.masked_account || `•••• ${x.last4 || "????"}`;
-    return `<li class="fin-bank-row"><div><b>${esc(title)}</b> · <span class="fin-mono">${esc(number)}</span>${own ? ` · ${esc(x.currency || "moneda sin indicar")}` : ""}</div>
-      ${st.canEdit ? `<div class="fin-hero-actions"><button type="button" class="fin-btn-mini" data-fin-act="${revealed ? "tm-hide" : "tm-reveal"}" data-bank-id="${esc(x.id)}">${revealed ? "Ocultar" : "Mostrar número"}</button>${own ? `<button type="button" class="fin-btn-mini" data-fin-act="tm-invoice" data-bank-id="${esc(x.id)}">Copiar bloque para factura</button>` : ""}</div>` : ""}</li>`;
+    const number = revealed?.account_number || x.masked_account || `•••• ${x.last4 || "????"}`;
+    const mobile = revealed ? (own ? revealed.notification_mobile : revealed.mobile) : "";
+    return `<tr>
+      <td class="fin-mono">${esc(x.id)}</td>
+      <td>${own ? "Cuenta propia" : "Beneficiario"}</td>
+      <td><b>${esc(title)}</b></td>
+      <td class="fin-mono fin-bank-number">${esc(number)}</td>
+      <td>${own ? esc(x.currency || "No indicada") : "—"}</td>
+      <td>${own ? esc(x.branch || "—") : "—"}</td>
+      <td class="fin-mono">${revealed ? esc(mobile || "—") : "Oculto"}</td>
+      <td>${st.canEdit ? `<div class="fin-bank-actions"><button type="button" class="fin-btn-mini" data-fin-act="${revealed ? "tm-hide" : "tm-reveal"}" data-bank-id="${esc(x.id)}" aria-label="${revealed ? "Ocultar" : "Mostrar"} número para ${esc(title)}">${revealed ? "Ocultar" : "Mostrar número"}</button>${own ? `<button type="button" class="fin-btn-mini" data-fin-act="tm-invoice" data-bank-id="${esc(x.id)}">Copiar bloque para factura</button>` : `<button type="button" class="fin-btn-mini" data-fin-act="tm-copy-number" data-bank-id="${esc(x.id)}">Copiar número</button>`}</div>` : "—"}</td>
+    </tr>`;
   };
   const refsRows = [
     ...ownAccounts.map((x) => accountRow(x, true)),
     ...beneficiaries.map((x) => accountRow(x, false)),
   ].join("");
   const preview = st.transferPreview;
+  const bankDirectory = `
+    <section class="fin-bank-directory" aria-labelledby="finBankDirectoryTitle">
+      <div class="fin-card-head">
+        <div><h3 class="fin-card-title" id="finBankDirectoryTitle">🏦 Cuentas Transfermóvil · Importar / Exportar</h3>
+          <span class="fin-card-sub">${ownAccounts.length} cuenta(s) propia(s) · ${beneficiaries.length} beneficiario(s). Números ocultos por defecto.</span></div>
+      </div>
+      <p class="fin-card-sub" role="note">Cada revelado y exportación queda auditado; no se guardan números en la bitácora. Al revelar se muestran también los contactos importados. NovaGest cifra los registros en el servidor y no procesa SMS, PIN, claves ni códigos.</p>
+      ${st.canEdit ? `<div class="fin-bank-toolbar">
+        <input id="finTransferFile" type="file" accept=".trm,.txt,.json,application/json,text/plain" hidden />
+        <button type="button" class="fin-btn" data-fin-act="tm-select">⬆ Seleccionar respaldo .TRM / JSON</button>
+        <button type="button" class="fin-btn ghost" data-fin-act="tm-export">⬇ Exportar JSON privado</button>
+      </div>` : `<p class="fin-card-sub">Directorio oculto para este rol; solicita acceso financiero al Administrador.</p>`}
+      ${st.canEdit && ownAccounts.length ? `<label class="fin-inline-field">Referencia de factura (opcional)<input class="fin-input" id="finInvoiceRef" maxlength="80" value="${esc(st.invoiceReference || "")}" placeholder="Ej. Factura 104" /></label><p class="fin-card-sub">En cada cuenta propia, «Copiar bloque para factura» revela esa cuenta puntualmente, audita el acceso y copia los datos listos para pegar. No crea ni certifica una factura fiscal.</p>` : ""}
+      ${preview ? `<div class="banner info mt12" role="status"><b>Vista previa — sin guardar</b><br>${preview.own_accounts.length} cuenta(s) propia(s), ${preview.beneficiaries.length} beneficiario(s); ${preview.unreadable || 0} fila(s) omitida(s).<br>Se combinarán con los datos actuales; los duplicados se conservarán sin sobrescribir.<div class="fin-hero-actions mt8"><button type="button" class="fin-btn emerald" data-fin-act="tm-import-confirm">Confirmar importación</button><button type="button" class="fin-btn ghost" data-fin-act="tm-import-cancel">Cancelar</button></div></div>` : ""}
+      <div class="fin-table-wrap fin-bank-table-wrap"><table class="fin-table fin-bank-table">
+        <thead><tr><th>ID</th><th>Tipo</th><th>Alias / beneficiario</th><th>Número de la cuenta</th><th>Moneda</th><th>Sucursal</th><th>Móvil / contacto</th><th>Acciones</th></tr></thead>
+        <tbody>${refsRows || `<tr><td colspan="8" class="fin-card-sub">No hay cuentas importadas todavía.</td></tr>`}</tbody>
+      </table></div>
+      ${st.invoiceCopyFallback && st.revealedBankRefs?.[st.invoiceCopyFallback.id] ? `<pre class="fin-copy-fallback" role="status">${esc(st.invoiceCopyFallback.text)}</pre>` : ""}
+    </section>`;
   return `
     <div class="fin-grid-2">
       <section class="fin-glass-card">
@@ -1513,6 +1543,7 @@ function renderCatalogoYQr() {
           <label>Concepto del cobro<input type="text" name="concepto" class="fin-input" placeholder="Ej. Pedido #402" /></label>
           <div class="fin-hero-actions"><button type="submit" class="fin-btn emerald">🔐 Emitir QR Firmado ECC</button></div>
         </form>
+        ${bankDirectory}
 
         ${st.qrPago ? `
           <div class="fin-ecc-footer fin-mt-sm">
@@ -1524,32 +1555,35 @@ function renderCatalogoYQr() {
           </div>` : ""}
       </section>
     </div>
-
-    <section class="fin-glass-card">
-      <div class="fin-card-head">
-        <div><h3 class="fin-card-title">🏦 Cuentas Transfermóvil · Importar / Exportar</h3>
-          <span class="fin-card-sub">${ownAccounts.length} cuenta(s) propia(s) · ${beneficiaries.length} beneficiario(s). Números ocultos; solo se muestran los últimos 4 dígitos.</span></div>
-      </div>
-      <p class="fin-card-sub" role="note">Los números completos permanecen ocultos hasta pedirlos. Cada revelado y exportación queda auditado; no se registran los números. No se importan SMS, PIN, claves ni códigos. NovaGest cifra los registros en el servidor configurado.</p>
-      ${st.canEdit ? `<div class="fin-hero-actions">
-        <input id="finTransferFile" type="file" accept=".trm,.txt,.json,application/json,text/plain" hidden />
-        <button type="button" class="fin-btn" data-fin-act="tm-select">⬆ Seleccionar respaldo .TRM / JSON</button>
-        <button type="button" class="fin-btn ghost" data-fin-act="tm-export">⬇ Exportar JSON privado</button>
-      </div>` : `<p class="fin-card-sub">Directorio oculto para este rol; solicita acceso a Administrador / Económico / Contador.</p>`}
-      ${st.canEdit && ownAccounts.length ? `<label class="fin-inline-field">Referencia de factura (opcional)<input class="fin-input" id="finInvoiceRef" maxlength="80" value="${esc(st.invoiceReference || "")}" placeholder="Ej. Factura 104" /></label><p class="fin-card-sub">En cada cuenta propia, «Copiar bloque para factura» revela esa cuenta puntualmente, audita el acceso y copia los datos listos para pegar. No crea ni certifica una factura fiscal.</p>` : ""}
-      ${preview ? `<div class="banner info mt12" role="status">
-        <b>Vista previa — sin guardar</b><br>${preview.own_accounts.length} cuenta(s) propia(s), ${preview.beneficiaries.length} beneficiario(s); ${preview.unreadable || 0} fila(s) omitida(s).<br>
-        Se combinarán con los datos actuales; los duplicados se conservarán sin sobrescribir. ¿Importar ahora?
-        <div class="fin-hero-actions mt8"><button type="button" class="fin-btn emerald" data-fin-act="tm-import-confirm">Confirmar importación</button><button type="button" class="fin-btn ghost" data-fin-act="tm-import-cancel">Cancelar</button></div>
-      </div>` : ""}
-      <ul class="fin-card-sub">${refsRows || "<li>No hay cuentas importadas todavía.</li>"}</ul>
-    </section>
   `;
 }
 
 /* ======================================================================
    EXPORTACIÓN LIMPIA DE DOSSIER FINANCIERO FIRMADO (PDF / DOC / CSV-XLSX)
    ====================================================================== */
+
+async function copiarTextoPortapapeles(text) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(String(text));
+      return true;
+    }
+  } catch { /* En HTTP/LAN el navegador puede bloquear Clipboard API; probar selección clásica. */ }
+  if (typeof document.execCommand !== "function" || !document.body) return false;
+  const active = document.activeElement;
+  const buffer = document.createElement("textarea");
+  buffer.className = "fin-copy-buffer";
+  buffer.readOnly = true;
+  buffer.setAttribute("aria-hidden", "true");
+  buffer.value = String(text);
+  document.body.appendChild(buffer);
+  buffer.select();
+  let copied = false;
+  try { copied = document.execCommand("copy"); } catch { copied = false; }
+  buffer.remove();
+  active?.focus?.();
+  return copied;
+}
 
 function exportarDocumentoLimpio() {
   const d = st.dossier;
@@ -1837,8 +1871,9 @@ function enlazarDelegacion(root) {
     if (!act) return;
     if (act === "tm-hide") {
       delete st.revealedBankRefs[btn.dataset.bankId];
+      if (st.invoiceCopyFallback?.id === btn.dataset.bankId) st.invoiceCopyFallback = null;
       pintarVista();
-    } else if (act === "tm-reveal" || act === "tm-invoice") {
+    } else if (["tm-reveal", "tm-invoice", "tm-copy-number"].includes(act)) {
       const id = btn.dataset.bankId;
       const account = (st.bankRefs?.own_accounts || []).find((x) => x.id === id);
       const beneficiary = (st.bankRefs?.beneficiaries || []).find((x) => x.id === id);
@@ -1846,6 +1881,8 @@ function enlazarDelegacion(root) {
       const revealed = await api(`/fin/bank-references/${encodeURIComponent(id)}/reveal`);
       if (revealed.error) return aviso(revealed.error, "err");
       st.revealedBankRefs[id] = revealed;
+      let notice = "Número completo revelado. Ocúltalo al terminar.";
+      let noticeType = "ok";
       if (act === "tm-invoice") {
         const ref = String(root.querySelector("#finInvoiceRef")?.value || "").replace(/[\r\n\t]+/g, " ").trim().slice(0, 80);
         const details = [
@@ -1855,16 +1892,29 @@ function enlazarDelegacion(root) {
           `Moneda: ${account.currency || "No indicada"}`,
           account.branch ? `Sucursal: ${account.branch}` : "",
           ref ? `Referencia: ${ref}` : "",
-        ].filter(Boolean).join("\\n");
-        try {
-          if (!navigator.clipboard?.writeText) throw new Error("clipboard unavailable");
-          await navigator.clipboard.writeText(details);
-          aviso("Bloque de pago copiado. Incluye el número bancario completo; pégalo solo en la factura prevista.", "ok");
-        } catch {
-          aviso("Número revelado de forma auditada. El portapapeles no está disponible; puedes seleccionar la cuenta mostrada y copiarla manualmente.", "");
+        ].filter(Boolean).join("\n");
+        const copied = await copiarTextoPortapapeles(details);
+        st.invoiceCopyFallback = copied ? null : { id, text: details };
+        if (copied) {
+          notice = "Bloque de pago copiado. Incluye el número bancario completo; pégalo solo en la factura prevista.";
+        } else {
+          notice = "Número revelado de forma auditada. El portapapeles no está disponible; el bloque mostrado queda disponible para copiar manualmente.";
+          noticeType = "";
         }
-      } else aviso("Número completo revelado. Ocúltalo al terminar.", "ok");
+      } else if (act === "tm-copy-number") {
+        const number = revealed.account_number || revealed.mobile;
+        if (!number) {
+          notice = "No hay un número disponible para copiar; el contacto revelado permanece visible.";
+          noticeType = "";
+        } else if (await copiarTextoPortapapeles(number)) {
+          notice = "Número revelado y copiado. Ocúltalo al terminar.";
+        } else {
+          notice = "Número revelado de forma auditada. El portapapeles no está disponible; puedes copiarlo desde la tabla.";
+          noticeType = "";
+        }
+      }
       pintarVista();
+      aviso(notice, noticeType);
     } else if (act === "tm-select") {
       root.querySelector("#finTransferFile")?.click();
     } else if (act === "tm-import-cancel") {
