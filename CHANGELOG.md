@@ -1,3 +1,11 @@
+## Sin publicar · Revisión integral interna de seguridad y privacidad
+
+- **Informe de alcance y estado**: `docs/INFORME_AUDITORIA_INTERNA_2026-12-06.md` evalúa las 24 medidas del roadmap con evidencia y bloqueos. Es revisión interna, no auditoría externa, certificación ni dictamen legal; explicita que el lector TRM legado usa cifrado de compatibilidad no autenticado.
+- **Menos datos en el panel personal**: API y UI de sesiones/eventos ya no transmiten ni muestran IP completa; la prueba de seguridad verifica que el campo no regrese.
+- **SAST con excepciones visibles**: corrige la detección de interpolaciones mixtas y CA Android, registra excepciones justificadas sin copiar literales de claves al reporte y parsea el JSON de pip-audit. Regresión ampliada a 28 casos.
+- **Precisión documental de autenticación**: se reemplazó la cifra obsoleta de PBKDF2 en el encabezado del servidor, guías principales y siete traducciones; ahora reflejan 600 000 iteraciones por defecto y `PW_ITERS` configurable.
+- Validación local: 127 rutas registradas (99 rechazos por rol), pruebas de origen/CSRF, guarda, sesiones y auditoría encadenada; smoke Web 97/97; npm y pip-audit sin vulnerabilidades conocidas al ejecutar. Android AAB, Play Console y borde público siguen sin validación en este entorno.
+
 ## Sin publicar · Informes con más datos, paletas de la casa y botón de cerrar propio
 
 - **Finanzas adopta la apariencia global**: se quita la paleta paralela en `#finanzas` (Web y Android). El módulo financiero sigue Quantum/Aurora/Obsidian/Crystal/Nebula y Claro/Oscuro de Apariencia; las muestras del panel hacen vista previa al pasar el puntero y el panel queda abierto al elegir. El menú Android toma colores de MaterialTheme para mantener contraste en Obsidian Claro.

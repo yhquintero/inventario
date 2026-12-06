@@ -192,7 +192,7 @@ O NovaGest é ativado com uma **chave de licença assinada** (HMAC-SHA256, prefi
 
 ## 🔒 Segurança
 
-- **Contas** — senhas PBKDF2-SHA256 (210.000 iterações), bloqueio de 5 minutos após 5 tentativas falhas, verificação em duas etapas (TOTP) obrigatória por padrão para o Administrador e códigos de recuperação.
+- **Contas** — senhas PBKDF2-SHA256 (600.000 iterações por padrão), bloqueio de 5 minutos após 5 tentativas falhas, verificação em duas etapas (TOTP) obrigatória por padrão para o Administrador e códigos de recuperação.
 - **Sessões e permissões** — sessões que expiram por inatividade e por duração máxima, permissões validadas no servidor, cabeçalho anti-CSRF e limite de requisições por IP no acesso, na recuperação e nos pedidos de licença.
 - **Dados** — cópias criptografadas automáticas todos os dias com rotação, réplica opcional fora do equipamento (`BACKUP_MIRROR_DIRS`, regra 3-2-1), fechamento de dias e auditoria.
 - **Web** — cabeçalhos CSP, `X-Frame-Options`, `nosniff`, `Referrer-Policy` e HSTS quando servido por HTTPS.

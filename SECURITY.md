@@ -57,9 +57,9 @@ No incluyas datos personales reales, claves de licencia válidas, contraseñas n
 
 ## 🔐 Cómo protege NovaGest los datos
 
-- **Contraseñas** con PBKDF2-SHA256 (210 000 iteraciones) y **bloqueo de 5 minutos tras 5 intentos fallidos**.
+- **Contraseñas** con PBKDF2-SHA256 (600 000 iteraciones por defecto; configurable mediante `PW_ITERS`) y **bloqueo de 5 minutos tras 5 intentos fallidos**.
 - **Verificación en dos pasos (TOTP)** con códigos de recuperación; obligatoria por defecto para el rol Administrador (`REQUIRE_ADMIN_TOTP=1`).
-- **Sesiones con caducidad** por inactividad (20 min) y por duración máxima (12 h), configurables con `SESSION_IDLE_MIN` y `SESSION_MAX_HOURS`.
+- **Sesiones con caducidad** por inactividad (20 min) y por duración máxima (12 h), configurables con `SESSION_IDLE_MIN` y `SESSION_MAX_HOURS`. El panel personal permite cerrar sesiones individuales y otras sesiones; sus respuestas ya no exponen IP completa al cliente, aunque se conserva en la auditoría del servidor para investigación de incidentes.
 - **Permisos validados en el servidor**, cabecera **anti-CSRF** en toda petición que modifica datos y **límite de peticiones por IP** en acceso, recuperación y solicitudes de licencia. La matriz `tools/test_authorization_matrix.py` comprueba rechazos por rol para las rutas registradas (no sustituye pruebas de acceso por objeto).
 - **Resistencia básica a agotamiento de conexiones**: timeout de inactividad por conexión (`REQUEST_TIMEOUT_SECONDS`, 60 s por defecto) y cupo de concurrencia por proceso (`MAX_CONCURRENT_REQUESTS`, 64); el exceso recibe 503 con `Retry-After`. No sustituye la protección anti-DDoS del proveedor o proxy.
 - **Cabeceras de seguridad**: Content-Security-Policy, `X-Frame-Options`, `X-Content-Type-Options: nosniff`, `Referrer-Policy` y HSTS cuando se sirve por HTTPS.

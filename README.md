@@ -359,7 +359,7 @@ NovaGest se activa con una **clave de licencia firmada** (HMAC-SHA256, prefijo `
 
 ## 🔒 Seguridad
 
-- **Cuentas** — contraseñas PBKDF2-SHA256 (210 000 iteraciones), bloqueo de 5 minutos tras 5 intentos fallidos, verificación en dos pasos (TOTP) obligatoria por defecto para el Administrador y códigos de recuperación.
+- **Cuentas** — contraseñas PBKDF2-SHA256 (600 000 iteraciones por defecto; configurable mediante `PW_ITERS`), bloqueo de 5 minutos tras 5 intentos fallidos, verificación en dos pasos (TOTP) obligatoria por defecto para el Administrador y códigos de recuperación.
 - **Sesiones y permisos** — sesiones con caducidad por inactividad y por duración máxima, permisos validados en el servidor, cabecera anti-CSRF y límite de peticiones por IP en acceso, recuperación y solicitudes de licencia.
 - **Datos** — copias cifradas automáticas cada día con rotación, **copia externa** opcional en carpeta de red o **WebDAV** con verificación de que se puede restaurar (`BACKUP_MIRROR_DIRS`, `BACKUP_WEBDAV_URL`, regla 3-2-1), cierre de días, **auditoría encadenada SHA-256** y sellado de tiempo **RFC 3161**.
 - **Web y servidor** — cabeceras estrictas CSP (sin estilos ni scripts en línea), `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `X-Permitted-Cross-Domain-Policies: none`, validación `ETag` (`304 Not Modified`), soporte `HEAD` y HSTS cuando se sirve por HTTPS.

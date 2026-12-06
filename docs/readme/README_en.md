@@ -192,7 +192,7 @@ NovaGest is activated with a **signed license key** (HMAC-SHA256, `NG-` prefix) 
 
 ## 🔒 Security
 
-- **Accounts** — PBKDF2-SHA256 passwords (210,000 iterations), a 5-minute lockout after 5 failed attempts, two-step verification (TOTP) required by default for the Administrator, and recovery codes.
+- **Accounts** — PBKDF2-SHA256 passwords (600,000 iterations by default), a 5-minute lockout after 5 failed attempts, two-step verification (TOTP) required by default for the Administrator, and recovery codes.
 - **Sessions and permissions** — sessions that expire after inactivity and after a maximum duration, server-side permission checks, an anti-CSRF header, and per-IP rate limits on sign-in, recovery, and license requests.
 - **Data** — automatic daily encrypted backups with rotation, optional off-device replication (`BACKUP_MIRROR_DIRS`, 3-2-1 rule), day closing, and auditing.
 - **Web** — CSP, `X-Frame-Options`, `nosniff`, `Referrer-Policy`, and HSTS headers when served over HTTPS.

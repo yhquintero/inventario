@@ -1,6 +1,6 @@
 # Auditoría de seguridad y plan de endurecimiento — NovaGest (2026-11-03)
 
-> **Estado 2026-11-03 (rama arena/96e52b79-inventario): H1–H12 APLICADOS** — ver §6 «Estado de los hallazgos».
+> **Estado histórico al 2026-11-03 (rama arena/96e52b79-inventario):** el §6 registró H1–H12 como aplicados según revisión de código/pruebas de esa fecha; esa anotación no equivale a verificación de despliegue ni auditoría externa. Para el estado de 2026-12-06 y los límites detectados, consultar [INFORME_AUDITORIA_INTERNA_2026-12-06.md](INFORME_AUDITORIA_INTERNA_2026-12-06.md).
 
 **Alcance auditado (evidencia en código, no suposiciones):** servidor Python stdlib + SQLite
 (`server/novagest_server.py`, `server/financiero.py`), Web PWA (`web/`), app Android Kotlin (`app/`),

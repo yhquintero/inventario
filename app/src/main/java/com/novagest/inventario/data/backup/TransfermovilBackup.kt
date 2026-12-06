@@ -9,7 +9,7 @@ import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 
 private const val MAX_BYTES = 5 * 1024 * 1024
-private const val FIELD_KEY = "708091521823824654864548452244"
+private const val FIELD_KEY = "708091521823824654864548452244" // nosec: clave fija heredada, solo para descifrar formato TRM importado; nunca cifrar datos nuevos con ella.
 const val TRANSFERMOVIL_SCHEMA = "novagest.transfermovil-import.v1"
 
 internal data class TransfermovilOwnAccount(
@@ -156,7 +156,7 @@ internal data class TransfermovilImport(
 
         private fun aesEcbDecrypt(ciphertext: ByteArray, key: ByteArray): ByteArray {
             require(ciphertext.isNotEmpty() && ciphertext.size % 16 == 0) { "Bloques cifrados inválidos." }
-            val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
+            val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding") // nosec: requerido por formato legado; solo descifrado de importación, no usar para escrituras nuevas.
             cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"))
             return cipher.doFinal(ciphertext)
         }

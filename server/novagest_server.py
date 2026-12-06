@@ -4,7 +4,7 @@ Servidor de NovaGest: API + archivos estáticos.
 
 - SQLite (data/novagest.db): usuarios, sesiones, estado compartido (Web + App), días cerrados, auditoría.
   (Las instalaciones previas a NovaGest conservan su archivo data/cuadre.db automáticamente.)
-- Contraseñas PBKDF2-SHA256 (210 000 iteraciones) · bloqueo tras 5 fallos · sesiones con caducidad.
+- Contraseñas PBKDF2-SHA256 (600 000 iteraciones por defecto; `PW_ITERS` configurable) · bloqueo tras 5 fallos · sesiones con caducidad.
 - Verificación en dos pasos TOTP (Google/Microsoft Authenticator) + códigos de recuperación.
 - Permisos y días cerrados validados EN EL SERVIDOR.
 - Copias automáticas diarias cifradas (Fernet/AES-128-CBC+HMAC), se conservan 30.
@@ -2970,7 +2970,7 @@ def maintenance_history(h, u, _):
 @route("GET", "/api/security/overview")
 def personal_security(h, u, _):
     user = q("SELECT totp_enabled,recovery,pw_changed FROM users WHERE id=?", (u["user_id"],), one=True)
-    events = q("SELECT ts,action,ip FROM audit WHERE user=? AND action IN ('LOGIN','LOGIN_FAIL','2FA_FAIL','PASSWORD_CHANGE','PASSWORD_RESET','2FA_ON','2FA_OFF','SESSION_REVOKE') ORDER BY id DESC LIMIT 20", (u["username"],))
+    events = q("SELECT ts,action FROM audit WHERE user=? AND action IN ('LOGIN','LOGIN_FAIL','2FA_FAIL','PASSWORD_CHANGE','PASSWORD_RESET','2FA_ON','2FA_OFF','SESSION_REVOKE') ORDER BY id DESC LIMIT 20", (u["username"],))
     h.send_json(200, {"ok": True, "totpEnabled": bool(user["totp_enabled"]), "recoveryRemaining": len(json.loads(user["recovery"] or "[]")), "passwordChangedAt": user["pw_changed"], "events": [dict(row) for row in events]})
 
 
@@ -3013,7 +3013,7 @@ def device_center(h, u, _):
 
 @route("GET", "/api/sessions")
 def sessions(h, u, _):
-    rows = q("SELECT id,created,last_seen,ip,ua FROM sessions WHERE user_id=? ORDER BY last_seen DESC", (u["user_id"],))
+    rows = q("SELECT id,created,last_seen,ua FROM sessions WHERE user_id=? ORDER BY last_seen DESC", (u["user_id"],))
     h.send_json(200, {"sessions": [dict(r, current=(r["id"] == u["sid"])) for r in rows]})
 
 

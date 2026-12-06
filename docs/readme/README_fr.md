@@ -192,7 +192,7 @@ NovaGest s'active avec une **clé de licence signée** (HMAC-SHA256, préfixe `N
 
 ## 🔒 Sécurité
 
-- **Comptes** — mots de passe PBKDF2-SHA256 (210 000 itérations), blocage de 5 minutes après 5 tentatives échouées, vérification en deux étapes (TOTP) obligatoire par défaut pour l'administrateur et codes de récupération.
+- **Comptes** — mots de passe PBKDF2-SHA256 (600 000 itérations par défaut), blocage de 5 minutes après 5 tentatives échouées, vérification en deux étapes (TOTP) obligatoire par défaut pour l'administrateur et codes de récupération.
 - **Sessions et permissions** — sessions qui expirent après inactivité et après une durée maximale, permissions vérifiées côté serveur, en-tête anti-CSRF et limitation du nombre de requêtes par IP pour la connexion, la récupération et les demandes de licence.
 - **Données** — sauvegardes chiffrées automatiques chaque jour avec rotation, réplication facultative hors de la machine (`BACKUP_MIRROR_DIRS`, règle 3-2-1), clôture des journées et audit.
 - **Web** — en-têtes CSP, `X-Frame-Options`, `nosniff`, `Referrer-Policy` et HSTS lorsque le site est servi en HTTPS.
