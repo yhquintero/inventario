@@ -30,7 +30,7 @@ REGLAS = [
      r'(?:execute|executescript)\(\s*f["\']', {".py"},
      "Usa siempre parámetros (?) como hace q(); nunca interpoles valores en el SQL."),
     ("XSS-001", "ALTA", "CWE-79", "innerHTML con interpolación ${...} sin esc()",
-     r'\.(?:innerHTML|outerHTML|insertAdjacentHTML)\s*=[^;]*\$\{', {".js"},
+     r'\.(?:innerHTML|outerHTML|insertAdjacentHTML)\s*=[^;\n]*\$\{(?!esc\()', {".js"},
      "Escapa con esc() antes de pintar; el CSP sin unsafe-inline ya es segunda barrera."),
     ("SEC-001", "CRÍTICA", "CWE-798", "Secreto hardcodeado (clave/contraseña/token literal)",
      r'(?i)(api[_-]?key|secret|password|passwd|token)\s*=\s*["\'][A-Za-z0-9+/=_\-]{16,}["\']', {".py", ".js", ".kt", ".kts", ".yml", ".yaml", ".toml"},
@@ -53,9 +53,9 @@ REGLAS = [
     ("AND-001", "ALTA", "CWE-757", "Tráfico claro permitido en Android (cleartext)",
      r'cleartextTrafficPermitted\s*=\s*["\']true', {".xml"},
      "Mantén cleartextTrafficPermitted=false; solo HTTPS."),
-    ("AND-002", "MEDIA", "CWE-922", "Pinning ausente o desactivado",
-     r'cleartextTrafficPermitted|trust-anchors', {".xml"},
-     "Añade pin-set en network_security_config para el dominio público (H3 ya lo habilita vía pins.txt)."),
+    ("AND-002", "MEDIA", "CWE-295", "La política Android confía en CA instaladas por el usuario",
+     r'<certificates\b[^>]*\bsrc\s*=\s*["\']user["\']', {".xml"},
+     "En release confía solo en CA del sistema. CA de usuario se permite únicamente en source set debug para desarrollo local."),
     ("AND-003", "MEDIA", "CWE-312", "SharedPreferences sin cifrar para datos sensibles",
      r'getSharedPreferences\(', {".kt"},
      "Usa EncryptedSharedPreferences (ya en SessionManager/LicenseManager); nunca guardes tokens en claro."),
@@ -112,6 +112,14 @@ def lineas_coinciden(texto: str, regex: str):
             yield i, linea.strip()[:160]
 
 
+def evidencia_segura(rid: str, linea: str) -> str:
+    """Redacta valores literales de credenciales/claves antes de emitir evidencia."""
+    if rid == "SEC-001":
+        linea = re.sub(r"""(?i)((?:api[_-]?key|secret|password|passwd|token)\s*=\s*)["'][^"']+["']""", r'\1"[REDACTED]"', linea)
+    elif rid == "KOT-001":
+        linea = re.sub(r"""(?i)((?:val|var)\s+\w*(?:key|secret|passphrase)\s*=\s*)["'][^"']+["']""", r'\1"[REDACTED]"', linea)
+    return linea[:160]
+
 def escanear() -> list[dict]:
     hallazgos = []
     for rid, sev, cwe, titulo, regex, exts, fix in REGLAS:
@@ -140,8 +148,6 @@ def escanear() -> list[dict]:
             for n, linea in lineas_coinciden(texto, regex):
                 if "nosec" in linea:
                     continue  # anotación explícita de falso positivo revisado
-                if rid == "XSS-001" and "esc(" in linea:
-                    continue  # la interpolación ya va escapada
                 # --- falsos positivos razonables ---
                 if rid == "SEC-001" and ("os.environ" in linea or "getenv" in linea or "input(" in linea):
                     continue
@@ -155,8 +161,8 @@ def escanear() -> list[dict]:
                     continue
                 if rid == "AND-001" and "src/debug/" in rels:
                     continue  # cleartext solo en build debug (desarrollo local), nunca en release
-                if rid == "AND-002" and "user" in texto:
-                    continue  # trust-anchors user es necesario para mkcert en LAN
+                if rid == "AND-002" and "src/debug/" in rels:
+                    continue  # la CA de usuario se admite solo para desarrollo, no en release
                 if rid == "WEB-003" and "X-CP" in texto:
                     continue
                 if rid == "INP-003" and "guarda.sanear(" in texto:
@@ -167,32 +173,69 @@ def escanear() -> list[dict]:
                     continue
                 hallazgos.append({
                     "id": rid, "severidad": sev, "cwe": cwe, "titulo": titulo,
-                    "archivo": rels, "linea": n, "evidencia": linea, "remediacion": fix,
+                    "archivo": rels, "linea": n, "evidencia": evidencia_segura(rid, linea), "remediacion": fix,
                 })
     return hallazgos
 
 
+def excepciones_revisadas() -> list[dict]:
+    """Recoge la justificación de cada anotación nosec sin copiar la línea de código.
+
+    El inventario mantiene visibles las excepciones aceptadas en el informe y evita
+    volcar literales de claves/credenciales que pueden aparecer antes del comentario.
+    """
+    excepciones = []
+    for path in sorted(ROOT.rglob("*")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(ROOT)
+        if any(part in EXCLUIR_DIRS for part in rel.parts) or path.suffix not in {".py", ".js", ".mjs", ".kt", ".kts", ".xml"}:
+            continue
+        try:
+            lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+        except Exception:
+            continue
+        for number, line in enumerate(lines, 1):
+            match = re.search(r"\bnosec(?:\s+[A-Z0-9-]+)?\s*:\s*(.*)$", line, re.IGNORECASE)
+            if match:
+                excepciones.append({
+                    "archivo": str(rel),
+                    "linea": number,
+                    "justificacion": match.group(1).strip()[:240],
+                })
+    return excepciones
+
+
 def pip_audit() -> list[dict]:
     try:
-        out = subprocess.run([sys.executable, "-m", "pip_audit", "-r", "requirements.txt"],
+        out = subprocess.run([sys.executable, "-m", "pip_audit", "-r", "requirements.txt", "--format", "json"],
                              capture_output=True, text=True, timeout=120, cwd=ROOT)
         if out.returncode != 0 and "No module named" in out.stderr:
             return [{"id": "DEP-000", "severidad": "INFO", "cwe": "CWE-1104",
                      "titulo": "pip-audit no instalado en este entorno",
                      "archivo": "requirements.txt", "linea": 0, "evidencia": "pip install pip-audit",
                      "remediacion": "Ejecutar en CI (ya hay paso pip-audit) o local: pip install pip-audit"}]
+        data = json.loads(out.stdout)
+        dependencies = data.get("dependencies", []) if isinstance(data, dict) else data
         vulns = []
-        for line in out.stdout.splitlines():
-            if line.strip().startswith("{"):
-                continue
-        data = json.loads(out.stdout) if out.stdout.strip().startswith("[") else None
-        if isinstance(data, list):
-            for v in data:
-                vulns.append({"id": "DEP-" + str(v.get("id", "?")), "severidad": "ALTA" if v.get("fix_versions") else "MEDIA",
-                              "cwe": "CWE-1104", "titulo": f"Dependencia vulnerable: {v.get('name')} {v.get('version')}",
+        for dep in dependencies if isinstance(dependencies, list) else []:
+            if isinstance(dep, dict) and "vulns" in dep:
+                for vuln in dep.get("vulns", []):
+                    item = {**vuln, "name": dep.get("name"), "version": dep.get("version")}
+                    vulns.append({"id": "DEP-" + str(item.get("id", "?")), "severidad": "ALTA" if item.get("fix_versions") else "MEDIA",
+                                  "cwe": "CWE-1104", "titulo": f"Dependencia vulnerable: {item.get('name')} {item.get('version')}",
+                                  "archivo": "requirements.txt", "linea": 0,
+                                  "evidencia": str(item.get("description") or item.get("id", ""))[:160],
+                                  "remediacion": f"Actualizar a {', '.join(map(str, item.get('fix_versions', []))) or 'última versión'}"})
+            elif isinstance(dep, dict) and dep.get("id"):
+                vulns.append({"id": "DEP-" + str(dep.get("id")), "severidad": "ALTA" if dep.get("fix_versions") else "MEDIA",
+                              "cwe": "CWE-1104", "titulo": f"Dependencia vulnerable: {dep.get('name')} {dep.get('version')}",
                               "archivo": "requirements.txt", "linea": 0,
-                              "evidencia": v.get("description", "")[:160],
-                              "remediacion": f"Actualizar a {', '.join(map(str, v.get('fix_versions', []))) or 'última versión'}"})
+                              "evidencia": str(dep.get("description") or dep.get("id"))[:160],
+                              "remediacion": f"Actualizar a {', '.join(map(str, dep.get('fix_versions', []))) or 'última versión'}"})
+        if out.returncode and not vulns:
+            return [{"id": "DEP-ERR", "severidad": "INFO", "cwe": "CWE-1104", "titulo": "pip-audit finalizó con error no clasificado",
+                     "archivo": "requirements.txt", "linea": 0, "evidencia": "", "remediacion": "Revisar la salida de pip-audit de forma segura"}]
         return vulns
     except Exception as e:
         return [{"id": "DEP-ERR", "severidad": "INFO", "cwe": "CWE-1104", "titulo": f"pip-audit no pudo ejecutarse: {e}",
@@ -201,28 +244,40 @@ def pip_audit() -> list[dict]:
 
 def main():
     args = sys.argv[1:]
-    hal = escanear()
+    hallazgos = escanear()
     if "--sin-deps" not in args:
-        hal += pip_audit()
+        hallazgos += pip_audit()
+    excepciones = excepciones_revisadas()
     orden = {"CRÍTICA": 0, "ALTA": 1, "MEDIA": 2, "BAJA": 3, "INFO": 4}
-    hal.sort(key=lambda h: (orden.get(h["severidad"], 9), h["id"]))
+    hallazgos.sort(key=lambda h: (orden.get(h["severidad"], 9), h["id"]))
     if "--json" in args:
-        print(json.dumps(hal, ensure_ascii=False, indent=2))
-        return 0 if not hal else 1
-    print(f"# Escáner de seguridad NovaGest — {len(hal)} hallazgos\n")
-    for h in hal:
+        print(json.dumps({"hallazgos": hallazgos, "excepciones_documentadas": excepciones}, ensure_ascii=False, indent=2))
+        return 0 if not hallazgos else 1
+
+    resumen = f"{len(hallazgos)} hallazgos sin excepción; {len(excepciones)} excepciones anotadas"
+    print(f"# Escáner de seguridad NovaGest — {resumen}\n")
+    for h in hallazgos:
         print(f"## [{h['severidad']}] {h['id']} · {h['titulo']} ({h['cwe']})")
         print(f"   - {h['archivo']}:{h['linea']}")
         print(f"   - Evidencia: `{h['evidencia']}`")
         print(f"   - Remediación: {h['remediacion']}\n")
+    if excepciones:
+        print("## Excepciones documentadas (`nosec`) — requieren revisión en cada cambio")
+        for item in excepciones:
+            print(f"   - {item['archivo']}:{item['linea']} — {item['justificacion']}")
     if "--md" in args:
         i = args.index("--md")
-        md = f"# Escáner de seguridad NovaGest — {len(hal)} hallazgos\n\n"
-        for h in hal:
+        md = f"# Escáner de seguridad NovaGest — {resumen}\n\n"
+        for h in hallazgos:
             md += f"## [{h['severidad']}] {h['id']} · {h['titulo']} ({h['cwe']})\n- {h['archivo']}:{h['linea']}\n- Evidencia: `{h['evidencia']}`\n- Remediación: {h['remediacion']}\n\n"
+        if excepciones:
+            md += "## Excepciones documentadas (`nosec`)\n\n"
+            md += "Son excepciones visibles, no declaraciones de seguridad ni supresiones silenciosas; revisar con cada cambio y retirar cuando desaparezca la necesidad.\n\n"
+            for item in excepciones:
+                md += f"- `{item['archivo']}:{item['linea']}` — {item['justificacion']}\n"
         Path(args[i + 1]).write_text(md, encoding="utf-8")
         print(f"Informe guardado en {args[i + 1]}")
-    return 0 if not hal else 1
+    return 0 if not hallazgos else 1
 
 
 if __name__ == "__main__":

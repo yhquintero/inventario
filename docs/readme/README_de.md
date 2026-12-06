@@ -192,7 +192,7 @@ NovaGest wird mit einem **signierten Lizenzschlüssel** (HMAC-SHA256, Präfix `N
 
 ## 🔒 Sicherheit
 
-- **Konten** — Passwörter mit PBKDF2-SHA256 (210.000 Iterationen), 5 Minuten Sperre nach 5 Fehlversuchen, Zwei-Faktor-Verifizierung (TOTP) standardmäßig Pflicht für den Administrator und Wiederherstellungscodes.
+- **Konten** — Passwörter mit PBKDF2-SHA256 (standardmäßig 600.000 Iterationen), 5 Minuten Sperre nach 5 Fehlversuchen, Zwei-Faktor-Verifizierung (TOTP) standardmäßig Pflicht für den Administrator und Wiederherstellungscodes.
 - **Sitzungen und Berechtigungen** — Sitzungen, die nach Inaktivität und nach einer Höchstdauer ablaufen, serverseitig geprüfte Berechtigungen, Anti-CSRF-Header und Anfragebegrenzung pro IP bei Anmeldung, Wiederherstellung und Lizenzanfragen.
 - **Daten** — tägliche automatische verschlüsselte Sicherungen mit Rotation, optionale Replikation außerhalb des Geräts (`BACKUP_MIRROR_DIRS`, 3-2-1-Regel), Tagesabschluss und Protokollierung.
 - **Web** — Header für CSP, `X-Frame-Options`, `nosniff`, `Referrer-Policy` und HSTS bei Auslieferung über HTTPS.

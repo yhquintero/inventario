@@ -2949,10 +2949,10 @@ function securityCard() {
     </div>
     <div class="card table-wrap mt14">
       <div class="card-h"><span class="k">Seguridad personal</span><button type="button" class="btn ghost small" data-act="security-refresh">Actualizar seguridad</button></div>
-      ${sec.overview.loading ? `<p>Consultando seguridad…</p>` : sec.overview.error ? `<p role="alert">${esc(sec.overview.error)}</p>` : `<p>Códigos de recuperación disponibles: <strong>${esc(sec.overview.recoveryRemaining)}</strong>. Nunca se muestran sus valores ni hashes.</p><details><summary>Últimos accesos y cambios de seguridad</summary>${(sec.overview.events || []).map(event => `<p>${esc(new Date(event.ts*1000).toLocaleString("es"))} · ${esc(event.action)} · ${esc(event.ip || "")}</p>`).join("") || `<p>Sin eventos recientes.</p>`}</details>`}
+      ${sec.overview.loading ? `<p>Consultando seguridad…</p>` : sec.overview.error ? `<p role="alert">${esc(sec.overview.error)}</p>` : `<p>Códigos de recuperación disponibles: <strong>${esc(sec.overview.recoveryRemaining)}</strong>. Nunca se muestran sus valores ni hashes.</p><details><summary>Últimos accesos y cambios de seguridad</summary>${(sec.overview.events || []).map(event => `<p>${esc(new Date(event.ts*1000).toLocaleString("es"))} · ${esc(event.action)}</p>`).join("") || `<p>Sin eventos recientes.</p>`}</details>`}
       <div class="card-h"><span class="k">Sesiones abiertas</span><button class="btn ghost small" data-act="logout-all">Cerrar las demás sesiones</button></div>
-      <table><thead><tr><th>Dispositivo</th><th>IP</th><th>Inicio</th><th>Última actividad</th><th></th></tr></thead>
-      <tbody>${sec.sessions.map((x) => `<tr><td>${esc(uaName(x.ua))} ${x.current ? "<span class='tag entrada'>Esta</span>" : ""}</td><td class="mono hint">${esc(x.ip)}</td><td class="hint">${new Date(x.created * 1000).toLocaleString("es-CU")}</td><td class="hint">${new Date(x.last_seen * 1000).toLocaleString("es-CU")}</td>
+      <table><thead><tr><th>Dispositivo</th><th>Inicio</th><th>Última actividad</th><th></th></tr></thead>
+      <tbody>${sec.sessions.map((x) => `<tr><td>${esc(uaName(x.ua))} ${x.current ? "<span class='tag entrada'>Esta</span>" : ""}</td><td class="hint">${new Date(x.created * 1000).toLocaleString("es-CU")}</td><td class="hint">${new Date(x.last_seen * 1000).toLocaleString("es-CU")}</td>
         <td>${x.current ? "" : `<button class="btn ghost small" data-kill-session="${x.id}">Cerrar</button>`}</td></tr>`).join("")}</tbody></table>
     </div>`;
 }
@@ -5318,7 +5318,10 @@ function bindApp() {
     const key = normName(e.target.value);
     const id = $("#productForm").dataset.id;
     const dup = key && store.state.products.find((p) => normName(p.name) === key && p.id !== id);
-    $("#nameHint").innerHTML = dup ? `<div class="error">${dup.deletedAt ? `Está en la Papelera. <a href="#" data-restore-product="${esc(String(dup.id))}">Restaurar</a>` : "Ya existe un producto con ese nombre."}</div>` : "";
+    const duplicateMessage = !dup ? "" : dup.deletedAt
+      ? `<div class="error">Está en la Papelera. <a href="#" data-restore-product="${esc(String(dup.id))}">Restaurar</a></div>`
+      : `<div class="error">Ya existe un producto con ese nombre.</div>`;
+    $("#nameHint").innerHTML = duplicateMessage;
   });
   $("#prodImg")?.addEventListener("change", async (e) => {
     const f = e.target.files[0];

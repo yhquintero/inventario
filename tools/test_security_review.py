@@ -47,7 +47,19 @@ with tempfile.TemporaryDirectory(prefix='ng-security-review-') as tmp:
     assert call('/api/security/overview','GET',who=None).status==401
     overview=call('/api/security/overview','GET').result
     assert overview['recoveryRemaining']==8
-    assert all(event['ip']!='192.0.2.5' for event in overview['events'])
+    assert all('ip' not in event for event in overview['events']), 'personal security history must not expose full IP addresses'
+    sessions=call('/api/sessions','GET').result['sessions']
+    assert all('ip' not in session for session in sessions), 'session inventory must not expose full IP addresses'
+    app_source=(Path(__file__).resolve().parents[1]/'web/js/app.js').read_text(encoding='utf-8')
+    security_ui=app_source[app_source.index('function securityCard()'):app_source.index('function legalCard()')]
+    assert 'event.ip' not in security_ui and 'x.ip' not in security_ui and '<th>IP</th>' not in security_ui
+    current_auth_docs=[Path(__file__).resolve().parents[1]/'server/novagest_server.py',Path(__file__).resolve().parents[1]/'SECURITY.md',Path(__file__).resolve().parents[1]/'README.md']
+    current_auth_docs += sorted((Path(__file__).resolve().parents[1]/'docs/readme').glob('README_*.md'))
+    current_auth_text='\n'.join(path.read_text(encoding='utf-8') for path in current_auth_docs)
+    assert 'PW_ITERS' in current_auth_text and '600 000' in current_auth_text and '600,000' in current_auth_text
+    assert 'PBKDF2-SHA256 (210 000 iteraciones)' not in current_auth_text
+    assert 'PBKDF2-SHA256 (210.000 iterações)' not in current_auth_text
+    assert 'PBKDF2-SHA256 passwords (210,000 iterations)' not in current_auth_text
     assert 'totp_secret' not in str(overview) and 'recoveryCodes' not in overview
     plan={'startsAt':s.now()+60,'endsAt':s.now()+3600,'message':'Aviso público ficticio'}
     assert call('/api/operations/maintenance-plan',payload=plan,who={**actor,'role':'JEFE'}).status==403
