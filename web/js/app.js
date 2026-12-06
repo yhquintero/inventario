@@ -1,3 +1,4 @@
+import { favoritesFor, toggleFavorite } from "./favorites.js";
 import { pinModalBars } from "./modal-layout.js";
 import { mountCoach, clearCoach } from "./coach.js";
 import { monitorBoot } from "./boot-diagnostics.js";
@@ -78,6 +79,7 @@ const routes = {
   users: { title: "Usuarios", icon: "☺", perm: "USERS_VIEW", group: "Sistema" },
   audit: { title: "Auditoría", icon: "◉", perm: "AUDIT_VIEW", group: "Sistema", search: true },
   backup: { title: "Copias", icon: "⇩", perm: "BACKUP_MANAGE", group: "Sistema" },
+  operations: { title: "Centro de operaciones", icon: "◈", perm: "WAREHOUSE_CLEAR", group: "Sistema" },
   settings: { title: "Ajustes", icon: "⚙", perm: null, group: "Sistema" },
   // Panel de gestión de la licencia (se abre desde 🔐 o desde Ajustes → Licencia; no va en el menú)
   license: { title: "Licencia de uso", icon: "🔐", perm: null, group: "Sistema", hidden: true },
@@ -354,6 +356,7 @@ function shell(body) {
   const trashCount = store.trashProducts().length + store.trashMovements().length;
   const r = routes[ui.route];
   const pendingReq = ui.license.counts?.pendiente || 0;
+  const favorites = favoritesFor(localStorage, u, routes);
   return `
     <div class="shell ${ui.railHidden ? "rail-hidden" : ""}">
       <aside id="primaryRail" class="rail glass-rail ${ui.drawer ? "open" : ""}">
@@ -362,6 +365,7 @@ function shell(body) {
           <div><strong>NovaGest</strong><span class="hint">${esc(store.state.settings.businessName)}</span></div>
         </div>
         <nav>
+          ${favorites.length ? `<div class="nav-group">★ Favoritos</div>${favorites.map(k => `<a href="#${k}" data-nav="${k}">${esc(routes[k].title)}</a>`).join("")}` : ""}
           ${groups.map((g) => `<div class="nav-group">${g}</div>` + items.filter(([, x]) => x.group === g).map(([k, x]) =>
             `<a href="#${k}" class="${ui.route === k ? "active" : ""}" data-nav="${k}"><span class="ni">${x.icon}</span>${x.title}${k === "trash" && trashCount ? `<span class="pill">${trashCount}</span>` : ""}</a>`).join("")).join("")}
         </nav>
@@ -374,6 +378,7 @@ function shell(body) {
       ${ui.drawer ? `<div class="scrim" data-act="drawer"></div>` : ""}
       <section class="main">
         <div class="topbar">
+          <button class="btn ghost small" data-act="favorite-toggle" aria-label="Añadir o quitar esta sección de favoritos" aria-pressed="${favorites.includes(ui.route)}" title="Añadir o quitar esta sección de favoritos">${favorites.includes(ui.route) ? "★" : "☆"}</button>
           <button class="btn ghost small menu-btn" data-act="drawer" aria-label="Abrir o cerrar el menú" aria-controls="primaryRail" aria-expanded="${innerWidth > 860 ? !ui.railHidden : ui.drawer}">☰</button>
           <div class="tb-title"><h2 class="dashboard-page-title">${r?.title || ""}</h2><span class="hint">${formatDate(todayISO())} · 1 USD = ${store.rateOn("USD")} CUP ${ui.license.status?.valid ? `· 🔐 ${esc(ui.license.status.type)} ${ui.license.status.daysLeft === -1 ? "· Permanente" : `· ${ui.license.status.daysLeft}d`}` : ""}</span></div>
           ${r?.search ? `<div class="search-box"><span>⌕</span><input class="search" id="globalSearch" placeholder="Buscar en ${r.title.toLowerCase()}…" value="${esc(ui.q)}" autocomplete="off" aria-label="Buscar en ${r.title.toLowerCase()}" />${ui.q ? `<button class="x" data-act="clear-q" aria-label="Borrar búsqueda">✕</button>` : ""}</div>` : `<div class="flex1"></div>`}
@@ -389,7 +394,7 @@ function shell(body) {
           <button class="btn ghost small" data-act="tour" aria-label="Ver la guía de uso">?</button>
           <button class="btn ghost small" data-act="theme" title="Tema: ${esc(themeLabel(store.state.settings.theme))}" aria-label="Cambiar tema (ahora: ${esc(themeLabel(store.state.settings.theme))})">${themeIcon(store.state.settings.theme)}</button>
         </div>
-        <main class="content dashboard-page" id="contenido">${kioskBarMarkup()}${hasSimulatedData() ? `<div class="banner info" role="status"><b>Datos SIMULADOS presentes.</b> Productos y movimientos marcados son ficticios, afectan existencias e informes y no representan mercancía real.</div>` : ""}${u.role === "ADMINISTRADOR" && !u.totpEnabled ? `<div class="banner" role="alert">🔐 Tu cuenta es Administrador y aún no tiene verificación en dos pasos. Actívala en <a href="#settings" data-nav="settings">Ajustes → Seguridad</a>; el servidor puede exigirla (REQUIRE_ADMIN_TOTP) y bloquear el resto de acciones hasta activarla.</div>` : ""}${body}${legalFooter(ui.legalData || {})}</main>
+        <main class="content dashboard-page" id="contenido">${kioskBarMarkup()}${hasSimulatedData() ? `<div class="banner info" role="status"><b>Datos SIMULADOS presentes.</b> Productos y movimientos marcados son ficticios, afectan existencias e informes y no representan mercancía real.</div>` : ""}${u.role === "ADMINISTRADOR" && !u.totpEnabled ? `<div class="banner" role="alert">🔐 Tu cuenta es Administrador y aún no tiene verificación en dos pasos. Actívala en <a href="#settings" data-nav="settings">Ajustes → Seguridad</a>; el servidor puede exigirla (REQUIRE_ADMIN_TOTP) y bloquear el resto de acciones hasta activarla.</div>` : ""}${store.maintenance?.enabled ? `<div class="banner" role="status">Mantenimiento activo: ${esc(store.maintenance.reason || "Operaciones pausadas")}. No registres nuevas operaciones; tus cambios pendientes permanecen en este dispositivo.</div>` : ""}${body}${legalFooter(ui.legalData || {})}</main>
         <button type="button" class="scroll-top-btn" id="scrollTopBtn" data-act="scroll-top" title="Volver arriba" aria-label="Volver arriba" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
       </section>
     </div>
@@ -2363,7 +2368,7 @@ function backupView() {
     <div class="card table-wrap flush mt14"><table>
       <thead><tr><th>Copia</th><th>Tipo</th><th>Fecha</th><th>Tamaño</th>${isAdmin ? "<th></th>" : ""}</tr></thead>
       <tbody>${b.list.map((x) => `<tr><td class="mono">${esc(x.name)}</td><td><span class="tag ${x.kind === "auto" ? "entrada" : "mov"}">${x.name.includes("pre-restore") ? "antes de restaurar" : x.kind}</span></td><td class="hint">${new Date(x.createdAt * 1000).toLocaleString("es-CU")}</td><td>${kb(x.size)}</td>
-        ${isAdmin ? `<td class="row nowrap"><button class="btn ghost small" data-bk-dl="${esc(x.name)}">Descargar</button><button class="btn ghost small danger-t" data-bk-restore="${esc(x.name)}">Restaurar</button></td>` : ""}</tr>`).join("") || `<tr><td colspan="5" class="hint">Aún no hay copias. La primera se crea al arrancar el servidor.</td></tr>`}</tbody>
+        ${isAdmin ? `<td class="row nowrap"><button class="btn ghost small" data-bk-dl="${esc(x.name)}">Descargar</button><button class="btn ghost small" data-bk-test="${esc(x.name)}">Ensayar restauración</button><button class="btn ghost small danger-t" data-bk-restore="${esc(x.name)}">Restaurar</button></td>` : ""}</tr>`).join("") || `<tr><td colspan="5" class="hint">Aún no hay copias. La primera se crea al arrancar el servidor.</td></tr>`}</tbody>
     </table></div>
     ${metricsCard()}
     <div class="card mt14">
@@ -2563,6 +2568,24 @@ function legalCard() {
     <div class="span-2 row"><button class="btn">Guardar datos legales</button><a class="btn ghost" href="#legal" data-legal-doc="aviso">Ver Información legal</a></div>
     <p class="hint span-2">⚠ Los campos sobre ley, privacidad, cookies, responsabilidad y reembolsos deben confirmarse con un profesional de tu jurisdicción. Esta guía no es asesoría legal.</p>
   </form>`;
+}
+
+function operationsView() {
+  const data = ui.operationsData;
+  const maintenance = data?.maintenance || store.maintenance;
+  const timestamp = x => x ? new Date(x * 1000).toLocaleString("es") : "Sin reporte";
+  return `<section class="card"><h2>Centro de operaciones</h2><p>Mantenimiento y sesiones con reportes de sincronización. Solo Administrador.</p>
+    <button class="btn" data-act="operations-refresh">Actualizar centro</button>
+    <h3>${maintenance?.enabled ? "Mantenimiento activo" : "Mantenimiento no activo"}</h3>
+    <p>${esc(maintenance?.reason || "Sin motivo registrado")}</p>
+    <label>Motivo<input id="maintenanceReason" maxlength="300" placeholder="Preparar copia, restauración o vaciado"></label>
+    <button class="btn danger" data-act="maintenance-toggle" data-enabled="${maintenance?.enabled ? "false" : "true"}">${maintenance?.enabled ? "Finalizar mantenimiento" : "Activar mantenimiento"}</button>
+    <p class="hint">Bloquea escrituras operativas en el servidor y persiste tras reiniciarlo. No impide editar offline; coordina primero con los usuarios. Copias, ensayo y recuperación administrativa permanecen disponibles.</p>
+    <h3>Centro de dispositivos y sesiones</h3><p class="hint">Cada fila es una sesión, no necesariamente un equipo físico distinto. Versiones y pendientes son reportados por el cliente. Sin reporte reciente significa desconocido, no sincronizado. Actualiza para revisar.</p>
+    <div class="table-wrap"><table><thead><tr><th>Usuario / rol</th><th>Cliente</th><th>Versión de datos</th><th>Pendientes</th><th>Último reporte</th><th>Última actividad</th></tr></thead><tbody>${(data?.devices || []).map(d => {
+      const recent = d.reported_at && data.observedAt - d.reported_at < 90;
+      return `<tr><td>${esc(d.username)} · ${esc(d.role)}</td><td>${esc(d.client_version || "Cliente sin telemetría")}<small>${esc(d.ua || "")}</small></td><td>${esc(d.state_version ?? "Desconocida")}</td><td>${recent ? (d.pending ? "Sí (reportados)" : "No reportados") : "Desconocidos / reporte antiguo"}</td><td>${esc(timestamp(d.reported_at))}</td><td>${esc(timestamp(d.last_seen))}</td></tr>`;
+    }).join("") || `<tr><td colspan="6">Pulsa Actualizar centro para consultar las sesiones.</td></tr>`}</tbody></table></div></section>`;
 }
 
 function settingsView() {
@@ -4310,7 +4333,7 @@ function readFichaEditor() {
 
 /* ============================ RENDER ============================ */
 function page() {
-  const views = { finanzas: finanzasView, margins: marginsView, forecast: forecastView, monthly: monthlyView, verificar: verifyView, license: licenseManageView, pos: posView, customers: customersView, analytics: analyticsView, fichas: fichasView, inventory: inventoryView, warehouses: warehousesView, importValues: importValuesView, movements: movementsView, cuadre: cuadreView, weekly: weeklyView, reports: reportsView, history: historyView, finance: financeView, trash: trashView, users: usersView, audit: auditView, backup: backupView, settings: settingsView };
+  const views = { operations: operationsView, finanzas: finanzasView, margins: marginsView, forecast: forecastView, monthly: monthlyView, verificar: verifyView, license: licenseManageView, pos: posView, customers: customersView, analytics: analyticsView, fichas: fichasView, inventory: inventoryView, warehouses: warehousesView, importValues: importValuesView, movements: movementsView, cuadre: cuadreView, weekly: weeklyView, reports: reportsView, history: historyView, finance: financeView, trash: trashView, users: usersView, audit: auditView, backup: backupView, settings: settingsView };
   return (views[ui.route] || homeView)();
 }
 
@@ -4392,7 +4415,7 @@ function render() {
     if (el) { el.focus(); try { if (selStart != null) el.setSelectionRange(selStart, selEnd); } catch {} }
   }
   applyTips(app);
-  if (!ui.modal) mountCoach(role(), navTo);
+  if (!ui.modal) mountCoach(role(), navTo, ui.route);
   pinModalBars(app);
   if (ui._lastRoute !== ui.route) { ui._lastRoute = ui.route; animateCounters(app); $(".content")?.classList.add("enter"); }
   // W-09: al cerrar un diálogo, el foco vuelve a quien lo abrió.
@@ -5113,7 +5136,7 @@ function result(r, okMsg) { r?.error ? toast(r.error, "err") : toast(okMsg, "ok"
 function onClick(e) {
   if (ui.resetBusy) { e.preventDefault(); return; }
   const openerBefore = document.activeElement;
-  const t = e.target.closest("[data-rate-range],[data-rate-currency],[data-add-cart],[data-poscat],[data-cart-inc],[data-cart-dec],[data-act],[data-nav],[data-filter],[data-period],[data-edit-product],[data-toggle-user],[data-del-product],[data-quick-mov],[data-edit-mov],[data-del-mov],[data-restore-product],[data-purge-product],[data-restore-mov],[data-purge-mov],[data-edit-rate],[data-del-rate],[data-cdate],[data-wdate],[data-htab],[data-htab-go],[data-goto-cuadre],[data-edit-user],[data-reset2fa],[data-audit-tab],[data-kill-session],[data-bk-dl],[data-bk-restore],[data-wh-tab],[data-wh-kind],[data-wh-filter],[data-wh-use],[data-wh-edit],[data-wh-del],[data-wh-clear],[data-wh-tr],[data-wh-imp],[data-wh-entry],[data-wh-undo],[data-wh-export],[data-wh-pdf],[data-iv-wh],[data-iv-src],[data-iv-delrow],[data-iv-selonly],[data-iv-confirm],[data-send-wh],[data-lic-term],[data-lic-tab],[data-lic-tab-go],[data-lic-filter],[data-lic-msg],[data-lic-key],[data-lic-status],[data-lic-req-del],[data-cust-tab],[data-consent],[data-consent-open],[data-legal-doc],[data-edit-customer],[data-del-customer],[data-credit-for],[data-pay-credit],[data-del-credit],[data-ticket-mov],[data-ticket-last],[data-fc-order],[data-mg-hist],[data-theme-set]");
+  const t = e.target.closest("[data-rate-range],[data-rate-currency],[data-add-cart],[data-poscat],[data-cart-inc],[data-cart-dec],[data-act],[data-nav],[data-filter],[data-period],[data-edit-product],[data-toggle-user],[data-del-product],[data-quick-mov],[data-edit-mov],[data-del-mov],[data-restore-product],[data-purge-product],[data-restore-mov],[data-purge-mov],[data-edit-rate],[data-del-rate],[data-cdate],[data-wdate],[data-htab],[data-htab-go],[data-goto-cuadre],[data-edit-user],[data-reset2fa],[data-audit-tab],[data-kill-session],[data-bk-dl],[data-bk-test],[data-bk-restore],[data-wh-tab],[data-wh-kind],[data-wh-filter],[data-wh-use],[data-wh-edit],[data-wh-del],[data-wh-clear],[data-wh-tr],[data-wh-imp],[data-wh-entry],[data-wh-undo],[data-wh-export],[data-wh-pdf],[data-iv-wh],[data-iv-src],[data-iv-delrow],[data-iv-selonly],[data-iv-confirm],[data-send-wh],[data-lic-term],[data-lic-tab],[data-lic-tab-go],[data-lic-filter],[data-lic-msg],[data-lic-key],[data-lic-status],[data-lic-req-del],[data-cust-tab],[data-consent],[data-consent-open],[data-legal-doc],[data-edit-customer],[data-del-customer],[data-credit-for],[data-pay-credit],[data-del-credit],[data-ticket-mov],[data-ticket-last],[data-fc-order],[data-mg-hist],[data-theme-set]");
   if (!t) return;
   const d = t.dataset;
   const act = d.act;
@@ -5260,6 +5283,13 @@ function onClick(e) {
   else if (d.auditTab) { ui.auditTab = d.auditTab; ui.secLog = null; ui.prints = null; render(); }
   else if (d.killSession) api("/sessions/" + d.killSession, { method: "DELETE" }).then(() => { ui.sec.sessions = null; toast("Sesión cerrada", "ok"); });
   else if (d.bkDl) api("/backups/" + encodeURIComponent(d.bkDl)).then((r) => { if (r.error) return toast(r.error, "err"); download(d.bkDl.replace(".bak", ".json"), JSON.stringify(r, null, 2), "application/json"); });
+  else if (d.bkTest) {
+    t.disabled = true;
+    api("/backups/rehearse", { method: "POST", timeout: 120000, body: { name: d.bkTest } }).then(r => {
+      if (!r.ok) return toast(r.error || "No se pudo ensayar la copia.", "err");
+      modal("Restauración de ensayo completada", `<p>${esc(r.note)}</p><p>Integridad: ${esc(r.integrity)}</p><ul>${Object.entries(r.counts).map(([k,v]) => `<li>${esc(k)}: ${esc(v)}</li>`).join("")}</ul><p>Esto no restaura producción ni garantiza recuperación en otro dispositivo. Revisa los recuentos antes de decidir.</p><div class="row"><button type="button" class="btn" data-act="close-modal">Cerrar</button></div>`, "rehearsalResult"); render();
+    }).catch(() => toast("El ensayo no confirmó su resultado. Producción no se restaura con esta acción.", "err")).finally(() => { t.disabled = false; });
+  }
   else if (d.bkRestore) confirmModal(`¿Restaurar <b>${esc(d.bkRestore)}</b>? Los datos actuales se reemplazarán para todos los usuarios (antes se guarda una copia).`, () => api("/backups/" + encodeURIComponent(d.bkRestore), { method: "POST" }).then(async (r) => { if (r.error) return toast(r.error, "err"); await store.reload(); ui.backups = null; toast("Copia restaurada", "ok"); }));
   else if (act === "verify-clear") { ui.verifyResult = null; ui.verifyText = ""; render(); }
   else if (act === "verify-open") { ui.movDate = d.date || ""; navTo("movements"); }
@@ -5614,6 +5644,27 @@ function onClick(e) {
     if (sc && sc.scrollTo) sc.scrollTo({ top: 0, behavior: "smooth" });
     else if (sc) sc.scrollTop = 0;
     window.scrollTo?.({ top: 0, behavior: "smooth" });
+  }
+  else if (act === "favorite-toggle") {
+    if (!toggleFavorite(localStorage, store.state.session, routes, ui.route)) return toast("No se pudo guardar: máximo ocho favoritos o almacenamiento no disponible.", "err");
+    render();
+  }
+  else if (act === "operations-refresh") {
+    Promise.all([api("/operations/status"), api("/devices")]).then(([status, devices]) => {
+      if (!status.ok || !devices.ok) return toast(status.error || devices.error || "No se pudo consultar el centro.", "err");
+      ui.operationsData = { ...devices, maintenance: status.maintenance }; store.maintenance = status.maintenance; render();
+    }).catch(() => toast("No se pudo consultar el centro.", "err"));
+  }
+  else if (act === "maintenance-toggle") {
+    const reason = $("#maintenanceReason")?.value.trim();
+    if (!reason) return toast("Escribe el motivo.", "err");
+    const enabled = d.enabled === "true";
+    confirmModal(enabled ? "¿Pausar todas las escrituras operativas? Coordina antes con los usuarios." : "¿Reanudar las operaciones?", () => {
+      api("/operations/maintenance", { method: "POST", body: { enabled, reason } }).then(r => {
+        if (!r.ok) return toast(r.error, "err");
+        store.maintenance = r.maintenance; ui.operationsData = null; toast(enabled ? "Mantenimiento activado" : "Operaciones reanudadas", "ok"); render();
+      });
+    });
   }
   else if (act === "drawer") { if (innerWidth > 860) ui.railHidden = !ui.railHidden; else ui.drawer = !ui.drawer; render(); }
   else if (act === "clear-q") { ui.q = ""; ui.movLimit = 250; render(); $("#globalSearch")?.focus(); }

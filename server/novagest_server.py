@@ -692,6 +692,11 @@ def init_db():
     CREATE TABLE IF NOT EXISTS rate_hits(k TEXT PRIMARY KEY, hits TEXT);
     """)
     CON.commit()
+    CON.executescript("""
+    CREATE TABLE IF NOT EXISTS operation_control(id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL DEFAULT 0, reason TEXT DEFAULT '', updated_by TEXT DEFAULT '', updated_at INTEGER DEFAULT 0);
+    INSERT OR IGNORE INTO operation_control(id) VALUES(1);
+    CREATE TABLE IF NOT EXISTS device_reports(session_id TEXT PRIMARY KEY, client_version TEXT, state_version INTEGER, pending INTEGER, reported_at INTEGER);
+    """)
     financiero.init_db(CON)  # tablas fin_* del módulo económico-financiero
     migrar_auditoria()
     encadenar_auditoria()
@@ -1829,6 +1834,22 @@ class PayloadTooLarge(Exception):
 ROUTES = {}
 
 
+_OPERATIONS_LOCK = threading.RLock()
+
+
+def maintenance_blocks(method, path, user):
+    if method in ("GET", "HEAD"):
+        return False
+    control = q("SELECT enabled FROM operation_control WHERE id=1", one=True)
+    if not control or not control["enabled"]:
+        return False
+    if path in ("/api/login", "/api/logout", "/api/logout-all", "/api/devices/report"):
+        return False
+    if user and user["role"] == "ADMINISTRADOR" and (path in ("/api/operations/maintenance", "/api/project/reset", "/api/backups", "/api/backups/rehearse") or path == "/api/backups/:id"):
+        return False
+    return True
+
+
 def route(method, path, need=True, roles=None):
     def deco(fn):
         def wrap(h, ident):
@@ -1844,6 +1865,12 @@ def route(method, path, need=True, roles=None):
                     is_state_read = req_path == "/api/state" and h.command in ("GET", "HEAD")
                     if req_path not in TOTP_GRACE_PATHS and not is_state_read:
                         return h.err(403, "Tu rol (Administrador) exige activar la verificación en dos pasos. Hazlo en Ajustes → Seguridad.")
+            if method not in ("GET", "HEAD"):
+                # Drain in-flight API writes before enabling maintenance; avoid check/write races.
+                with _OPERATIONS_LOCK:
+                    if maintenance_blocks(method, path, u):
+                        return h.send_json(423, {"error": "Mantenimiento activo: no se admiten cambios. Conserva tus cambios pendientes y avisa al administrador.", "maintenance": True})
+                    return fn(h, u, ident)
             return fn(h, u, ident)
         ROUTES[(method, path)] = wrap
         return fn
@@ -2401,6 +2428,43 @@ def me(h, u, _):
     h.send_json(200, {"user": public_user(usr), "idleMinutes": IDLE // 60, "https": h.secure()})
 
 
+@route("GET", "/api/operations/status")
+def operations_status(h, u, _):
+    h.send_json(200, {"ok": True, "maintenance": dict(q("SELECT * FROM operation_control WHERE id=1", one=True))})
+
+
+@route("POST", "/api/operations/maintenance", roles={"ADMINISTRADOR"})
+def maintenance_set(h, u, _):
+    b = h.body()
+    if type(b.get("enabled")) is not bool or not isinstance(b.get("reason"), str) or not b["reason"].strip():
+        return h.err(400, "Indique estado y motivo del mantenimiento.")
+    reason = b["reason"].strip()[:300]
+    q("UPDATE operation_control SET enabled=?,reason=?,updated_by=?,updated_at=? WHERE id=1", (int(b["enabled"]), reason, u["username"], now()))
+    audit(u["username"], "MAINTENANCE", ("Activado: " if b["enabled"] else "Finalizado: ") + reason, h.ip())
+    operations_status(h, u, _)
+
+
+@route("POST", "/api/devices/report")
+def device_report(h, u, _):
+    b = h.body()
+    version, pending = b.get("stateVersion"), b.get("pending")
+    if type(version) is not int or version < 0 or type(pending) is not bool or not isinstance(b.get("clientVersion"), str):
+        return h.err(400, "Reporte de dispositivo inválido.")
+    q("DELETE FROM device_reports WHERE session_id NOT IN (SELECT id FROM sessions)")
+    q("INSERT OR REPLACE INTO device_reports VALUES(?,?,?,?,?)", (u["sid"], b["clientVersion"][:40], version, int(pending), now()))
+    h.send_json(200, {"ok": True})
+
+
+@route("GET", "/api/devices", roles={"ADMINISTRADOR"})
+def device_center(h, u, _):
+    rows = q("""SELECT s.id,s.last_seen,s.created,s.ua,u.username,u.role,
+        d.client_version,d.state_version,d.pending,d.reported_at
+        FROM sessions s JOIN users u ON u.id=s.user_id
+        LEFT JOIN device_reports d ON d.session_id=s.id
+        WHERE s.last_seen>? ORDER BY s.last_seen DESC""", (now() - IDLE,))
+    h.send_json(200, {"ok": True, "observedAt": now(), "devices": [dict(r) for r in rows]})
+
+
 @route("GET", "/api/sessions")
 def sessions(h, u, _):
     rows = q("SELECT id,created,last_seen,ip,ua FROM sessions WHERE user_id=? ORDER BY last_seen DESC", (u["user_id"],))
@@ -2557,7 +2621,7 @@ def _record_hash(rec):
     return hashlib.sha256(json.dumps(rec, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:20]  # SHA-256 (antes SHA-1, escáner 2026)
 
 
-def index_state_changes(state, ver, transactional=False):
+def index_state_changes(state, ver, transactional=False, connection=None):
     """Apunta qué registros cambiaron en esta versión del estado (S-03).
 
     Compara el estado recién guardado con el índice y anota, por sección y registro,
@@ -2568,7 +2632,7 @@ def index_state_changes(state, ver, transactional=False):
         return
     def query(sql, args=()):
         if transactional:
-            return CON.execute(sql, args).fetchall()
+            return (connection or CON).execute(sql, args).fetchall()
         return q(sql, args)
 
     with _lock:
@@ -3052,96 +3116,127 @@ def backups_download(h, u, name):
     h.send_json(200, data)
 
 
+def restore_into(cur, data, display_name):
+    row = cur.execute("SELECT version FROM app_state WHERE id=1").fetchone()
+    v = (row["version"] if row else 0) + 1
+    cur.execute("UPDATE app_state SET version=?, data=?, updated_at=?, updated_by=? WHERE id=1",
+                (v, json.dumps(data["state"], ensure_ascii=False) if data.get("state") else None,
+                 now(), display_name))
+    cur.execute("DELETE FROM state_records")
+    index_state_changes(data.get("state") or {}, v, transactional=True, connection=cur.connection)
+    cur.execute("DELETE FROM closed_days")
+    # Las sesiones no se restauran nunca: se invalidan todas tras recuperar datos.
+    cur.execute("DELETE FROM sessions")
+    if "users" in data:
+        cur.execute("DELETE FROM users")
+        for usr in data.get("users", []):
+            cur.execute("""INSERT INTO users
+                (id,username,display_name,email,role,active,pw_hash,question,answer_hash,totp_secret,totp_pending,
+                 totp_enabled,totp_last,recovery,created_at,last_login,pw_changed)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (usr.get("id"), usr["username"], usr.get("display_name", usr["username"]), usr.get("email", ""),
+                 usr.get("role", "ALMACENERO"), usr.get("active", 1), usr.get("pw_hash", ""), usr.get("question", ""),
+                 usr.get("answer_hash", ""), usr.get("totp_secret"), usr.get("totp_pending"), usr.get("totp_enabled", 0),
+                 usr.get("totp_last", 0), usr.get("recovery", "[]"), usr.get("created_at"), usr.get("last_login"), usr.get("pw_changed")))
+    cur.executemany("INSERT INTO closed_days(date,closed_by,closed_at,note,snapshot) VALUES(?,?,?,?,?)",
+        [(c["date"], c["closed_by"], c["closed_at"], c.get("note"), c.get("snapshot"))
+         for c in data.get("closedDays", [])])
+    # Esquema vigente. Acepta nombres de backups antiguos y falla toda la
+    # restauración (rollback) si una fila contiene datos incompatibles.
+    for lic in data.get("licenses", []):
+        key = lic.get("key") or lic.get("token")
+        if not key:
+            continue
+        cur.execute("""INSERT OR IGNORE INTO licenses
+            (id,key,client_name,product,type,issued_at,expires_at,max_users,max_devices,features,active,created_by,created_at,last_verified,metadata)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (lic.get("id"), key, lic.get("client_name", ""), lic.get("product", LICENSE_PRODUCT),
+             lic.get("type", "FULL"), lic.get("issued_at"), lic.get("expires_at"),
+             lic.get("max_users", 10), lic.get("max_devices", 5), lic.get("features", '["*"]'),
+             int(lic.get("active", lic.get("status", "active") not in (0, False, "inactive", "revoked"))),
+             lic.get("created_by"), lic.get("created_at"), lic.get("last_verified"), lic.get("metadata")))
+    for act in data.get("licenseActivations", []):
+        license_key = act.get("license_key")
+        license_id = act.get("license_id")
+        if not license_key and license_id is not None:
+            licrow = cur.execute("SELECT key FROM licenses WHERE id=?", (license_id,)).fetchone()
+            license_key = licrow["key"] if licrow else None
+        cur.execute("""INSERT OR IGNORE INTO license_activations
+            (id,license_key,license_id,device_id,device_info,ip,activated_at,last_seen,active)
+            VALUES(?,?,?,?,?,?,?,?,?)""",
+            (act.get("id"), license_key, license_id, act.get("device_id"), act.get("device_info"),
+             act.get("ip", ""), act.get("activated_at"), act.get("last_seen"), int(act.get("active", 1))))
+
+    # Backups recientes llevan el módulo financiero completo. Los backups
+    # anteriores carecen de estas claves: en ese caso se preservan las fin_* actuales.
+    if "finAccounts" in data:
+        # La restauración reemplaza los datos financieros y elimina primero dependencias FK.
+        for sql in ("DELETE FROM fin_lineas", "DELETE FROM fin_asientos", "DELETE FROM fin_presupuestos",
+                    "DELETE FROM fin_recurrentes", "DELETE FROM fin_centros", "DELETE FROM fin_cuentas",
+                    "DELETE FROM fin_metricas", "DELETE FROM fin_qr"):
+            cur.execute(sql)
+        cur.executemany("INSERT INTO fin_cuentas(id,codigo,nombre,naturaleza,saldo_normal,padre,corriente,tipo_costo,elemento_ncif,flujo_categoria,activa) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            [(r["id"], r["codigo"], r["nombre"], r["naturaleza"], r["saldo_normal"], r.get("padre"), r.get("corriente", 0), r.get("tipo_costo"), r.get("elemento_ncif"), r.get("flujo_categoria", r.get("grupo_niif")), r.get("activa", 1)) for r in data["finAccounts"]])
+        cur.executemany("INSERT INTO fin_centros(id,codigo,nombre,responsable,activa) VALUES(?,?,?,?,?)",
+            [(r["id"], r["codigo"], r["nombre"], r.get("responsable", ""), r.get("activa", 1)) for r in data.get("finCenters", [])])
+        cur.executemany("INSERT INTO fin_asientos(id,fecha,descripcion,referencia,origen,origen_ref,moneda,tasa_cambio,reversado_por,reversa_a,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            [(r["id"], r["fecha"], r.get("descripcion", ""), r.get("referencia", ""), r.get("origen", "MANUAL"), r.get("origen_ref"), r.get("moneda", r.get("moneda_orig", "USD")), r.get("tasa_cambio", 1.0), r.get("reversado_por"), r.get("reversa_a"), r.get("created_at"), r.get("created_by")) for r in data.get("finEntries", [])])
+        cur.executemany("INSERT INTO fin_lineas(id,asiento_id,cuenta_id,centro_id,debe,haber) VALUES(?,?,?,?,?,?)",
+            [(r["id"], r["asiento_id"], r["cuenta_id"], r.get("centro_id"), r.get("debe", 0), r.get("haber", 0)) for r in data.get("finLines", [])])
+        cur.executemany("INSERT INTO fin_metricas(periodo,visitantes,registros,compras,clientes_nuevos,usuarios_activos,gasto_marketing,costo_infra,mrr) VALUES(?,?,?,?,?,?,?,?,?)",
+            [(r["periodo"], r.get("visitantes", 0), r.get("registros", 0), r.get("compras", 0), r.get("clientes_nuevos", 0), r.get("usuarios_activos", 0), r.get("gasto_marketing", 0), r.get("costo_infra", 0), r.get("mrr", 0)) for r in data.get("finMetrics", [])])
+        cur.executemany("INSERT INTO fin_qr(id,titular,banco,cuenta,moneda,referencia) VALUES(?,?,?,?,?,?)",
+            [(r["id"], r.get("titular", ""), r.get("banco", ""), r.get("cuenta", ""), r.get("moneda", "USD"), r.get("referencia", "")) for r in data.get("finQr", [])])
+        cur.executemany("INSERT INTO fin_recurrentes(id,nombre,categoria,monto,moneda,frecuencia,cuenta_id,centro_id,almacen,comprobante,inicio,fin,proximo,activo,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [(r["id"], r["nombre"], r.get("categoria", ""), r["monto"], r.get("moneda", "USD"), r["frecuencia"], r.get("cuenta_id"), r.get("centro_id"), r.get("almacen", ""), r.get("comprobante", ""), r["inicio"], r.get("fin", ""), r["proximo"], r.get("activo", 1), r.get("created_at")) for r in data.get("finRecurring", [])])
+        cur.executemany("INSERT INTO fin_presupuestos(id,tipo_periodo,periodo,cuenta_id,centro_id,monto,moneda) VALUES(?,?,?,?,?,?,?)",
+            [(r["id"], r["tipo_periodo"], r["periodo"], r["cuenta_id"], r.get("centro_id"), r["monto"], r.get("moneda", "USD")) for r in data.get("finBudgets", [])])
+        if "finProfile" in data and data["finProfile"]:
+            cur.execute("DELETE FROM fin_perfil")
+            filas_perfil = data["finProfile"] if isinstance(data["finProfile"], list) else [{"id": 1, "data": json.dumps(data["finProfile"], ensure_ascii=False)}]
+            cur.executemany(
+                "INSERT INTO fin_perfil(id,data) VALUES(?,?)",
+                [(int(r.get("id", 1)), r["data"] if isinstance(r.get("data"), str) else json.dumps(r, ensure_ascii=False)) for r in filas_perfil],
+            )
+    return v
+
+
+@route("POST", "/api/backups/rehearse", roles={"ADMINISTRADOR"})
+def backups_rehearse(h, u, _):
+    b = h.body()
+    if not isinstance(b.get("name"), str):
+        return h.err(400, "Seleccione una copia.")
+    data = read_backup(b["name"])
+    # Anonymous in-memory SQLite clone: never changes the live database or sessions.
+    scratch = sqlite3.connect(":memory:")
+    scratch.row_factory = sqlite3.Row
+    try:
+        with _lock:
+            CON.backup(scratch)
+        scratch.execute("PRAGMA foreign_keys=ON")
+        scratch.execute("BEGIN IMMEDIATE")
+        version = restore_into(scratch.cursor(), data, u["display_name"])
+        if scratch.execute("PRAGMA integrity_check").fetchone()[0] != "ok" or scratch.execute("PRAGMA foreign_key_check").fetchall():
+            raise ValueError("La copia no supera las comprobaciones de integridad o referencias.")
+        scratch.commit()
+        state = json.loads(scratch.execute("SELECT data FROM app_state WHERE id=1").fetchone()[0] or '{}')
+        counts = {k: len(state.get(k) or []) for k in ("products", "movements", "customers", "cuadres")}
+        counts["users"] = scratch.execute("SELECT count(*) FROM users").fetchone()[0]
+    except (ValueError, KeyError, TypeError, sqlite3.Error):
+        return h.err(400, "La restauración de ensayo falló. No se modificaron los datos operativos.")
+    finally:
+        scratch.close()
+    audit(u["username"], "BACKUP_REHEARSAL", b["name"], h.ip())
+    h.send_json(200, {"ok": True, "counts": counts, "integrity": "ok", "note": "Restaurada en SQLite temporal; producción sin cambios, salvo este registro de auditoría."})
+
+
 @route("POST", "/api/backups/:id", roles={"ADMINISTRADOR"})
 def backups_restore(h, u, name):
     data = read_backup(name)
     make_backup("pre-restore", u["username"])
 
-    def restaurar(cur):
-        row = cur.execute("SELECT version FROM app_state WHERE id=1").fetchone()
-        v = (row["version"] if row else 0) + 1
-        cur.execute("UPDATE app_state SET version=?, data=?, updated_at=?, updated_by=? WHERE id=1",
-                    (v, json.dumps(data["state"], ensure_ascii=False) if data.get("state") else None,
-                     now(), u["display_name"]))
-        cur.execute("DELETE FROM state_records")
-        index_state_changes(data.get("state") or {}, v, transactional=True)
-        cur.execute("DELETE FROM closed_days")
-        # Las sesiones no se restauran nunca: se invalidan todas tras recuperar datos.
-        cur.execute("DELETE FROM sessions")
-        if "users" in data:
-            cur.execute("DELETE FROM users")
-            for usr in data.get("users", []):
-                cur.execute("""INSERT INTO users
-                    (id,username,display_name,email,role,active,pw_hash,question,answer_hash,totp_secret,totp_pending,
-                     totp_enabled,totp_last,recovery,created_at,last_login,pw_changed)
-                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                    (usr.get("id"), usr["username"], usr.get("display_name", usr["username"]), usr.get("email", ""),
-                     usr.get("role", "ALMACENERO"), usr.get("active", 1), usr.get("pw_hash", ""), usr.get("question", ""),
-                     usr.get("answer_hash", ""), usr.get("totp_secret"), usr.get("totp_pending"), usr.get("totp_enabled", 0),
-                     usr.get("totp_last", 0), usr.get("recovery", "[]"), usr.get("created_at"), usr.get("last_login"), usr.get("pw_changed")))
-        cur.executemany("INSERT INTO closed_days(date,closed_by,closed_at,note,snapshot) VALUES(?,?,?,?,?)",
-            [(c["date"], c["closed_by"], c["closed_at"], c.get("note"), c.get("snapshot"))
-             for c in data.get("closedDays", [])])
-        # Esquema vigente. Acepta nombres de backups antiguos y falla toda la
-        # restauración (rollback) si una fila contiene datos incompatibles.
-        for lic in data.get("licenses", []):
-            key = lic.get("key") or lic.get("token")
-            if not key:
-                continue
-            cur.execute("""INSERT OR IGNORE INTO licenses
-                (id,key,client_name,product,type,issued_at,expires_at,max_users,max_devices,features,active,created_by,created_at,last_verified,metadata)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (lic.get("id"), key, lic.get("client_name", ""), lic.get("product", LICENSE_PRODUCT),
-                 lic.get("type", "FULL"), lic.get("issued_at"), lic.get("expires_at"),
-                 lic.get("max_users", 10), lic.get("max_devices", 5), lic.get("features", '["*"]'),
-                 int(lic.get("active", lic.get("status", "active") not in (0, False, "inactive", "revoked"))),
-                 lic.get("created_by"), lic.get("created_at"), lic.get("last_verified"), lic.get("metadata")))
-        for act in data.get("licenseActivations", []):
-            license_key = act.get("license_key")
-            license_id = act.get("license_id")
-            if not license_key and license_id is not None:
-                licrow = cur.execute("SELECT key FROM licenses WHERE id=?", (license_id,)).fetchone()
-                license_key = licrow["key"] if licrow else None
-            cur.execute("""INSERT OR IGNORE INTO license_activations
-                (id,license_key,license_id,device_id,device_info,ip,activated_at,last_seen,active)
-                VALUES(?,?,?,?,?,?,?,?,?)""",
-                (act.get("id"), license_key, license_id, act.get("device_id"), act.get("device_info"),
-                 act.get("ip", ""), act.get("activated_at"), act.get("last_seen"), int(act.get("active", 1))))
 
-        # Backups recientes llevan el módulo financiero completo. Los backups
-        # anteriores carecen de estas claves: en ese caso se preservan las fin_* actuales.
-        if "finAccounts" in data:
-            # La restauración reemplaza los datos financieros y elimina primero dependencias FK.
-            for sql in ("DELETE FROM fin_lineas", "DELETE FROM fin_asientos", "DELETE FROM fin_presupuestos",
-                        "DELETE FROM fin_recurrentes", "DELETE FROM fin_centros", "DELETE FROM fin_cuentas",
-                        "DELETE FROM fin_metricas", "DELETE FROM fin_qr"):
-                cur.execute(sql)
-            cur.executemany("INSERT INTO fin_cuentas(id,codigo,nombre,naturaleza,saldo_normal,padre,corriente,tipo_costo,elemento_ncif,flujo_categoria,activa) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                [(r["id"], r["codigo"], r["nombre"], r["naturaleza"], r["saldo_normal"], r.get("padre"), r.get("corriente", 0), r.get("tipo_costo"), r.get("elemento_ncif"), r.get("flujo_categoria", r.get("grupo_niif")), r.get("activa", 1)) for r in data["finAccounts"]])
-            cur.executemany("INSERT INTO fin_centros(id,codigo,nombre,responsable,activa) VALUES(?,?,?,?,?)",
-                [(r["id"], r["codigo"], r["nombre"], r.get("responsable", ""), r.get("activa", 1)) for r in data.get("finCenters", [])])
-            cur.executemany("INSERT INTO fin_asientos(id,fecha,descripcion,referencia,origen,origen_ref,moneda,tasa_cambio,reversado_por,reversa_a,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-                [(r["id"], r["fecha"], r.get("descripcion", ""), r.get("referencia", ""), r.get("origen", "MANUAL"), r.get("origen_ref"), r.get("moneda", r.get("moneda_orig", "USD")), r.get("tasa_cambio", 1.0), r.get("reversado_por"), r.get("reversa_a"), r.get("created_at"), r.get("created_by")) for r in data.get("finEntries", [])])
-            cur.executemany("INSERT INTO fin_lineas(id,asiento_id,cuenta_id,centro_id,debe,haber) VALUES(?,?,?,?,?,?)",
-                [(r["id"], r["asiento_id"], r["cuenta_id"], r.get("centro_id"), r.get("debe", 0), r.get("haber", 0)) for r in data.get("finLines", [])])
-            cur.executemany("INSERT INTO fin_metricas(periodo,visitantes,registros,compras,clientes_nuevos,usuarios_activos,gasto_marketing,costo_infra,mrr) VALUES(?,?,?,?,?,?,?,?,?)",
-                [(r["periodo"], r.get("visitantes", 0), r.get("registros", 0), r.get("compras", 0), r.get("clientes_nuevos", 0), r.get("usuarios_activos", 0), r.get("gasto_marketing", 0), r.get("costo_infra", 0), r.get("mrr", 0)) for r in data.get("finMetrics", [])])
-            cur.executemany("INSERT INTO fin_qr(id,titular,banco,cuenta,moneda,referencia) VALUES(?,?,?,?,?,?)",
-                [(r["id"], r.get("titular", ""), r.get("banco", ""), r.get("cuenta", ""), r.get("moneda", "USD"), r.get("referencia", "")) for r in data.get("finQr", [])])
-            cur.executemany("INSERT INTO fin_recurrentes(id,nombre,categoria,monto,moneda,frecuencia,cuenta_id,centro_id,almacen,comprobante,inicio,fin,proximo,activo,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                [(r["id"], r["nombre"], r.get("categoria", ""), r["monto"], r.get("moneda", "USD"), r["frecuencia"], r.get("cuenta_id"), r.get("centro_id"), r.get("almacen", ""), r.get("comprobante", ""), r["inicio"], r.get("fin", ""), r["proximo"], r.get("activo", 1), r.get("created_at")) for r in data.get("finRecurring", [])])
-            cur.executemany("INSERT INTO fin_presupuestos(id,tipo_periodo,periodo,cuenta_id,centro_id,monto,moneda) VALUES(?,?,?,?,?,?,?)",
-                [(r["id"], r["tipo_periodo"], r["periodo"], r["cuenta_id"], r.get("centro_id"), r["monto"], r.get("moneda", "USD")) for r in data.get("finBudgets", [])])
-            if "finProfile" in data and data["finProfile"]:
-                cur.execute("DELETE FROM fin_perfil")
-                filas_perfil = data["finProfile"] if isinstance(data["finProfile"], list) else [{"id": 1, "data": json.dumps(data["finProfile"], ensure_ascii=False)}]
-                cur.executemany(
-                    "INSERT INTO fin_perfil(id,data) VALUES(?,?)",
-                    [(int(r.get("id", 1)), r["data"] if isinstance(r.get("data"), str) else json.dumps(r, ensure_ascii=False)) for r in filas_perfil],
-                )
-        return v
-
-    v = financial_transaction(restaurar)
+    v = financial_transaction(lambda cur: restore_into(cur, data, u["display_name"]))
     audit(u["username"], "BACKUP_RESTORE", name, h.ip())
     h.send_json(200, {"ok": True, "version": v})
 

@@ -607,6 +607,11 @@ class Store {
   }
 
   async flush() {
+    if (this.maintenance?.enabled) {
+      if (this.dirty) writePending(localStorage, this.shared());
+      this.setSync("error");
+      return false;
+    }
     if (this.clearConflictPending) {
       this.onNotice("Hay cambios anteriores a una limpieza que requieren revisión. No se pueden guardar automáticamente; contacte al administrador antes de continuar.", "error");
       return false;
@@ -640,6 +645,15 @@ class Store {
       if (this._offNote) return false;
       this._offNote = true;
       this.onNotice("Sin conexión: los cambios se guardan en este equipo y se subirán al reconectar.", "error");
+      return false;
+    }
+    if (r.status === 423 && r.maintenance) {
+      this.dirty = true;
+      writePending(localStorage, this.shared());
+      this.maintenance = { enabled: 1, reason: r.error };
+      this.setSync("error");
+      this.onNotice(r.error, "error");
+      this.emit(false);
       return false;
     }
     if (r.status === 409) { await this.resolveConflict(); return false; }
@@ -780,6 +794,14 @@ class Store {
 
   async poll() {
     if (!this.state.session || this.saving) return;
+    const operations = await api("/operations/status");
+    if (operations.ok) {
+      const changed = JSON.stringify(this.maintenance) !== JSON.stringify(operations.maintenance);
+      this.maintenance = operations.maintenance;
+      if (changed) this.emit(false);
+    }
+    await api("/devices/report", { method: "POST", body: { clientVersion: "Web 1.1.0 / shell v73", stateVersion: this.version, pending: !!(this.dirty || this.clearConflictPending) } });
+    if (this.maintenance?.enabled) return;
     if (this.dirty) { this.flush(); return; }   // reintento automático tras quedarse sin conexión
     const r = await api("/state/version");
     if (r.status === 200 && (r.version !== this.version || r.closed !== this.closedDays.length)) {

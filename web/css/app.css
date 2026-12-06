@@ -1328,3 +1328,7 @@ body:has(.modal-back) .ng-coach { display: none; }
 @media (prefers-reduced-transparency:reduce), (forced-colors:active) {
   .glass-rail { backdrop-filter:none; background:var(--surface); }
 }
+
+/* Highlight only: the tutor never clicks or submits the target. */
+.coach-target { outline:3px solid var(--primary) !important; outline-offset:5px; box-shadow:0 0 0 8px color-mix(in srgb, var(--primary) 16%, transparent); scroll-margin:100px; }
+@media (forced-colors:active) { .coach-target { outline-color:Highlight !important; } }

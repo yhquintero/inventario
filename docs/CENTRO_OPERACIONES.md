@@ -1,0 +1,101 @@
+# Centro de operaciones, ensayo y ayuda contextual
+
+## Qué incorpora esta entrega
+
+| Función | Acceso | Ubicación |
+|---|---|---|
+| Mantenimiento persistente | Administrador | Menú → Centro de operaciones |
+| Centro de dispositivos/sesiones | Administrador | Centro de operaciones → Actualizar centro |
+| Favoritos personales | Cualquier usuario, dentro de sus permisos | ☆/★ en la barra superior |
+| Restauración de ensayo | Administrador | Copias → Ensayar restauración |
+| Tutor contextual | Según permisos de la tarea | Tutor → guía → Mostrar sección / Señalar paso |
+
+## 1. Mantenimiento
+
+Indicar un motivo y confirmar **Activar mantenimiento**. El servidor espera a que terminen
+las mutaciones API en curso antes de aceptar la activación. Mientras permanece activo,
+rechaza las escrituras operativas con HTTP 423, incluso las de administradores. El estado
+se conserva en SQLite tras un reinicio; no caduca automáticamente.
+
+Se permiten lectura, entrada/salida de sesión y reportes de dispositivos. El Administrador
+puede crear copias, ensayarlas, restaurarlas, vaciar el proyecto y finalizar mantenimiento.
+Las demás operaciones quedan bloqueadas, incluidas las contables. Esto no pausa tareas
+internas de respaldo ni impide editar archivos de la BD por herramientas externas.
+La coordinación de mutaciones es por proceso; el servidor actual es de proceso único.
+
+**Procedimiento recomendado:**
+
+1. Avisar a todos los usuarios, especialmente quienes trabajen offline.
+2. Guardar/sincronizar cambios y consultar el centro de dispositivos.
+3. Tratar los reportes desconocidos o antiguos como pendientes de revisión, no como seguros.
+4. Activar mantenimiento con un motivo y crear/descargar una copia.
+5. Ensayar la restauración; revisar recuentos y advertencias.
+6. Realizar la operación administrativa elegida. El vaciado conserva su contraseña + TOTP.
+7. Finalizar mantenimiento explícitamente y comprobar las sesiones y la sincronización.
+
+La Web conserva sus cambios rechazados en la cola local y pausa reintentos hasta conocer
+el fin del mantenimiento. Android conserva Room ante un rechazo de mantenimiento y
+no debe recargar sobre ese trabajo. Los clientes antiguos siguen sujetos al bloqueo del
+servidor, pero deben actualizarse para disponer del tratamiento específico de pendientes.
+Este modo no bloquea físicamente la edición offline: la coordinación humana es necesaria.
+
+## 2. Dispositivos y sesiones
+
+La tabla corresponde a **sesiones activas**, no a un inventario físico de equipos. Un mismo
+navegador puede tener varias sesiones. Web y Android actualizados reportan periódicamente
+su versión, versión de datos y si detectan cambios pendientes. Son datos declarados por
+clientes, no pruebas independientes de integridad ni señales de autorización.
+
+La tabla distingue la última actividad del servidor de la fecha del reporte. Después de
+90 segundos sin reporte se muestra «Desconocidos / reporte antiguo». Clientes antiguos o
+sin conectividad no pueden informar sus cambios locales. No se afirma que estén limpios.
+Los reportes no contienen productos, importes, contraseñas o tokens. Solo Administrador
+puede ver el conjunto de sesiones; las API existentes de sesiones personales no cambian.
+Los reportes huérfanos se eliminan al recibir nuevos reportes. La tabla se actualiza mediante
+el botón, sin prometer seguimiento instantáneo.
+
+## 3. Favoritos por usuario
+
+La estrella guarda/quita la sección actual; el lateral muestra hasta ocho accesos favoritos.
+Se almacenan por identificador de usuario en `localStorage` de ese origen y navegador.
+No se sincronizan entre dispositivos. Se filtran contra las rutas actuales y permisos cada
+vez que se muestran, incluidos los cambios de rol. Una preferencia nunca concede acceso a
+una API. Los datos corruptos o el almacenamiento bloqueado no deben romper la navegación.
+
+## 4. Restauración de ensayo
+
+**Ensayar restauración** descifra la copia y la restaura sobre una clonación SQLite temporal
+en memoria, reutilizando la misma función de restauración que producción y una conexión
+explícita para el índice de cambios. Se ejecutan `integrity_check` y `foreign_key_check`.
+La conexión temporal se cierra tanto al completar como al fallar. El resultado muestra
+recuentos; no devuelve hashes de contraseña ni el contenido completo de la copia.
+
+No cambia datos operativos ni sesiones de producción. Sí registra el ensayo satisfactorio
+en la auditoría de seguridad. Una copia inválida no se restaura en producción. El ensayo
+**no ejecuta automáticamente una restauración real**, ni prueba recuperación en otro sistema,
+compatibilidad de otra versión, disponibilidad futura de claves, enlaces externos o rendimiento.
+La clonación consume memoria proporcional a la BD; programar ensayos en horario de baja carga.
+Las mutaciones API esperan durante el ensayo para evitar carreras; las lecturas siguen disponibles.
+
+## 5. Tutor contextual
+
+Cada guía permite navegar a su sección, señalar un paso, avanzar, retroceder y pausar.
+El elemento correspondiente recibe un contorno visible y se desplaza al área visible;
+no se pulsa, no se cambia su valor ni se envía ningún formulario. La explicación permanece
+escrita y se puede escuchar con las voces locales ya disponibles.
+
+Si un elemento no existe, el tutor informa y mantiene la instrucción escrita. Algunas guías
+señalan una región (por ejemplo el cockpit financiero) en vez de un campo concreto. Cerrar,
+pausar, buscar otra guía o cambiar de contexto retira el resaltado. No hay progresión ni
+acciones automáticas, micrófono o proveedor externo de IA. El progreso no se persiste.
+
+## Verificación y pendientes
+
+Pruebas locales añadidas: permisos de mantenimiento/dispositivos/ensayo; bloqueo de escrituras;
+reporte de pendientes; ensayo válido e inválido; invariancia de datos/sesiones originales;
+restauración real en una BD desechable; favoritos por cuenta y cambio de rol; resaltado sin clics.
+Se mantienen pruebas de permisos, copias, finanzas, tutor, precaché y accesibilidad estática.
+
+Pendientes: compilación/CI Android, pruebas instrumentadas de reintento en Room y revisión
+manual en Edge, móvil, teclado y lector de pantalla. Ninguna base real del propietario se
+ha vaciado o restaurado para validar esta entrega.

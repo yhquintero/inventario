@@ -1,0 +1,65 @@
+"""Operational controls tested only against an isolated database."""
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+from unittest.mock import patch
+
+with tempfile.TemporaryDirectory(prefix='ng-operations-') as tmp:
+    os.environ.update(DATA_DIR=tmp, NOVAGEST_DEMO_USERS='1', REQUIRE_ADMIN_TOTP='0')
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'server'))
+    import novagest_server as s
+    s.init_db()
+    admin = dict(s.q("SELECT * FROM users WHERE role='ADMINISTRADOR' LIMIT 1", one=True))
+    s.q("INSERT INTO sessions(id,token_hash,user_id,created,last_seen,ip,ua) VALUES(?,?,?,?,?,?,?)", ('test-session','test-hash',admin['id'],s.now(),s.now(),'127.0.0.1','test-client'))
+    state = {'products':[{'id':'one','name':'Sample'}], 'movements':[], 'warehouses':[], 'settings':{}}
+    s.q('UPDATE app_state SET data=?,version=3 WHERE id=1', (json.dumps(state),))
+    user = {**admin, 'sid':'test-session', 'user_id':admin['id']}
+    class H:
+        def __init__(self, method, path, payload, role):
+            self.command, self.path, self.payload, self.role = method, path, payload, role
+        def auth(self): return {**user, 'role':self.role}
+        def body(self, **kw): return self.payload
+        def err(self, code, message): self.status, self.result = code, {'error':message}
+        def send_json(self, code, result, **kw): self.status, self.result = code, result
+        def ip(self): return '127.0.0.1'
+    def call(method, path, payload=None, role='ADMINISTRADOR'):
+        h = H(method,path,payload or {},role)
+        s.ROUTES[(method,path)](h,'')
+        return h
+    assert call('POST','/api/operations/maintenance', {'enabled':True,'reason':'test'}, 'JEFE').status == 403
+    assert call('POST','/api/operations/maintenance', {'enabled':True,'reason':'test'}).status == 200
+    assert s.q('SELECT enabled FROM operation_control WHERE id=1', one=True)['enabled'] == 1
+    assert call('PUT','/api/state', {'version':3,'state':state}).status == 423
+    assert call('PUT','/api/state', {'version':3,'state':state}, 'VENDEDOR').status == 423
+    assert not s.maintenance_blocks('GET','/api/state',user)
+    assert s.maintenance_blocks('POST','/api/fin/asientos',user)
+    assert not s.maintenance_blocks('POST','/api/backups/rehearse',user)
+    assert call('POST','/api/devices/report', {'clientVersion':'Web test','stateVersion':3,'pending':True}).status == 200
+    assert call('GET','/api/devices', role='JEFE').status == 403
+    devices = call('GET','/api/devices').result['devices']
+    assert devices[0]['pending'] == 1 and devices[0]['client_version'] == 'Web test'
+    backup = s.make_backup('rehearsal-test',admin['username'])
+    def snapshot():
+        return {t:[dict(r) for r in s.q('SELECT * FROM ' + t)] for t in ('app_state','users','sessions','state_records','fin_cuentas','fin_asientos')}
+    before = snapshot()
+    result = call('POST','/api/backups/rehearse', {'name':backup})
+    assert result.status == 200, result.result
+    assert result.result['counts']['products'] == 1
+    assert snapshot() == before, 'The rehearsal changed production data'
+    with patch.object(s, 'read_backup', return_value={'state':state,'users':[{'invalid':True}]}):
+        assert call('POST','/api/backups/rehearse', {'name':backup}).status == 400
+    assert snapshot() == before
+    assert call('POST','/api/backups/rehearse', {'name':backup}, 'JEFE').status == 403
+    assert call('POST','/api/operations/maintenance', {'enabled':False,'reason':'finished'}).status == 200
+    assert not s.maintenance_blocks('PUT','/api/state',user)
+    # Exercise the same extracted restore path on this disposable DB, not production.
+    s.q('UPDATE app_state SET data=? WHERE id=1', (json.dumps({'products':[]}),))
+    restore = H('POST','/api/backups/' + backup,{},'ADMINISTRADOR')
+    s.ROUTES[('POST','/api/backups/:id')](restore,backup)
+    assert restore.status == 200, restore.result
+    assert json.loads(s.q('SELECT data FROM app_state WHERE id=1',one=True)['data']) == state
+    assert s.q('SELECT count(*) n FROM sessions',one=True)['n'] == 0
+    s.CON.close()
+print('OK — maintenance, authorization, device reporting and isolated restore rehearsal.')

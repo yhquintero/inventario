@@ -15,11 +15,33 @@ export function lessonsFor(role, query = '') {
   const words = normalize(query).trim().split(/\s+/).filter(Boolean);
   return LESSONS.filter(l => can(role, l.perm) && words.every(w => normalize(l.title + ' ' + l.words).includes(w)));
 }
-let host;
+export const GUIDE_TARGETS = {
+  pos: ['#posWh', '.content [data-add-cart]', '#posPayment'],
+  inventory: ['.content .toolbar', '#whSel', '.content table'],
+  cuadre: ['#cuadreDate', '#cuadreForm', '#cuadreForm'],
+  finanzas: ['#fin-root', '#fin-root', '#fin-root'],
+  backup: ['.content', '[data-act="srv-backup"]', '[data-bk-test]'],
+  users: ['.content table', '.content table', '[data-nav="settings"]'],
+};
+let host, highlighted, pendingGuide;
+export function stopHighlight() {
+  highlighted?.classList.remove('coach-target'); highlighted = null;
+}
+export function highlightStep(id, step, root = document) {
+  stopHighlight();
+  const selector = GUIDE_TARGETS[id]?.[step];
+  const target = selector ? root.querySelector(selector) : null;
+  if (!target || target.closest('[hidden]') || target.disabled) return false;
+  target.classList.add('coach-target');
+  target.scrollIntoView?.({ block: 'center', behavior: 'auto' });
+  highlighted = target;
+  return true;
+}
 export function clearCoach() {
+  stopHighlight();
   if (host) { window.speechSynthesis?.cancel(); host.remove(); host = null; }
 }
-export function mountCoach(role, navigate) {
+export function mountCoach(role, navigate, currentRoute = null) {
   clearCoach();
   if (!role) return;
   host = document.createElement('details');
@@ -43,15 +65,27 @@ export function mountCoach(role, navigate) {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'btn small'; b.textContent = text; b.onclick = action; return b;
   };
   function show(l) {
+    stopHighlight();
     window.speechSynthesis?.cancel();
     lesson.replaceChildren();
     const title = document.createElement('h3'); title.textContent = l.title;
     const list = document.createElement('ol');
     l.steps.forEach(text => { const li = document.createElement('li'); li.textContent = text; list.append(li); });
+    const guided = document.createElement('div');
+    const guideStatus = document.createElement('p'); guideStatus.setAttribute('role', 'status');
+    let step = 0;
+    function point(index) {
+      if (!can(role, l.perm)) return;
+      step = Math.max(0, Math.min(l.steps.length - 1, index));
+      if (currentRoute !== l.id) { pendingGuide = {id:l.id, step}; navigate(l.id); return; }
+      const found = highlightStep(l.id, step);
+      guideStatus.textContent = `Paso ${step + 1} de ${l.steps.length}: ${l.steps[step]}${found ? '' : ' El elemento no está disponible; sigue la explicación escrita.'}`;
+    }
+    guided.append(button('Señalar paso', () => point(step)), button('Anterior', () => point(step - 1)), button('Siguiente', () => point(step + 1)), button('Pausar guía', () => { stopHighlight(); window.speechSynthesis?.cancel(); guideStatus.textContent = 'Guía pausada. No se realizó ninguna operación.'; }), guideStatus);
     const status = document.createElement('p');
     status.textContent = 'Voz opcional: solo voces locales en español; si no están disponibles, usa el texto.';
-    lesson.append(title, list,
-      button('Mostrar sección →', () => { if (can(role, l.perm)) navigate(l.id); }),
+    lesson.append(title, list, guided,
+      button('Mostrar sección →', () => { if (can(role, l.perm)) { pendingGuide = { id: l.id, step: 0 }; navigate(l.id); } }),
       button('Escuchar', () => {
         const synth = window.speechSynthesis;
         const voice = synth?.getVoices().find(v => v.localService && /^es(?:-|$)/i.test(v.lang));
@@ -62,15 +96,20 @@ export function mountCoach(role, navigate) {
         speech.onerror = () => { status.textContent = 'No se pudo reproducir la voz. Sigue la guía escrita.'; };
         synth.speak(speech);
       }), button('Detener voz', () => window.speechSynthesis?.cancel()), status);
+    if (pendingGuide?.id === l.id && currentRoute === l.id) { const requested = pendingGuide.step; pendingGuide = null; point(requested); }
   }
   function search() {
+    stopHighlight();
     window.speechSynthesis?.cancel(); lesson.replaceChildren(); results.replaceChildren();
     const matches = lessonsFor(role, input.value);
     if (!matches.length) results.textContent = 'No encuentro una guía para esa consulta y tus permisos. Prueba otra palabra o consulta al administrador.';
     matches.forEach(l => results.append(button(l.title, () => show(l))));
   }
   input.addEventListener('input', search);
-  host.addEventListener('toggle', () => { if (!host?.open) window.speechSynthesis?.cancel(); });
-  host.addEventListener('keydown', e => { if (e.key === 'Escape') { host.open = false; window.speechSynthesis?.cancel(); summary.focus(); } });
+  host.addEventListener('toggle', () => { if (!host?.open) { window.speechSynthesis?.cancel(); stopHighlight(); } });
+  host.addEventListener('keydown', e => { if (e.key === 'Escape') { host.open = false; stopHighlight(); window.speechSynthesis?.cancel(); summary.focus(); } });
   panel.append(intro, label, results, lesson); host.append(panel); document.body.append(host); search();
+  const pending = lessonsFor(role).find(l => l.id === pendingGuide?.id);
+  if (pending && currentRoute === pending.id) { host.open = true; show(pending); }
+  else pendingGuide = null;
 }
