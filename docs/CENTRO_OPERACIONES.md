@@ -99,3 +99,10 @@ Se mantienen pruebas de permisos, copias, finanzas, tutor, precaché y accesibil
 Pendientes: compilación/CI Android, pruebas instrumentadas de reintento en Room y revisión
 manual en Edge, móvil, teclado y lector de pantalla. Ninguna base real del propietario se
 ha vaciado o restaurado para validar esta entrega.
+
+
+## Controles ampliados
+
+Vaciado y restauración requieren ahora doble aprobación de Administradores distintos.
+La lista de preparación, historial de salud y firma de paquetes se documentan en
+[Actualización segura y catálogo](ACTUALIZACION_SEGURA_Y_CATALOGO.md).

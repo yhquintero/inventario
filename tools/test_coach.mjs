@@ -26,7 +26,7 @@ click('Escuchar'); assert.equal(spoken, 0);
 window.speechSynthesis.getVoices = () => [{ localService: true, lang: 'es-ES' }];
 click('Escuchar'); assert.equal(spoken, 1);
 const input = document.querySelector('input'); input.value = '<img src=x onerror=alert(1)>';
-input.dispatchEvent(new window.Event('input')); assert.equal(document.querySelectorAll('img').length, 0);
+input.dispatchEvent(new window.Event('input')); assert.equal(document.querySelectorAll('img').length, 1); assert.equal(document.querySelector('img').getAttribute('src'), './public/tutor-orbit.svg'); assert.equal(document.querySelectorAll('[onerror]').length, 0);
 assert.match(document.body.textContent, /No encuentro/);
 clearCoach(); assert.equal(document.body.children.length, 0); assert.ok(cancelled > 0);
 mountCoach('VENDEDOR', () => {}); assert.ok(!document.body.textContent.includes('Proteger una copia'));

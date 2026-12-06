@@ -695,6 +695,9 @@ def init_db():
     CON.executescript("""
     CREATE TABLE IF NOT EXISTS operation_control(id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL DEFAULT 0, reason TEXT DEFAULT '', updated_by TEXT DEFAULT '', updated_at INTEGER DEFAULT 0);
     INSERT OR IGNORE INTO operation_control(id) VALUES(1);
+    CREATE TABLE IF NOT EXISTS critical_requests(id TEXT PRIMARY KEY, kind TEXT NOT NULL, target TEXT NOT NULL, label TEXT NOT NULL, requester TEXT NOT NULL, approver TEXT, expires INTEGER NOT NULL, consumed INTEGER DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS rehearsal_results(name TEXT PRIMARY KEY, digest TEXT NOT NULL, tested_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS health_events(id INTEGER PRIMARY KEY, code TEXT NOT NULL, active INTEGER NOT NULL, observed_at INTEGER NOT NULL, message TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS device_reports(session_id TEXT PRIMARY KEY, client_version TEXT, state_version INTEGER, pending INTEGER, reported_at INTEGER);
     """)
     financiero.init_db(CON)  # tablas fin_* del módulo económico-financiero
@@ -990,6 +993,14 @@ def backup_loop():
                 make_backup("auto")
         except Exception as e:
             print("backup error:", e, flush=True)
+            try:
+                audit("sistema", "BACKUP_FAILED", "Falló la copia automática; revise disco y permisos.")
+            except Exception:
+                print("No se pudo registrar el fallo de copia.", flush=True)
+        try:
+            sample_health_events()
+        except Exception:
+            print("No se pudo registrar la muestra de salud.", flush=True)
         time.sleep(600)
 
 
@@ -1451,7 +1462,7 @@ def migrate_state():
         # Migración de Cuba (168): una sola vez por base. Las bases que ya traían los
         # 11 de Pinar del Río conservan esos almacenes y solo reciben los 157 que faltan.
         done = q("SELECT 1 FROM schema_migrations WHERE name=?", (CUBA_MIGRATION,), one=True)
-        created = add_cuba_municipalities(st) if not done else []
+        created = add_cuba_municipalities(st) if not done and not st.get("resetEpoch") else []
         changed = changed or bool(created)
         try:
             CON.execute("BEGIN IMMEDIATE")
@@ -1845,7 +1856,7 @@ def maintenance_blocks(method, path, user):
         return False
     if path in ("/api/login", "/api/logout", "/api/logout-all", "/api/devices/report"):
         return False
-    if user and user["role"] == "ADMINISTRADOR" and (path in ("/api/operations/maintenance", "/api/project/reset", "/api/backups", "/api/backups/rehearse") or path == "/api/backups/:id"):
+    if user and user["role"] == "ADMINISTRADOR" and (path in ("/api/operations/maintenance", "/api/operations/requests", "/api/operations/approve", "/api/operations/checklist", "/api/project/reset", "/api/backups", "/api/backups/rehearse") or path == "/api/backups/:id"):
         return False
     return True
 
@@ -2311,6 +2322,7 @@ def health(h, u, _):
     q("SELECT 1", one=True)  # confirma que la conexión SQLite básica responde
     latencia = round((time.perf_counter() - t0) * 1000, 2)
     respuesta = {"ok": True, "app": "NovaGest", "version": APP_VERSION, "https": h.secure(),
+                 "capabilities": ["reset-preview", "reset-totp", "operations", "rehearsal", "critical-approvals"],
                  "instanceId": SERVER_INSTANCE_ID, "time": now(), "salud": {"estado": "ok", "uptimeSegundos": int(time.time() - STARTED_AT),
                                              "latenciaMs": latencia}}
     sesion = h.auth()
@@ -2426,6 +2438,103 @@ def logout_all(h, u, _):
 def me(h, u, _):
     usr = q("SELECT * FROM users WHERE id=?", (u["user_id"],), one=True)
     h.send_json(200, {"user": public_user(usr), "idleMinutes": IDLE // 60, "https": h.secure()})
+
+
+def backup_digest(data):
+    return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def require_critical_approval(request_id, kind, target, username):
+    row = q("SELECT * FROM critical_requests WHERE id=?", (str(request_id or ""),), one=True)
+    if not row or row["kind"] != kind or row["target"] != target or row["requester"] != username or row["consumed"] or row["expires"] <= now() or not row["approver"] or row["approver"] == username:
+        raise ValueError("Se requiere una solicitud aprobada por otro Administrador, vigente y para estos datos exactos.")
+    approver = q("SELECT 1 FROM users WHERE username=? AND role='ADMINISTRADOR' AND active=1", (row["approver"],), one=True)
+    if not approver:
+        raise ValueError("El aprobador ya no es un Administrador activo.")
+
+
+@route("GET", "/api/operations/requests", roles={"ADMINISTRADOR"})
+def critical_list(h, u, _):
+    rows = q("SELECT id,kind,label,requester,approver,expires,consumed FROM critical_requests WHERE expires>? AND consumed=0 ORDER BY expires DESC LIMIT 100", (now(),))
+    h.send_json(200, {"ok": True, "requests": [dict(r) for r in rows]})
+
+
+@route("POST", "/api/operations/requests", roles={"ADMINISTRADOR"})
+def critical_request(h, u, _):
+    b = h.body()
+    if b.get("kind") == "reset":
+        target, label = reset_preview()["previewId"], "Vaciar datos operativos del proyecto"
+    elif b.get("kind") == "restore" and isinstance(b.get("name"), str):
+        target, label = backup_digest(read_backup(b["name"])), b["name"]
+    else:
+        return h.err(400, "Operación inválida.")
+    existing = q("SELECT id FROM critical_requests WHERE requester=? AND kind=? AND target=? AND consumed=0 AND expires>?", (u["username"], b["kind"], target, now()), one=True)
+    if existing:
+        return h.send_json(200, {"ok": True, "requestId": existing["id"]})
+    ident = secrets.token_hex(16)
+    q("INSERT INTO critical_requests(id,kind,target,label,requester,expires) VALUES(?,?,?,?,?,?)", (ident, b["kind"], target, label, u["username"], now()+1800))
+    audit(u["username"], "CRITICAL_REQUEST", ident + " · " + label, h.ip())
+    h.send_json(200, {"ok": True, "requestId": ident})
+
+
+@route("POST", "/api/operations/approve", roles={"ADMINISTRADOR"})
+def critical_approve(h, u, _):
+    b = h.body()
+    row = q("SELECT * FROM critical_requests WHERE id=?", (str(b.get("id", "")),), one=True)
+    if not row or row["requester"] == u["username"] or row["consumed"] or row["expires"] <= now():
+        return h.err(403, "Debe aprobar otro Administrador; la solicitud debe estar vigente y sin ejecutar.")
+    q("UPDATE critical_requests SET approver=? WHERE id=?", (u["username"], row["id"]))
+    audit(u["username"], "CRITICAL_APPROVE", row["id"], h.ip())
+    h.send_json(200, {"ok": True})
+
+
+def preparation_checklist():
+    backup = backup_health()
+    recent = backup["haceHoras"] is not None and backup["haceHoras"] <= 24
+    rehearsal = False
+    if backup["ultima"]:
+        tested = q("SELECT * FROM rehearsal_results WHERE name=?", (backup["ultima"],), one=True)
+        try:
+            rehearsal = bool(tested and tested["digest"] == backup_digest(read_backup(backup["ultima"])))
+        except Exception:
+            # An unreadable/corrupt encrypted copy is not a successful rehearsal.
+            pass
+    rows = q("SELECT d.pending,d.reported_at FROM sessions s LEFT JOIN device_reports d ON d.session_id=s.id WHERE s.last_seen>?", (now()-IDLE,))
+    unknown = sum(1 for r in rows if not r["reported_at"] or now()-r["reported_at"] > 90)
+    pending = sum(1 for r in rows if r["pending"])
+    return {"backupRecent": recent, "backupName": backup["ultima"], "rehearsed": rehearsal,
+            "unknownSessions": unknown, "pendingSessions": pending,
+            "ready": recent and rehearsal and unknown == 0 and pending == 0,
+            "note": "Lista orientativa: los equipos sin sesión o desconectados requieren confirmación humana."}
+
+
+def sample_health_events():
+    backup, disk = backup_health(), disk_health()
+    warnings = {"backup": (backup["haceHoras"] is None or backup["haceHoras"] > 24, "Sin copia local reciente (24 horas)."),
+                "disk": (disk["librePct"] < 10, "Disco con menos de 10% libre."),
+                "sync": (bool(q("SELECT 1 FROM device_reports d JOIN sessions s ON s.id=d.session_id WHERE d.pending=1 AND d.reported_at>? LIMIT 1", (now()-90,), one=True)), "Clientes reportan cambios pendientes de sincronización.")}
+    last_backup = q("SELECT action FROM audit WHERE action IN ('BACKUP_FAILED','BACKUP_UNREADABLE','BACKUP_VERIFIED') ORDER BY id DESC LIMIT 1", one=True)
+    warnings["backup_failed"] = (bool(last_backup and last_backup["action"] != "BACKUP_VERIFIED"), "La última verificación o creación automática de copia falló.")
+    cert = tls_ecc.inspect_tls_cert(CERT) if CERT else {}
+    if CERT:
+        try:
+            expires = dt.datetime.fromisoformat(cert["expiraIso"])
+            soon = (expires - dt.datetime.now(dt.timezone.utc)).total_seconds() < 30*86400
+        except (KeyError, ValueError, TypeError):
+            soon = True
+        warnings["tls"] = (soon, "Certificado HTTPS local no inspeccionable o con menos de 30 días de validez.")
+    with _lock:
+        for code, (active, message) in warnings.items():
+            last = q("SELECT active FROM health_events WHERE code=? ORDER BY id DESC LIMIT 1", (code,), one=True)
+            if not last or bool(last["active"]) != active:
+                q("INSERT INTO health_events(code,active,observed_at,message) VALUES(?,?,?,?)", (code, int(active), now(), message))
+        q("DELETE FROM health_events WHERE id NOT IN (SELECT id FROM health_events ORDER BY id DESC LIMIT 500)")
+    return [dict(r) for r in q("SELECT * FROM health_events ORDER BY id DESC LIMIT 100")]
+
+
+@route("GET", "/api/operations/checklist", roles={"ADMINISTRADOR"})
+def operations_checklist(h, u, _):
+    h.send_json(200, {"ok": True, "checklist": preparation_checklist(), "events": sample_health_events(), "observedAt": now(), "tlsScope": "Solo certificado local; el proxy externo se supervisa por separado."})
 
 
 @route("GET", "/api/operations/status")
@@ -2873,6 +2982,10 @@ def reset_project(h, u, _):
         preview = reset_preview()
         if b.get("previewId") != preview["previewId"] or b["version"] != preview["version"]:
             return h.err(409, "La vista previa cambió. Ábrala de nuevo antes de confirmar.")
+        try:
+            require_critical_approval(b.get("approvalId"), "reset", preview["previewId"], u["username"])
+        except ValueError as exc:
+            return h.err(403, str(exc))
         q("UPDATE users SET totp_last=? WHERE id=?", (step, usr["id"]))
         q("DELETE FROM fails WHERE k=?", (key,))
     expected = b["version"]
@@ -2903,6 +3016,7 @@ def reset_project(h, u, _):
             if not row or row["version"] != expected or any([dict(r) for r in CON.execute("SELECT * FROM " + table)] != snapshot[key] for key, table in tables.items()):
                 CON.rollback()
                 return h.err(409, "Los datos cambiaron después de la copia; no se borró nada.")
+            require_critical_approval(b.get("approvalId"), "reset", preview["previewId"], u["username"])
             version = expected + DELTA_KEEP + 1  # fuerza descarga completa a clientes atrasados
             CON.execute("UPDATE app_state SET version=?,data=?,updated_at=?,updated_by=? WHERE id=1",
                         (version, json.dumps(clean, ensure_ascii=False), now(), u["display_name"]))
@@ -2910,6 +3024,7 @@ def reset_project(h, u, _):
                 CON.execute("DELETE FROM " + table)
             index_state_changes(clean, version, transactional=True)
             CON.execute("DELETE FROM sessions")
+            CON.execute("UPDATE critical_requests SET consumed=1 WHERE id=?", (b["approvalId"],))
             last = CON.execute("SELECT hash FROM audit ORDER BY id DESC LIMIT 1").fetchone()
             prev = (last["hash"] if last else "") or ""
             ts, ip, text = now(), h.ip(), "Vaciado operativo; copia previa: " + backup
@@ -3226,6 +3341,7 @@ def backups_rehearse(h, u, _):
         return h.err(400, "La restauración de ensayo falló. No se modificaron los datos operativos.")
     finally:
         scratch.close()
+    q("INSERT OR REPLACE INTO rehearsal_results VALUES(?,?,?)", (b["name"], backup_digest(data), now()))
     audit(u["username"], "BACKUP_REHEARSAL", b["name"], h.ip())
     h.send_json(200, {"ok": True, "counts": counts, "integrity": "ok", "note": "Restaurada en SQLite temporal; producción sin cambios, salvo este registro de auditoría."})
 
@@ -3233,10 +3349,20 @@ def backups_rehearse(h, u, _):
 @route("POST", "/api/backups/:id", roles={"ADMINISTRADOR"})
 def backups_restore(h, u, name):
     data = read_backup(name)
+    b = h.body()
+    try:
+        require_critical_approval(b.get("approvalId"), "restore", backup_digest(data), u["username"])
+    except ValueError as exc:
+        return h.err(403, str(exc))
     make_backup("pre-restore", u["username"])
 
 
-    v = financial_transaction(lambda cur: restore_into(cur, data, u["display_name"]))
+    def authorized_restore(cur):
+        require_critical_approval(b.get("approvalId"), "restore", backup_digest(data), u["username"])
+        v = restore_into(cur, data, u["display_name"])
+        cur.execute("UPDATE critical_requests SET consumed=1 WHERE id=?", (b["approvalId"],))
+        return v
+    v = financial_transaction(authorized_restore)
     audit(u["username"], "BACKUP_RESTORE", name, h.ip())
     h.send_json(200, {"ok": True, "version": v})
 

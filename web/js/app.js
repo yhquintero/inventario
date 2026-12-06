@@ -1337,7 +1337,7 @@ function reorderModalMarkup() {
         return `<tr><td><strong>${esc(f.product.name)}</strong></td><td class="mono r">${qty(f.sold)}</td><td class="mono r">${f.perDay}</td><td class="mono r">${qty(f.product.stockActual)}</td><td>${esc(alcanza)}</td><td class="mono r"><b>${qty(f.suggested)}</b></td><td><span class="tag ${tono}">${texto}</span>${f.sold === 0 ? `<small class="hint"> · Sin ventas recientes</small>` : ""}</td></tr>`;
       }).join("") || `<tr><td colspan="7" class="empty">No hay productos que reponer dentro de la cobertura configurada.</td></tr>`}</tbody>
     </table></div>
-    <footer class="row reorder-actions"><button class="btn" data-act="reorder-go">Ir al inventario</button><button class="btn ghost" data-act="close-modal">Cerrar</button></footer>
+    <footer class="row reorder-actions"><button class="btn" data-act="reorder-go">Ir al inventario</button><button class="btn ghost" data-act="alerts-silence">No avisar más hoy</button><button class="btn ghost" data-act="close-modal">Cerrar</button></footer>
   </section></div>`;
 }
 
@@ -2581,6 +2581,11 @@ function operationsView() {
     <label>Motivo<input id="maintenanceReason" maxlength="300" placeholder="Preparar copia, restauración o vaciado"></label>
     <button class="btn danger" data-act="maintenance-toggle" data-enabled="${maintenance?.enabled ? "false" : "true"}">${maintenance?.enabled ? "Finalizar mantenimiento" : "Activar mantenimiento"}</button>
     <p class="hint">Bloquea escrituras operativas en el servidor y persiste tras reiniciarlo. No impide editar offline; coordina primero con los usuarios. Copias, ensayo y recuperación administrativa permanecen disponibles.</p>
+    <h3>Preparación y salud</h3>
+    ${data?.checklist ? `<ul><li>Copia de menos de 24 horas: ${data.checklist.backupRecent ? "Sí" : "NO"}</li><li>Última copia ensayada, con misma huella: ${data.checklist.rehearsed ? "Sí" : "NO"}</li><li>Sesiones con pendientes: ${data.checklist.pendingSessions}; sin reporte reciente: ${data.checklist.unknownSessions}</li></ul><p class="hint">${esc(data.checklist.note)}</p>` : `<p>Actualiza el centro para revisar la preparación antes de operar.</p>`}
+    <details><summary>Historial persistente de alertas de salud</summary><p class="hint">Se toma una muestra cada diez minutos mientras el servidor está activo y al actualizar este centro. No envía notificaciones externas. Solo se inspecciona HTTPS local, no el certificado del proxy.</p>${(data?.events || []).map(event => `<p>${esc(timestamp(event.observed_at))} · ${event.active ? "⚠ Activa" : "✓ Sin alerta"} · ${esc(event.message)}</p>`).join("")}</details>
+    <h3>Doble aprobación de operaciones críticas</h3><p class="hint">Solicita desde Inventario o Copias. Otro Administrador debe aprobar aquí en 30 minutos. La aprobación solo sirve una vez y para los datos revisados. Con una sola cuenta administrativa no se pueden ejecutar estas operaciones.</p>
+    ${(data?.requests || []).map(request => `<div class="card"><p><b>${esc(request.label)}</b> · solicita ${esc(request.requester)} · vence ${esc(timestamp(request.expires))}</p><code>${esc(request.id)}</code><p>${request.approver ? `Aprobada por ${esc(request.approver)}` : "Pendiente de aprobación"}</p>${request.requester !== store.state.session?.username && !request.approver ? `<button class="btn" data-act="critical-approve" data-id="${esc(request.id)}">Revisado: aprobar solicitud</button>` : ""}</div>`).join("")}
     <h3>Centro de dispositivos y sesiones</h3><p class="hint">Cada fila es una sesión, no necesariamente un equipo físico distinto. Versiones y pendientes son reportados por el cliente. Sin reporte reciente significa desconocido, no sincronizado. Actualiza para revisar.</p>
     <div class="table-wrap"><table><thead><tr><th>Usuario / rol</th><th>Cliente</th><th>Versión de datos</th><th>Pendientes</th><th>Último reporte</th><th>Última actividad</th></tr></thead><tbody>${(data?.devices || []).map(d => {
       const recent = d.reported_at && data.observedAt - d.reported_at < 90;
@@ -3385,8 +3390,8 @@ const fmtVal = (v) => (v === null || v === undefined || v === "" ? "—" : esc(S
 
 /** Provincia de un almacén según su ubicación («MUNICIPIO, Provincia»); «Otros» si no es municipal. */
 function provinceOfWarehouse(w) {
-  const prov = warehouseProvince(w?.location);
-  return CUBA_PROVINCES.includes(prov) ? prov : "Otros almacenes";
+  const raw = w?.province || warehouseProvince(w?.location) || w?.location || "";
+  return CUBA_PROVINCES.find(province => normName(province) === normName(raw)) || "Otros almacenes";
 }
 /** Opciones de almacén agrupadas por provincia (168 municipios caben en un <select> plano, pero agrupados se encuentran). */
 function warehouseOptions(selectedId, { withUnits = false } = {}) {
@@ -3399,7 +3404,7 @@ function warehouseOptions(selectedId, { withUnits = false } = {}) {
   }
   const order = [...CUBA_PROVINCES, "Otros almacenes"];
   return order.filter((prov) => groups.has(prov)).map((prov) =>
-    `<optgroup label="${esc(prov)}">${groups.get(prov).map((x) =>
+    `<optgroup label="${esc(prov)}">${groups.get(prov).sort((a,b) => a.name.localeCompare(b.name, "es")).map((x) =>
       `<option value="${x.id}" ${x.id === selectedId ? "selected" : ""}>${esc(x.name)}${withUnits ? ` · ${qty(store.warehouseStats(x).unidades)} uds` : ""}</option>`).join("")}</optgroup>`
   ).join("");
 }
@@ -3565,7 +3570,7 @@ function warehousesView() {
         ${ui.whProvince ? `<span class="hint">Mostrando ${visibleStats.length} de ${whs.length} almacenes · <button class="btn ghost small" data-act="wh-province-clear">Ver todas</button></span>` : `<span class="hint">168 municipios de Cuba agrupados por provincia: filtra para no recorrerlos todos.</span>`}
       </div>
     </div>
-    <div class="wh-grid mt14">${visibleStats.map(({ w, s }) => warehouseCard(w, s, active)).join("") || `<div class="card empty">Todavía no hay almacenes. Crea el primero para empezar.</div>`}</div>`}`;
+    ${provincesPresent.filter(province => !ui.whProvince || ui.whProvince === province).map(province => `<section class="mt14"><h2>${esc(province)}</h2><div class="wh-grid">${visibleStats.filter(({w}) => provinceOfWarehouse(w) === province).sort((a,b) => a.w.name.localeCompare(b.w.name, "es")).map(({w,s}) => warehouseCard(w,s,active)).join("")}</div></section>`).join("") || `<div class="card empty">Todavía no hay almacenes. Crea el primero para empezar.</div>`}`}`;
 }
 
 /* ---------------------------- modales de almacén ---------------------------- */
@@ -3758,8 +3763,13 @@ function importValuesView() {
   const destCard = `
     <div class="card">
       <div class="card-h"><span class="k">1 · ¿A qué almacén entran los valores?</span><span class="tag mov">${esc(w.code || "")}</span></div>
-      <div class="chips">
-        ${whs.map((x) => `<button class="chip ${x.id === w.id ? "on" : ""}" data-iv-wh="${x.id}">🏬 ${esc(x.name)}</button>`).join("")}
+      <p class="hint">Destino seleccionado: <b>${esc(w.name)}</b> · ${esc(provinceOfWarehouse(w))}. Abre una provincia para elegir otro almacén.</p>
+      <div class="province-directory">
+        ${[...CUBA_PROVINCES, "Otros almacenes"].map(province => {
+          const group = whs.filter(x => provinceOfWarehouse(x) === province).sort((a,b) => a.name.localeCompare(b.name, "es"));
+          if (!group.length) return "";
+          return `<details class="province-group" ${provinceOfWarehouse(w) === province ? "open" : ""}><summary>${esc(province)} <span class="pill">${group.length}</span></summary><div class="chips">${group.map(x => `<button class="chip ${x.id === w.id ? "on" : ""}" aria-pressed="${x.id === w.id}" data-iv-wh="${esc(x.id)}">🏬 ${esc(x.name)}</button>`).join("")}</div></details>`;
+        }).join("")}
       </div>
       <div class="wh-stats mt12">
         <div><span>Ítems ahora</span><b>${s.items}</b></div>
@@ -5290,7 +5300,12 @@ function onClick(e) {
       modal("Restauración de ensayo completada", `<p>${esc(r.note)}</p><p>Integridad: ${esc(r.integrity)}</p><ul>${Object.entries(r.counts).map(([k,v]) => `<li>${esc(k)}: ${esc(v)}</li>`).join("")}</ul><p>Esto no restaura producción ni garantiza recuperación en otro dispositivo. Revisa los recuentos antes de decidir.</p><div class="row"><button type="button" class="btn" data-act="close-modal">Cerrar</button></div>`, "rehearsalResult"); render();
     }).catch(() => toast("El ensayo no confirmó su resultado. Producción no se restaura con esta acción.", "err")).finally(() => { t.disabled = false; });
   }
-  else if (d.bkRestore) confirmModal(`¿Restaurar <b>${esc(d.bkRestore)}</b>? Los datos actuales se reemplazarán para todos los usuarios (antes se guarda una copia).`, () => api("/backups/" + encodeURIComponent(d.bkRestore), { method: "POST" }).then(async (r) => { if (r.error) return toast(r.error, "err"); await store.reload(); ui.backups = null; toast("Copia restaurada", "ok"); }));
+  else if (d.bkRestore) {
+    api("/operations/requests", { method:"POST", body:{kind:"restore", name:d.bkRestore} }).then(request => {
+      if (!request.ok) return toast(request.error, "err");
+      confirmModal(`Solicitud <b>${esc(request.requestId)}</b> para restaurar <b>${esc(d.bkRestore)}</b>. Otro Administrador debe aprobarla en Centro de operaciones. Vuelve a pulsar Restaurar después de la aprobación. Los datos actuales se reemplazarán para todos y se cerrarán las sesiones. ¿Ejecutar ahora con aprobación?`, () => api("/backups/" + encodeURIComponent(d.bkRestore), { method: "POST", body:{approvalId:request.requestId} }).then(async (r) => { if (r.error) return toast(r.error, "err"); await store.reload(); ui.backups = null; toast("Copia restaurada", "ok"); }));
+    });
+  }
   else if (act === "verify-clear") { ui.verifyResult = null; ui.verifyText = ""; render(); }
   else if (act === "verify-open") { ui.movDate = d.date || ""; navTo("movements"); }
   else if (act === "fc-copy") {
@@ -5650,10 +5665,20 @@ function onClick(e) {
     render();
   }
   else if (act === "operations-refresh") {
-    Promise.all([api("/operations/status"), api("/devices")]).then(([status, devices]) => {
-      if (!status.ok || !devices.ok) return toast(status.error || devices.error || "No se pudo consultar el centro.", "err");
-      ui.operationsData = { ...devices, maintenance: status.maintenance }; store.maintenance = status.maintenance; render();
+    Promise.all([api("/operations/status"), api("/devices"), api("/operations/checklist"), api("/operations/requests")]).then(([status, devices, safety, approvals]) => {
+      if (!status.ok || !devices.ok || !safety.ok || !approvals.ok) return toast(status.error || devices.error || safety.error || approvals.error || "No se pudo consultar el centro.", "err");
+      ui.operationsData = { ...devices, ...safety, requests: approvals.requests, maintenance: status.maintenance }; store.maintenance = status.maintenance; render();
     }).catch(() => toast("No se pudo consultar el centro.", "err"));
+  }
+  else if (act === "critical-approve") {
+    confirmModal("¿Confirmas que revisaste la solicitud? Autoriza a otro Administrador a ejecutar esa operación crítica una sola vez.", () => api("/operations/approve", { method:"POST", body:{id:d.id} }).then(r => { toast(r.ok ? "Solicitud aprobada. El solicitante puede continuar." : r.error, r.ok ? "ok" : "err"); ui.operationsData = null; render(); }));
+  }
+  else if (act === "reset-request") {
+    api("/operations/requests", {method:"POST", body:{kind:"reset"}}).then(r => {
+      if (!r.ok) return toast(r.status === 404 ? "El servidor no admite aprobaciones. Actualiza la carpeta completa, reinicia el servidor y recarga la Web." : r.error, "err");
+      const input = $("#resetApproval"); if (input) input.value = r.requestId;
+      toast("Solicitud creada. Otro Administrador debe aprobarla en Centro de operaciones.", "ok", false);
+    });
   }
   else if (act === "maintenance-toggle") {
     const reason = $("#maintenanceReason")?.value.trim();
@@ -5721,17 +5746,22 @@ function onClick(e) {
     if (!allowed("WAREHOUSE_CLEAR")) return;
     if (store.dirty || store.saving || store.sync !== "ok") return toast("Espera a que todos los cambios estén guardados antes de revisar el vaciado.", "err");
     api("/project/reset-preview").then(preview => {
-      if (!preview.ok) return toast(preview.error || "No se pudo revisar el proyecto.", "err");
+      if (!preview.ok) {
+        if (preview.status === 404) {
+          modal("La Web y el servidor no están actualizados juntos", `<p>El servidor no reconoce la vista previa del vaciado. No se ha borrado ningún dato.</p><ol><li>Actualiza la carpeta completa de NovaGest, no solo web/.</li><li>Detén el servidor en el Panel de Control y vuelve a iniciarlo desde esa carpeta.</li><li>Comprueba que solo haya un servidor escuchando en el puerto 8443.</li><li>Recarga la Web y vuelve a abrir la vista previa.</li></ol><p>No elimines manualmente la base ni borres el almacenamiento del navegador: podrías perder cambios pendientes.</p><div class="row"><button type="button" class="btn" data-act="close-modal">Entendido</button></div>`, "serverUpgradeHelp"); render(); return;
+        }
+        return toast(preview.error || "No se pudo revisar el proyecto.", "err");
+      }
       ui.resetPreview = { version: preview.version, previewId: preview.previewId };
       const resetLabels = { products:"Productos", movements:"Movimientos", cuadres:"Cuadres", rates:"Tasas", priceHistory:"Historial de precios", warehouses:"Almacenes", warehouseEntries:"Entradas", customers:"Clientes", credits:"Créditos", fichas:"Fichas", ipvControls:"Controles IPV", surveys:"Encuestas", weekly:"Resúmenes semanales", audit:"Historial operativo", closedDays:"Cierres", finEntries:"Asientos", finLines:"Líneas contables", finMetrics:"Métricas", finRecurring:"Gastos recurrentes", finBudgets:"Presupuestos" };
-    modal("Vaciar datos del proyecto", `<p>Se eliminarán productos, almacenes, movimientos, clientes, créditos, tasas, historiales, cuadres, fichas y operaciones financieras. Se conservan usuarios, licencias, configuración, catálogo contable y auditoría de seguridad. Se crea una copia previa verificada y se cierran todas las sesiones.</p><p>Los dispositivos con cambios offline deberán revisarlos: no se fusionarán automáticamente.</p><div class="table-wrap"><table><thead><tr><th>Datos que se vaciarán</th><th>Cantidad</th></tr></thead><tbody>${Object.entries(preview.counts).map(([key, count]) => `<tr><td>${esc(resetLabels[key] || key)}</td><td>${esc(count)}</td></tr>`).join("")}</tbody></table></div><label>Contraseña actual<input id="resetPassword" type="password" autocomplete="current-password" required></label><label>Código 2FA de seis dígitos<input id="resetCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label><p class="hint">Es obligatorio tener 2FA activado. Si acabas de entrar con un código, espera al siguiente.</p><label>Escribe VACIAR PROYECTO<input id="resetConfirmation" autocomplete="off"></label><div class="row mt14"><button type="button" class="btn danger" data-act="project-reset-confirm">Crear copia y vaciar</button><button type="button" class="btn ghost" data-act="close-modal">Cancelar</button></div>`, "resetProjectForm"); render();
+    modal("Vaciar datos del proyecto", `<p>Se eliminarán productos, almacenes, movimientos, clientes, créditos, tasas, historiales, cuadres, fichas y operaciones financieras. Se conservan usuarios, licencias, configuración, catálogo contable y auditoría de seguridad. Se crea una copia previa verificada y se cierran todas las sesiones.</p><p>Los dispositivos con cambios offline deberán revisarlos: no se fusionarán automáticamente.</p><div class="table-wrap"><table><thead><tr><th>Datos que se vaciarán</th><th>Cantidad</th></tr></thead><tbody>${Object.entries(preview.counts).map(([key, count]) => `<tr><td>${esc(resetLabels[key] || key)}</td><td>${esc(count)}</td></tr>`).join("")}</tbody></table></div><p><button type="button" class="btn ghost" data-act="reset-request">Solicitar aprobación de otro Administrador</button></p><label>ID de solicitud aprobada<input id="resetApproval" name="approvalId" autocomplete="off"></label><label>Contraseña actual<input id="resetPassword" type="password" autocomplete="current-password" required></label><label>Código 2FA de seis dígitos<input id="resetCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label><p class="hint">Es obligatorio tener 2FA activado. Si acabas de entrar con un código, espera al siguiente.</p><label>Escribe VACIAR PROYECTO<input id="resetConfirmation" autocomplete="off"></label><div class="row mt14"><button type="button" class="btn danger" data-act="project-reset-confirm">Crear copia y vaciar</button><button type="button" class="btn ghost" data-act="close-modal">Cancelar</button></div>`, "resetProjectForm"); render();
     }).catch(() => toast("No se pudo obtener la vista previa.", "err"));
   }
   else if (act === "project-reset-confirm") {
     if (!allowed("WAREHOUSE_CLEAR") || ui.resetBusy) return;
     if ($("#resetConfirmation")?.value !== "VACIAR PROYECTO") return toast("Escribe exactamente VACIAR PROYECTO.", "err");
     ui.resetBusy = true; t.disabled = true;
-    const credentials = { password: $("#resetPassword")?.value || "", code: $("#resetCode")?.value || "" };
+    const credentials = { approvalId: $("#resetApproval")?.value.trim() || "", password: $("#resetPassword")?.value || "", code: $("#resetCode")?.value || "" };
     $("#resetPassword").value = ""; $("#resetCode").value = "";
     store.resetProject({ ...ui.resetPreview, ...credentials }).then(r => {
       if (r.error) toast(r.error, "err");

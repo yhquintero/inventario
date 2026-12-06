@@ -121,7 +121,9 @@ server.read_backup = lambda _name: {
 server.make_backup = lambda *_args, **_kwargs: "pre-restore.bak"
 server.q("INSERT INTO sessions(id,token_hash,user_id,created,last_seen,ip,ua) VALUES(?,?,?,?,?,?,?)",
          ("stale-session", "stale-token-hash", 1, 1, 1, "127.0.0.1", "test"))
-h3 = Handler(); h3.path = "/api/backups/legacy.bak"
+server.q("INSERT INTO users(username,display_name,role,active) VALUES('restore-approver','Second admin','ADMINISTRADOR',1)")
+server.q("INSERT INTO critical_requests(id,kind,target,label,requester,approver,expires) VALUES(?,?,?,?,?,?,?)", ('financial-restore','restore',server.backup_digest(server.read_backup('legacy.bak')),'Legacy test','admin','restore-approver',server.now()+1800))
+h3 = Handler(); h3.path = "/api/backups/legacy.bak"; h3.payload = {"approvalId":"financial-restore"}
 server.ROUTES[("POST", "/api/backups/:id")](h3, "legacy.bak")
 assert h3.status == 200, h3.result
 lic = server.q("SELECT key,active FROM licenses WHERE id=901", one=True)

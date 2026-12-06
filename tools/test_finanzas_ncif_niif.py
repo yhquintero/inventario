@@ -192,7 +192,9 @@ def main() -> None:
 
     # 8. Respaldo y restauración completa incluyendo `fin_perfil` y columnas NCIF/NIIF
     bak_name = server.make_backup("test-fin", "admin")
-    st_rest, rest = call("POST", f"/api/backups/{bak_name}", {}, role="ADMINISTRADOR", ident=bak_name)
+    server.q("INSERT INTO users(username,display_name,role,active) VALUES('dual-approver','Second admin','ADMINISTRADOR',1)")
+    server.q("INSERT INTO critical_requests(id,kind,target,label,requester,approver,expires) VALUES(?,?,?,?,?,?,?)", ('dual-restore','restore',server.backup_digest(server.read_backup(bak_name)),bak_name,'administrador','dual-approver',server.now()+1800))
+    st_rest, rest = call("POST", f"/api/backups/{bak_name}", {"approvalId":"dual-restore"}, role="ADMINISTRADOR", ident=bak_name)
     assert st_rest == 200 and rest["ok"] is True
 
     print("OK — Suite Dual NCIF Cuba (ONAT Ley 113 + BCC) + NIIF/IFRS + Smart Cards + QR ECDSA P-256 + RBAC")

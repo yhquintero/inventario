@@ -16,6 +16,7 @@ with tempfile.TemporaryDirectory(prefix='ng-reset-test-') as tmp:
     admin = s.q("SELECT * FROM users WHERE role='ADMINISTRADOR' LIMIT 1", one=True)
     password, secret = 'Reset-test-Only-2026!', 'JBSWY3DPEHPK3PXP'
     s.q('UPDATE users SET pw_hash=?,totp_enabled=1,totp_secret=?,totp_last=0 WHERE id=?', (s.hash_pw(password), secret, admin['id']))
+    s.q("INSERT INTO users(username,display_name,role,active) VALUES('approver-test','Second admin','ADMINISTRADOR',1)")
     users = [dict(r) for r in s.q('SELECT * FROM users')]
     class H:
         def __init__(self, body): self.payload = body
@@ -30,6 +31,8 @@ with tempfile.TemporaryDirectory(prefix='ng-reset-test-') as tmp:
         s.reset_project(h, {**user, 'role': role}, '')
         return h
     payload = {'confirmation': 'VACIAR PROYECTO', 'version': 7, 'password': password, 'code': s.totp_at(secret, int(s.time.time() // 30)), 'previewId': s.reset_preview()['previewId']}
+    s.q("INSERT INTO critical_requests(id,kind,target,label,requester,approver,expires) VALUES(?,?,?,?,?,?,?)", ('reset-test', 'reset', payload['previewId'], 'Test only', admin['username'], 'approver-test', s.now()+1800))
+    payload['approvalId'] = 'reset-test'
     assert s.reset_preview()['counts']['products'] == 1
     assert run({**payload, 'password': 'wrong'}).status == 403
     assert run({**payload, 'code': '000000'}).status == 403
@@ -47,6 +50,7 @@ with tempfile.TemporaryDirectory(prefix='ng-reset-test-') as tmp:
     s.q('UPDATE app_state SET version=7 WHERE id=1')
     h = run(payload)
     assert h.status == 200, h.result
+    assert s.q("SELECT consumed FROM critical_requests WHERE id='reset-test'",one=True)['consumed'] == 1
     row = s.q('SELECT * FROM app_state WHERE id=1', one=True)
     clean = json.loads(row['data'])
     assert clean['products'] == [] and clean['movements'] == [] and clean['resetEpoch']

@@ -43,6 +43,7 @@ jobs:
       - name: Pruebas Web e IPV
         run: |
           set -e
+          bash tools/ci_paso.sh npm --prefix tools ci --ignore-scripts
           bash tools/ci_paso.sh node tools/test_ipv.mjs
           bash tools/ci_paso.sh node tools/test_calc.mjs
           bash tools/ci_paso.sh node tools/test_permisos.mjs
@@ -70,6 +71,7 @@ jobs:
           bash tools/ci_paso.sh npm --prefix tools audit --audit-level=high
           bash tools/ci_paso.sh npm --prefix tools exec -- playwright install --with-deps chromium
           bash tools/ci_paso.sh node tools/test_boot_loop_e2e.mjs
+          bash tools/ci_paso.sh node tools/test_visual_matrix.mjs
           bash tools/ci_paso.sh node tools/test_axe.mjs
           bash tools/ci_paso.sh node tools/test_generador_ui.mjs
           bash tools/ci_paso.sh node tools/test_almacenes.mjs
@@ -89,6 +91,14 @@ jobs:
           bash tools/ci_paso.sh node tools/test_utilidad_neta_integracion_w27.mjs
           bash tools/ci_paso.sh node tools/test_utilidad_neta_w27.mjs
           bash tools/ci_paso.sh node tools/smoke_web.mjs
+      - name: Capturas y reportes visuales (datos ficticios)
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: visual-role-theme-viewport
+          path: artifacts/visual/
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Pruebas Python y sintaxis del servidor
         run: |
           set -e
@@ -97,6 +107,8 @@ jobs:
           bash tools/ci_paso.sh python3 tools/test_tls_ecc.py
           bash tools/ci_paso.sh python3 tools/test_project_reset.py
           bash tools/ci_paso.sh python3 tools/test_operations.py
+          bash tools/ci_paso.sh python3 tools/test_release_manifest.py
+          bash tools/ci_paso.sh python3 tools/test_safety_controls.py
           bash tools/ci_paso.sh python3 tools/test_finanzas_ncif_niif.py
           bash tools/ci_paso.sh python3 tools/test_sitio.py
           bash tools/ci_paso.sh python3 tools/test_guia_mostrador.py
