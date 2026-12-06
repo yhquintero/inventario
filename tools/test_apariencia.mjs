@@ -74,12 +74,46 @@ test("el panel ofrece las cinco paletas y los tres modos", () => {
   assert.match(app, /data-palette-set="\$\{o\.value\}"/, "cada paleta debe ser un botón");
   assert.match(app, /data-theme-set="\$\{id\}"/, "el modo también se elige en el panel");
 });
-test("un clic en una paleta la aplica y cierra el panel", () => {
-  assert.match(app, /if \(d\.paletteSet\) \{[\s\S]{0,400}ui\.themePanel = false;[\s\S]{0,200}store\.saveSettings\(\{ palette: pal \}\)/, "debe aplicar y cerrar");
+test("un clic en una paleta la aplica y mantiene abierto el panel", () => {
+  const inicio = app.indexOf("if (d.paletteSet) {");
+  const bloque = app.slice(inicio, app.indexOf("if (d.rateRange)", inicio));
+  assert.match(bloque, /store\.saveSettings\(\{ palette: pal \}\)/, "debe persistir la selección");
+  assert.doesNotMatch(bloque, /ui\.themePanel = false/, "la elección no debe cerrar el panel");
+});
+test("la paleta tiene vista previa al pasar el puntero y al enfocar", () => {
+  assert.match(app, /app\.addEventListener\("pointerover"/);
+  assert.match(app, /app\.addEventListener\("pointerout"/);
+  assert.match(app, /app\.addEventListener\("focusin"/);
+  assert.match(app, /app\.addEventListener\("focusout"/);
+  assert.match(app, /ui\.palettePreview = value \|\| null/);
+});
+test("la vista previa del tema repinta también los gráficos financieros", () => {
+  assert.match(app, /window\.dispatchEvent\(new CustomEvent\("novagest:theme"\)\)/);
+  assert.match(readFileSync(join(root, "web/js/financiero.js"), "utf8"), /window\.addEventListener\("novagest:theme"/);
+});
+test("las fechas Desde y Hasta limitan el calendario al rango y a hoy", () => {
+  assert.match(app, /id="reportFrom"[^>]*max="\$\{esc\(ui\.reportTo \|\| todayISO\(\)\)\}"/);
+  assert.match(app, /id="reportTo"[^>]*min="\$\{esc\(ui\.reportFrom\)\}"[^>]*max="\$\{todayISO\(\)\}"/);
+  assert.match(app, /if \(ui\.reportTo && ui\.reportTo < ui\.reportFrom\) ui\.reportTo = ui\.reportFrom/);
+});
+test("finanzas usa la paleta global y no conserva un selector paralelo", () => {
+  const fin = readFileSync(join(root, "web/js/financiero.js"), "utf8");
+  const finCss = readFileSync(join(root, "web/css/financiero.css"), "utf8");
+  assert.match(fin, /document\.documentElement\?\.dataset\?\.palette/);
+  assert.doesNotMatch(fin, /data-fin-pal|novagest\.fin\.palette|fin-palette-bar/);
+  for (const pal of ["nebula", "quantum", "aurora", "obsidian", "crystal"]) {
+    for (const mode of ["light", "dark"]) assert.match(finCss, new RegExp(`data-palette="${pal}"\\]\\[data-theme="${mode}"\\] \\.fin-cockpit`));
+  }
+});
+test("el módulo financiero limita las fechas de informe a hoy y respeta el rango", () => {
+  const fin = readFileSync(join(root, "web/js/financiero.js"), "utf8");
+  assert.match(fin, /id="finDesde"[^>]*max="\$\{esc\(st\.hasta \|\| todayISO\(\)\)\}"/);
+  assert.match(fin, /id="finHasta"[^>]*min="\$\{esc\(st\.desde\)\}"[^>]*max="\$\{todayISO\(\)\}"/);
+  assert.match(fin, /if \(st\.desde && st\.hasta < st\.desde\) st\.desde = st\.hasta/);
 });
 test("se puede cerrar tocando fuera y con la ✕", () => {
   assert.match(app, /class="theme-pop-back" data-act="theme-close"/, "falta la capa de cierre");
-  assert.match(app, /act === "theme-close"\) \{ ui\.themePanel = false; render\(\); \}/, "la acción de cierre no existe");
+  assert.match(app, /act === "theme-close"\) \{ ui\.themePanel = false; ui\.palettePreview = null; render\(\); \}/, "la acción de cierre no existe");
   assert.match(app, /class="icon-btn cerrar-btn" data-act="theme-close"/, "la ✕ del panel debe ser la de cerrar");
 });
 test("el panel se monta en el shell y no rompe el modal", () => {

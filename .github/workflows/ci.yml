@@ -144,6 +144,7 @@ jobs:
           bash tools/ci_paso.sh python3 tools/test_licencia.py
           bash tools/ci_paso.sh python3 tools/test_generador.py
           bash tools/ci_paso.sh python3 tools/test_seguridad_servidor.py
+          bash tools/ci_paso.sh python3 tools/test_cuentas_demo.py
           bash tools/ci_paso.sh python3 tools/test_salud_servidor.py
           bash tools/ci_paso.sh python3 tools/test_auditoria_http.py
           bash tools/ci_paso.sh python3 tools/test_guarda_estado.py

@@ -755,11 +755,29 @@ def init_db():
             demo = [("admin", "Yosvany Hernández", "admin@novagest.app", "ADMINISTRADOR", "Admin123!"),
                 ("jefe", "Jefe de Tienda", "jefe@novagest.app", "JEFE", "Jefe123!"),
                 ("economico", "Área Económica", "economia@novagest.app", "ECONOMICO", "Eco123!"),
-                ("almacenero", "Almacén Central", "almacen@novagest.app", "ALMACENERO", "Alma123!")]
+                ("almacenero", "Almacén Central", "almacen@novagest.app", "ALMACENERO", "Alma123!"),
+                ("supervisor", "Supervisor de Pruebas", "supervisor@novagest.app", "SUPERVISOR", "Super123!!"),
+                ("contador", "Contabilidad de Pruebas", "contador@novagest.app", "CONTADOR", "Contador123!"),
+                ("auditor", "Auditor de Pruebas", "auditor@novagest.app", "AUDITOR", "Auditor123!"),
+                ("vendedor", "Vendedor de Pruebas", "vendedor@novagest.app", "VENDEDOR", "Vende123!!")]
         for u, n, e, r, p in demo:
             q("INSERT INTO users(username,display_name,email,role,pw_hash,question,answer_hash,created_at,pw_changed) VALUES(?,?,?,?,?,?,?,?,?)",
               (u, n, e, r, hash_pw(p), "¿Ciudad de la tienda?", hash_pw("pinar"), now(), now()))
         audit(None, "BOOTSTRAP", "Usuarios iniciales creados (cambie las contraseñas de demostración)")
+    # Al habilitar DEMO_USERS en una base de pruebas ya existente, agregar solo las cuentas
+    # de prueba faltantes. Nunca cambiar contraseñas ni roles de usuarios ya creados.
+    if os.environ.get("NOVAGEST_DEMO_USERS", "0") == "1":
+        cuentas_demo_adicionales = [
+            ("supervisor", "Supervisor de Pruebas", "supervisor@novagest.app", "SUPERVISOR", "Super123!!"),
+            ("contador", "Contabilidad de Pruebas", "contador@novagest.app", "CONTADOR", "Contador123!"),
+            ("auditor", "Auditor de Pruebas", "auditor@novagest.app", "AUDITOR", "Auditor123!"),
+            ("vendedor", "Vendedor de Pruebas", "vendedor@novagest.app", "VENDEDOR", "Vende123!!"),
+        ]
+        for u, nombre, correo, rol_demo, clave_demo in cuentas_demo_adicionales:
+            if not q("SELECT 1 FROM users WHERE username=? COLLATE NOCASE", (u,), one=True):
+                q("INSERT INTO users(username,display_name,email,role,pw_hash,question,answer_hash,created_at,pw_changed) VALUES(?,?,?,?,?,?,?,?,?)",
+                  (u, nombre, correo, rol_demo, hash_pw(clave_demo), "¿Ciudad de la tienda?", hash_pw("pinar"), now(), now()))
+                audit(None, "BOOTSTRAP_DEMO_USER", f"Cuenta demo local creada para el rol {rol_demo}")
     if not q("SELECT 1 FROM app_state", one=True):
         q("INSERT INTO app_state(id,version,data,updated_at) VALUES(1,0,NULL,?)", (now(),))
 

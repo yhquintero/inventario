@@ -76,6 +76,7 @@ import com.novagest.inventario.domain.usecase.CuadreCalculator
 import com.novagest.inventario.ui.components.KpiCard
 import com.novagest.inventario.ui.components.SectionTitle
 import com.novagest.inventario.ui.components.Sparkline
+import com.novagest.inventario.ui.theme.NovaPalette
 import com.novagest.inventario.util.Dates
 import com.novagest.inventario.util.Money
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -91,8 +92,6 @@ import kotlin.math.max
 import kotlin.math.min
 
 data class FinPaletteSpec(
-    val id: String,
-    val label: String,
     val bgTop: Color,
     val bgBottom: Color,
     val surface: Color,
@@ -105,13 +104,6 @@ data class FinPaletteSpec(
     val textSecondary: Color
 )
 
-private val FIN_PALETTES = listOf(
-    FinPaletteSpec("quantum", "Quantum", Color(0xFF070B1E), Color(0xFF0E1634), Color(0xFF121C3E), Color(0xFF2B4378), Color(0xFF00F0FF), Color(0xFF00FFA3), Color(0xFFFBBF24), Color(0xFFFF2E93), Color(0xFFF1F5FF), Color(0xFF98A8D4)),
-    FinPaletteSpec("aurora", "Aurora", Color(0xFF041418), Color(0xFF09252B), Color(0xFF0E3038), Color(0xFF1F6F66), Color(0xFF2DD4BF), Color(0xFF10F5A0), Color(0xFFFACC15), Color(0xFFFB7185), Color(0xFFECFEFF), Color(0xFF99D6CE)),
-    FinPaletteSpec("obsidian", "Obsidian", Color(0xFF0E0D12), Color(0xFF17141F), Color(0xFF1F1B29), Color(0xFF6B5326), Color(0xFFF5C451), Color(0xFF34D399), Color(0xFFF59E0B), Color(0xFFF43F5E), Color(0xFFFAF7F0), Color(0xFFBDB5A6)),
-    FinPaletteSpec("crystal", "Crystal", Color(0xFFF3F7FD), Color(0xFFE6EEF9), Color(0xFFFFFFFF), Color(0xFFCBD8EE), Color(0xFF0284C7), Color(0xFF059669), Color(0xFFD97706), Color(0xFFE11D48), Color(0xFF0F172A), Color(0xFF475569))
-)
-
 data class RemoteFinSnapshot(
     val loaded: Boolean = false,
     val marco: String = "DUAL",
@@ -122,14 +114,15 @@ data class RemoteFinSnapshot(
     val gastosCaja: Double = 0.0,
     val ebitda: Double = 0.0,
     val utilidadAntesImp: Double = 0.0,
-    val impuestoEstimado: Double = 0.0,
-    val utilidadLibre: Double = 0.0,
+    val impuestoEstimado: Double? = null,
+    val utilidadLibre: Double? = null,
     val totalActivos: Double = 0.0,
     val totalPasivos: Double = 0.0,
     val totalPatrimonio: Double = 0.0,
     val efectivoFinal: Double = 0.0,
     val bancarizacionPct: Double = 0.0,
-    val onatTotalCup: Double = 0.0,
+    val onatTotalCup: Double? = null,
+    val taxModelPending: Boolean = false,
     val niifTotalUsd: Double = 0.0,
     val selloAlg: String = "",
     val selloHash: String = "",
@@ -174,14 +167,15 @@ class FinanceViewModel @Inject constructor(
                 gastosCaja = er.optDouble("gastos_operativos_caja", 0.0),
                 ebitda = er.optDouble("ebitda", 0.0),
                 utilidadAntesImp = er.optDouble("utilidad", 0.0),
-                impuestoEstimado = er.optDouble("impuesto_utilidades_estimado", 0.0),
-                utilidadLibre = er.optDouble("utilidad_despues_impuestos", 0.0),
+                impuestoEstimado = if (er.isNull("impuesto_utilidades_estimado")) null else er.optDouble("impuesto_utilidades_estimado").takeIf { it.isFinite() },
+                utilidadLibre = if (er.isNull("utilidad_despues_impuestos")) null else er.optDouble("utilidad_despues_impuestos").takeIf { it.isFinite() },
                 totalActivos = bg.optDouble("total_activos", 0.0),
                 totalPasivos = bg.optDouble("total_pasivos", 0.0),
                 totalPatrimonio = bg.optDouble("total_patrimonio", 0.0),
                 efectivoFinal = fe.optDouble("efectivo_final", 0.0),
                 bancarizacionPct = fe.optDouble("indice_bancarizacion_pct", 0.0),
-                onatTotalCup = onat.optDouble("total_cup", 0.0),
+                onatTotalCup = if (onat.isNull("total_cup")) null else onat.optDouble("total_cup").takeIf { it.isFinite() },
+                taxModelPending = onat.optString("estado_modelo") == "PENDIENTE_VALIDACION",
                 niifTotalUsd = niif.optDouble("total", 0.0),
                 selloAlg = sello.optString("algoritmo", "ECDSA-P256-SHA256"),
                 selloHash = sello.optString("sha256", "")
@@ -224,7 +218,7 @@ class FinanceViewModel @Inject constructor(
 }
 
 @Composable
-fun FinanceScreen(user: UserAccount, vm: FinanceViewModel = hiltViewModel()) {
+fun FinanceScreen(user: UserAccount, paletteId: String, vm: FinanceViewModel = hiltViewModel()) {
     val movs by vm.movs.collectAsState()
     val rates by vm.rates.collectAsState()
     val cuadres by vm.cuadres.collectAsState()
@@ -235,8 +229,19 @@ fun FinanceScreen(user: UserAccount, vm: FinanceViewModel = hiltViewModel()) {
     val canFinanceEdit = RolePermissions.can(user.role, Permission.FINANCE_EDIT)
     val canRateEdit = RolePermissions.can(user.role, Permission.EXCHANGE_EDIT)
 
-    var paletteId by remember { mutableStateOf("quantum") }
-    val pal = FIN_PALETTES.firstOrNull { it.id == paletteId } ?: FIN_PALETTES.first()
+    val colors = MaterialTheme.colorScheme
+    val pal = FinPaletteSpec(
+        bgTop = colors.background,
+        bgBottom = colors.surfaceVariant,
+        surface = colors.surface,
+        border = colors.outlineVariant,
+        cyan = colors.primary,
+        emerald = colors.tertiary,
+        amber = colors.secondary,
+        rose = colors.error,
+        textPrimary = colors.onSurface,
+        textSecondary = colors.onSurfaceVariant
+    )
     var activeTab by remember { mutableStateOf("cockpit") }
 
     // Cálculos locales en tiempo real cuando está sin conexión
@@ -251,8 +256,9 @@ fun FinanceScreen(user: UserAccount, vm: FinanceViewModel = hiltViewModel()) {
     val cos = if (remote.loaded) remote.costos else costoLocal
     val gas = if (remote.loaded) remote.gastosCaja else gastosLocal
     val ebitda = if (remote.loaded) remote.ebitda else (ing - cos - gas)
-    val trib = if (remote.loaded) remote.impuestoEstimado else max(0.0, ebitda * 0.35)
-    val neta = if (remote.loaded) remote.utilidadLibre else (ebitda - trib)
+    // Sin un modelo tributario validado, no convertir el impuesto desconocido en cero ni inventar una tasa.
+    val trib = if (remote.loaded) remote.impuestoEstimado else null
+    val neta = if (remote.loaded) remote.utilidadLibre else null
 
     var simVolPct by remember { mutableFloatStateOf(0f) }
     var pair by remember { mutableStateOf("CUP/USD") }
@@ -288,7 +294,7 @@ fun FinanceScreen(user: UserAccount, vm: FinanceViewModel = hiltViewModel()) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            "⚡ NEBULA QUANTUM COCKPIT · ${remote.marco}",
+                            "⚡ DIRECCIÓN ECONÓMICA · ${NovaPalette.from(paletteId).icon} ${NovaPalette.from(paletteId).label} · ${remote.marco}",
                             color = pal.cyan,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold
@@ -314,18 +320,6 @@ fun FinanceScreen(user: UserAccount, vm: FinanceViewModel = hiltViewModel()) {
                         color = pal.textSecondary,
                         style = MaterialTheme.typography.bodySmall
                     )
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        FIN_PALETTES.forEach { p ->
-                            FilterChip(
-                                selected = p.id == pal.id,
-                                onClick = { paletteId = p.id },
-                                label = { Text(p.label) }
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -368,7 +362,14 @@ fun FinanceScreen(user: UserAccount, vm: FinanceViewModel = hiltViewModel()) {
             }
             item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    KpiCard("Utilidad Libre", Money.usd(neta), "Después de tributos", Modifier.weight(1f), tone = if (neta >= 0) pal.emerald else pal.rose, icon = Icons.Outlined.AccountBalance)
+                    KpiCard(
+                        if (neta == null) "Resultado antes de tributos" else "Utilidad Libre",
+                        neta?.let { Money.usd(it) } ?: Money.usd(if (remote.loaded) remote.utilidadAntesImp else ebitda),
+                        if (remote.taxModelPending) "Modelo TCP pendiente; neta sin base" else if (neta == null) "Neta no calculada" else "Después de tributos",
+                        Modifier.weight(1f),
+                        tone = if (neta == null) pal.amber else if (neta >= 0) pal.emerald else pal.rose,
+                        icon = Icons.Outlined.AccountBalance
+                    )
                     KpiCard("Bancarización", "${String.format("%.1f", remote.bancarizacionPct)}%", "Tesorería: ${Money.usd(remote.efectivoFinal)}", Modifier.weight(1f), tone = pal.amber, icon = Icons.Outlined.VerifiedUser)
                 }
             }
@@ -390,12 +391,12 @@ fun FinanceScreen(user: UserAccount, vm: FinanceViewModel = hiltViewModel()) {
                             costos = cos.toFloat(),
                             gastos = gas.toFloat(),
                             ebitda = ebitda.toFloat(),
-                            tributos = trib.toFloat(),
-                            neta = neta.toFloat(),
+                            tributos = trib?.toFloat(),
+                            neta = neta?.toFloat(),
                             pal = pal
                         )
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            listOf("Ingresos", "-Costos", "-Gastos", "EBITDA", "-Trib.", "Neta").forEach { lbl ->
+                            (listOf("Ingresos", "-Costos", "-Gastos", "EBITDA") + if (neta == null) listOf("Trib. —", "Neta —") else listOf("-Trib.", "Neta")).forEach { lbl ->
                                 Text(lbl, color = pal.textSecondary, style = MaterialTheme.typography.labelSmall)
                             }
                         }
@@ -405,8 +406,6 @@ fun FinanceScreen(user: UserAccount, vm: FinanceViewModel = hiltViewModel()) {
 
             // Simulador What-If táctil
             item {
-                val factor = 1.0 + (simVolPct / 100.0)
-                val simNeta = (ing * factor) - (cos * factor) - gas - max(0.0, ((ing - cos) * factor - gas) * 0.35)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -419,8 +418,8 @@ fun FinanceScreen(user: UserAccount, vm: FinanceViewModel = hiltViewModel()) {
                         Text("🎛️ Simulador Estratégico What-If (${if (simVolPct >= 0) "+" else ""}${simVolPct.toInt()}% Volumen)", color = pal.textPrimary, fontWeight = FontWeight.Bold)
                         Slider(value = simVolPct, onValueChange = { simVolPct = it }, valueRange = -40f..80f)
                         Text(
-                            "Utilidad Libre Proyectada: ${Money.usd(simNeta)} (${Money.cup(simNeta * tasaActual)})",
-                            color = if (simNeta >= 0) pal.emerald else pal.rose,
+                            "Utilidad neta proyectada: Sin base tributaria validada",
+                            color = pal.amber,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold
                         )
@@ -534,8 +533,11 @@ fun FinanceScreen(user: UserAccount, vm: FinanceViewModel = hiltViewModel()) {
                             Icon(Icons.Outlined.Gavel, contentDescription = null, tint = pal.amber)
                             Text("Liquidación Dual: Ley 113 ONAT Cuba & NIIF Internacional", color = pal.textPrimary, fontWeight = FontWeight.Bold)
                         }
-                        Text("• Total Estimado ONAT (CUP): ${Money.cup(remote.onatTotalCup)}", color = pal.textPrimary, fontFamily = FontFamily.Monospace)
-                        Text("• Total Compromiso NIIF / IVA (USD): ${Money.usd(remote.niifTotalUsd)}", color = pal.textPrimary, fontFamily = FontFamily.Monospace)
+                        Text("• Total ONAT (CUP): ${remote.onatTotalCup?.let { Money.cup(it) } ?: "Sin base"}", color = pal.textPrimary, fontFamily = FontFamily.Monospace)
+                        if (remote.taxModelPending) {
+                            Text("TCP: modelo pendiente de validar por modalidad, actividad y período. No usar esta vista para declarar o pagar.", color = pal.amber, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Text("• Total comparativo NIIF / IVA (USD): ${Money.usd(remote.niifTotalUsd)}", color = pal.textPrimary, fontFamily = FontFamily.Monospace)
                         Text("• Activos: ${Money.usd(remote.totalActivos)} · Pasivos: ${Money.usd(remote.totalPasivos)} · Patrimonio: ${Money.usd(remote.totalPatrimonio)}", color = pal.textSecondary, style = MaterialTheme.typography.bodySmall)
                         val totExtr = cuadres.fold(0.0) { acc, c -> acc + CuadreCalculator.totals(c, movs.filter { it.dateEpoch == c.dateEpoch }).extraccionTotalUsd }
                         Text("• Extracciones operativas acumuladas en caja: ${Money.usd(totExtr)}", color = pal.textSecondary, style = MaterialTheme.typography.bodySmall)
@@ -616,8 +618,8 @@ private fun WaterfallComposeChart(
     costos: Float,
     gastos: Float,
     ebitda: Float,
-    tributos: Float,
-    neta: Float,
+    tributos: Float?,
+    neta: Float?,
     pal: FinPaletteSpec
 ) {
     Canvas(
@@ -625,14 +627,16 @@ private fun WaterfallComposeChart(
             .fillMaxWidth()
             .height(150.dp)
     ) {
-        val steps = listOf(
+        val steps = mutableListOf(
             Triple(0f, ingresos, pal.cyan),
             Triple(ingresos, ingresos - costos, pal.amber),
             Triple(ingresos - costos, ebitda, pal.amber),
-            Triple(0f, ebitda, pal.emerald),
-            Triple(ebitda, neta, pal.rose),
-            Triple(0f, neta, if (neta >= 0f) pal.emerald else pal.rose)
+            Triple(0f, ebitda, pal.emerald)
         )
+        if (tributos != null && neta != null) {
+            steps += Triple(ebitda, ebitda - tributos, pal.rose)
+            steps += Triple(0f, neta, if (neta >= 0f) pal.emerald else pal.rose)
+        }
         val all = steps.flatMap { listOf(it.first, it.second, 0f) }
         val minV = all.minOrNull() ?: 0f
         val maxV = max(1f, all.maxOrNull() ?: 1f)

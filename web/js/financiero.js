@@ -36,12 +36,16 @@ const COLUMNA_TIPO_COSTO = {
   render: (f) => esc(f.tipo_costo || "—"),
 };
 
-const PALETAS = [
-  ["quantum", "🌌 Quantum"],
-  ["aurora", "🔮 Aurora"],
-  ["obsidian", "🥂 Obsidian"],
-  ["crystal", "💎 Crystal"],
-];
+function leerPaletaGlobal() {
+  const permitidas = ["nebula", "quantum", "aurora", "obsidian", "crystal"];
+  const raiz = document.documentElement?.dataset?.palette;
+  if (permitidas.includes(raiz)) return raiz;
+  try {
+    const guardada = localStorage.getItem("novagest.paleta");
+    if (permitidas.includes(guardada)) return guardada;
+  } catch { /* el almacenamiento puede estar bloqueado */ }
+  return "nebula";
+}
 
 const TABS = [
   ["cockpit", "🚀 Cockpit Ejecutivo"],
@@ -55,20 +59,13 @@ const TABS = [
 ];
 
 const fmtMoney = (v, cur = "USD") => {
+  if (v === null || v === undefined || v === "") return "Sin base";
   const n = Number(v) || 0;
   const txt = n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return cur === "CUP" ? `${txt} CUP` : `$${txt}`;
 };
 
 const fmtPct = (v) => (v == null || !Number.isFinite(Number(v)) ? "—" : `${Number(v).toFixed(1)} %`);
-
-function leerPaletaInicial() {
-  try {
-    const p = localStorage.getItem("novagest.fin.palette");
-    if (p && PALETAS.some(([k]) => k === p)) return p;
-  } catch { /* ignore */ }
-  return document.documentElement.dataset.theme === "light" ? "crystal" : "quantum";
-}
 
 function inicioAnioISO() {
   return `${todayISO().slice(0, 4)}-01-01`;
@@ -83,7 +80,7 @@ const st = {
   tab: "cockpit",
   subEstado: "balance",
   modoCaptura: "smart",
-  palette: "quantum",
+  palette: "nebula",
   boardroom: false,
   desde: inicioAnioISO(),
   hasta: todayISO(),
@@ -228,8 +225,9 @@ function pintarWaterfall(canvas, er, imp) {
     const gasOp = Number(er?.gastos_operativos_caja) || 0;
     const ebitda = Number(er?.ebitda) || 0;
     const depFin = (Number(er?.depreciacion_amortizacion) || 0) + (Number(er?.gastos_financieros) || 0);
-    const trib = Number(imp?.impuesto_utilidades_estimado) || 0;
-    const libre = Number(er?.utilidad_despues_impuestos) || 0;
+    const tributosConocidos = imp?.impuesto_utilidades_estimado != null && er?.utilidad_despues_impuestos != null;
+    const trib = tributosConocidos ? Number(imp.impuesto_utilidades_estimado) : null;
+    const libre = tributosConocidos ? Number(er.utilidad_despues_impuestos) : null;
 
     const pasos = [
       { label: "Ingresos", ini: 0, fin: ing, val: ing, color: pal.cyan, total: true },
@@ -237,8 +235,10 @@ function pintarWaterfall(canvas, er, imp) {
       { label: "− Gastos", ini: ing - cos, fin: ebitda, val: -gasOp, color: pal.violet, total: false },
       { label: "EBITDA", ini: 0, fin: ebitda, val: ebitda, color: pal.emerald, total: true },
       { label: "− Dep/Fin", ini: ebitda, fin: ebitda - depFin, val: -depFin, color: pal.amber, total: false },
-      { label: "− Tributos", ini: ebitda - depFin, fin: libre, val: -trib, color: pal.rose, total: false },
-      { label: "Neta Libre", ini: 0, fin: libre, val: libre, color: libre >= 0 ? pal.emerald : pal.rose, total: true },
+      ...(tributosConocidos ? [
+        { label: "− Tributos", ini: ebitda - depFin, fin: libre, val: -trib, color: pal.rose, total: false },
+        { label: "Neta Libre", ini: 0, fin: libre, val: libre, color: libre >= 0 ? pal.emerald : pal.rose, total: true },
+      ] : []),
     ];
 
     const allVals = pasos.flatMap((p) => [p.ini, p.fin, 0]);
@@ -562,9 +562,10 @@ function renderCockpitEjecutivo() {
   const simGas = Number(er.gastos_operativos_caja) || 0;
   const simEbitda = simIng - simCos - simGas;
   const tasaUtil = (Number(perfil.utilidades_pct) || 35) / 100;
-  const simImp = Math.max(0, simEbitda - (Number(er.depreciacion_amortizacion) || 0)) * tasaUtil;
-  const simNeta = simEbitda - (Number(er.depreciacion_amortizacion) || 0) - simImp;
-  const simNetaCup = simNeta * (Number(st.sim.tasaCup) || 320);
+  const simulacionTributariaDisponible = String(perfil.tipo_entidad || "").toUpperCase() !== "TCP" && er.utilidad_despues_impuestos != null;
+  const simImp = simulacionTributariaDisponible ? Math.max(0, simEbitda - (Number(er.depreciacion_amortizacion) || 0)) * tasaUtil : null;
+  const simNeta = simImp == null ? null : simEbitda - (Number(er.depreciacion_amortizacion) || 0) - simImp;
+  const simNetaCup = simNeta == null ? null : simNeta * (Number(st.sim.tasaCup) || 320);
 
   return `
     <div class="fin-kpi-grid">
@@ -581,8 +582,8 @@ function renderCockpitEjecutivo() {
         <div class="fin-kpi-meta"><span>EBIT: <b>${esc(fmtMoney(er.ebit))}</b></span><span>D&amp;A: ${esc(fmtMoney(er.depreciacion_amortizacion))}</span></div>
       </article>
       <article class="fin-holo-kpi ${er.utilidad >= 0 ? "tone-emerald" : "tone-rose"}">
-        <div class="fin-kpi-label"><span>Utilidad Neta Disponible</span><span class="fin-badge ${er.utilidad >= 0 ? "ok" : "bad"}">${esc(fmtPct(er.margen_neto_pct))}</span></div>
-        <div class="fin-kpi-value">${esc(fmtMoney(er.utilidad_despues_impuestos))}</div>
+        <div class="fin-kpi-label"><span>${er.utilidad_despues_impuestos == null ? "Utilidad antes de tributos" : "Utilidad neta disponible"}</span><span class="fin-badge ${er.utilidad >= 0 ? "ok" : "bad"}">${esc(fmtPct(er.margen_neto_pct))}</span></div>
+        <div class="fin-kpi-value">${esc(fmtMoney(er.utilidad_despues_impuestos ?? er.utilidad))}</div>
         <canvas class="fin-spark-canvas" data-spark="neta"></canvas>
         <div class="fin-kpi-meta"><span>Antes de trib.: <b>${esc(fmtMoney(er.utilidad))}</b></span><span>Reserva: ${esc(fmtMoney(bg.reserva_legal_sugerida))}</span></div>
       </article>
@@ -598,7 +599,7 @@ function renderCockpitEjecutivo() {
       </article>
       <article class="fin-holo-kpi tone-amber">
         <div class="fin-kpi-label"><span>Carga Fiscal Estimada</span><span class="fin-badge warn">${esc(perfil.marco || "DUAL")}</span></div>
-        <div class="fin-kpi-value">${esc(fmtMoney(imp.cuba_onat?.total_usd || imp.impuesto_utilidades_estimado))}</div>
+        <div class="fin-kpi-value">${esc(fmtMoney(imp.cuba_onat?.total_usd ?? imp.impuesto_utilidades_estimado))}</div>
         <div class="fin-kpi-meta"><span>Tasa efectiva: <b>${esc(fmtPct(imp.tasa_efectiva_pct))}</b></span><span>ONAT: ${esc(fmtMoney(imp.cuba_onat?.total_cup, "CUP"))}</span></div>
       </article>
     </div>
@@ -688,9 +689,9 @@ function renderCockpitEjecutivo() {
       <div class="fin-kpi-grid">
         <div class="fin-holo-kpi"><div class="fin-kpi-label">Ingresos Proyectados</div><div class="fin-kpi-value">${esc(fmtMoney(simIng))}</div></div>
         <div class="fin-holo-kpi tone-emerald"><div class="fin-kpi-label">EBITDA Proyectado</div><div class="fin-kpi-value">${esc(fmtMoney(simEbitda))}</div></div>
-        <div class="fin-holo-kpi tone-amber"><div class="fin-kpi-label">Impuesto Utilidades Proy.</div><div class="fin-kpi-value">${esc(fmtMoney(simImp))}</div></div>
-        <div class="fin-holo-kpi ${simNeta >= 0 ? "tone-emerald" : "tone-rose"}">
-          <div class="fin-kpi-label">Utilidad Libre Proyectada</div>
+        <div class="fin-holo-kpi tone-amber"><div class="fin-kpi-label">${simImp == null ? "Tributos: modelo pendiente" : "Impuesto Utilidades Proy."}</div><div class="fin-kpi-value">${esc(fmtMoney(simImp))}</div></div>
+        <div class="fin-holo-kpi ${simNeta == null ? "" : simNeta >= 0 ? "tone-emerald" : "tone-rose"}">
+          <div class="fin-kpi-label">${simNeta == null ? "Utilidad neta: sin base" : "Utilidad Libre Proyectada"}</div>
           <div class="fin-kpi-value">${esc(fmtMoney(simNeta))}</div>
           <div class="fin-kpi-meta"><span>Equivalente nacional:</span><b>${esc(fmtMoney(simNetaCup, "CUP"))}</b></div>
         </div>
@@ -957,8 +958,8 @@ function renderEstadosFinancieros() {
                 <tr><td>= EBIT (Resultado de Explotación)</td><td class="r fin-mono">${esc(fmtMoney(er.ebit))}</td></tr>
                 <tr><td>(−) Gastos Financieros y Bancarios</td><td class="r fin-mono">${esc(fmtMoney(-er.gastos_financieros))}</td></tr>
                 <tr class="tot-row"><td>= UTILIDAD ANTES DE IMPUESTOS</td><td class="r fin-mono">${esc(fmtMoney(er.utilidad))}</td></tr>
-                <tr><td>(−) Provisión Impuesto s/ Utilidades (${esc(d.perfil?.utilidades_pct || 35)} %)</td><td class="r fin-mono">${esc(fmtMoney(-er.impuesto_utilidades_estimado))}</td></tr>
-                <tr class="tot-row"><td>= UTILIDAD NETA DISPONIBLE</td><td class="r fin-mono">${esc(fmtMoney(er.utilidad_despues_impuestos))}</td></tr>
+                <tr><td>(−) ${er.impuesto_utilidades_estimado == null ? "Tributos · modelo pendiente de validar" : `Provisión Impuesto s/ Utilidades (${esc(d.perfil?.utilidades_pct ?? 35)} %)`}</td><td class="r fin-mono">${esc(er.impuesto_utilidades_estimado == null ? "Sin base" : fmtMoney(-er.impuesto_utilidades_estimado))}</td></tr>
+                <tr class="tot-row"><td>= ${er.utilidad_despues_impuestos == null ? "UTILIDAD NETA · SIN BASE VALIDADA" : "UTILIDAD NETA DISPONIBLE"}</td><td class="r fin-mono">${esc(fmtMoney(er.utilidad_despues_impuestos ?? er.utilidad))}</td></tr>
               </tbody>
             </table>
           </div>
@@ -1111,11 +1112,12 @@ function renderImpuestosYBancarizacion() {
       <section class="fin-glass-card">
         <div class="fin-card-head">
           <div>
-            <h3 class="fin-card-title">🇨🇺 Liquidación Tributaria Cuba · Ley 113 ONAT &amp; Bancarización BCC</h3>
+            <h3 class="fin-card-title">🇨🇺 Estimación tributaria Cuba · Ley 113 ONAT &amp; Bancarización BCC</h3>
             <span class="fin-card-sub">${esc(perfil.entidad_info?.regimen || "")}</span>
           </div>
           <span class="fin-badge warn">Tasa ${esc(cuba.tasa_conversion_cup || perfil.tasa_operativa)} CUP/USD</span>
         </div>
+        <p class="fin-card-sub" role="note">Cálculo orientativo de NovaGest; no es una declaración ni un modelo oficial de la ONAT. Para TCP, la liquidación queda sin base hasta validar modalidad, actividad, período, deducciones y formulario vigente con la documentación oficial y un contador antes de presentar o pagar.</p>
         <div class="fin-table-wrap">
           <table class="fin-table">
             <thead><tr><th>Párrafo ONAT</th><th>Tributo / Contribución</th><th>Calendario</th><th class="r">USD</th><th class="r">Equivalente CUP</th></tr></thead>
@@ -1129,7 +1131,7 @@ function renderImpuestosYBancarizacion() {
                   <td class="r fin-mono">${esc(fmtMoney(c.monto_cup, "CUP"))}</td>
                 </tr>`).join("")}
               <tr class="tot-row">
-                <td colspan="3">TOTAL OBLIGACIÓN ESTIMADA ONAT</td>
+                <td colspan="3">${cuba.estado_modelo === "PENDIENTE_VALIDACION" ? "TOTAL ONAT · PENDIENTE DE MODELO" : "TOTAL ESTIMADO ONAT"}</td>
                 <td class="r fin-mono">${esc(fmtMoney(cuba.total_usd))}</td>
                 <td class="r fin-mono">${esc(fmtMoney(cuba.total_cup, "CUP"))}</td>
               </tr>
@@ -1459,15 +1461,16 @@ function renderCatalogoYQr() {
       <section class="fin-glass-card">
         <div class="fin-card-head">
           <div>
-            <h3 class="fin-card-title">🔐 Pasarela de Cobro QR con Firma ECDSA P-256 (Anti-Phishing)</h3>
-            <span class="fin-card-sub">Cada QR emitido viaja firmado con curva elíptica NIST P-256 para impedir alteración de cuentas</span>
+            <h3 class="fin-card-title">🔐 Solicitudes de cobro QR firmadas · ECDSA P-256</h3>
+            <span class="fin-card-sub">La firma detecta alteraciones del contenido emitido por NovaGest; no constituye una integración ni una confirmación bancaria.</span>
           </div>
           <span class="fin-badge ok">ECDSA-P256</span>
         </div>
+        <p class="fin-card-sub" role="note">NovaGest no se conecta a Transfermóvil ni ENZONA, no inicia transferencias y no recibe confirmaciones de pago. Verifica el abono en la aplicación o cuenta bancaria oficial antes de registrar el cobro. No cargues aquí claves, PIN, códigos SMS ni credenciales bancarias.</p>
         ${st.canEdit ? `
           <form id="finQrConfigForm" class="fin-form-grid fin-mb-sm">
             <label>Titular oficial<input type="text" name="titular" class="fin-input" value="${esc(cfg.titular || "")}" required /></label>
-            <label>Banco / Pasarela (BPA, BANDEC, Metropolitano, Zelle)<input type="text" name="banco" class="fin-input" value="${esc(cfg.banco || "")}" required /></label>
+            <label>Banco / canal de cobro (referencia)<input type="text" name="banco" class="fin-input" value="${esc(cfg.banco || "")}" required /></label>
             <label>Número de Cuenta / Tarjeta / Alias<input type="text" name="cuenta" class="fin-input fin-mono" value="${esc(cfg.cuenta || "")}" required /></label>
             <label>Moneda base<select name="moneda" class="fin-select">${["USD", "CUP", "MLC", "EUR"].map((m) => `<option value="${m}" ${(cfg.moneda || "USD") === m ? "selected" : ""}>${m}</option>`).join("")}</select></label>
             <label>Referencia fija<input type="text" name="referencia" class="fin-input" value="${esc(cfg.referencia || "")}" /></label>
@@ -1578,6 +1581,7 @@ function exportarCsvEjecutivo() {
 
 function pintarVista() {
   if (!st.root) return;
+  st.palette = leerPaletaGlobal();
   const perfil = st.dossier?.perfil || {};
   const marcoBadge = perfil.marco === "CUBA_NCIF"
     ? "🇨🇺 NCIF Cuba · ONAT · BCC"
@@ -1596,17 +1600,14 @@ function pintarVista() {
   else contenidoTab = renderCatalogoYQr();
 
   const html = `
-    <section class="fin-cockpit ${st.boardroom ? "boardroom-mode" : ""}" data-fin-palette="${esc(st.palette)}">
+    <section class="fin-cockpit ${st.boardroom ? "boardroom-mode" : ""}">
       <header class="fin-hero-bar">
         <div class="fin-hero-title-wrap">
-          <div class="fin-eyebrow"><span class="fin-pulse-dot"></span> NEBULA QUANTUM FINANCIAL COCKPIT · ${esc(marcoBadge)}</div>
+          <div class="fin-eyebrow"><span class="fin-pulse-dot"></span> NOVAGEST · ${esc(st.palette.toUpperCase())} · ${esc(marcoBadge)}</div>
           <h2 class="fin-hero-title">Dirección Económica, Contable y Tributaria</h2>
           <p class="fin-hero-sub">${esc(perfil.entidad_info?.etiqueta || "MIPYME / Sociedad Comercial")} · Moneda funcional ${esc(perfil.moneda_funcional || "USD")} · Seguridad ECC P-256</p>
         </div>
         <div class="fin-hero-actions">
-          <div class="fin-palette-bar" role="group" aria-label="Paleta visual del cockpit">
-            ${PALETAS.map(([k, l]) => `<button type="button" class="fin-pal-chip ${st.palette === k ? "on" : ""}" data-fin-pal="${esc(k)}">${esc(l)}</button>`).join("")}
-          </div>
           ${st.canEdit ? `<button type="button" class="fin-btn emerald" data-fin-act="sync-pos" title="Contabiliza ventas y gastos operativos automáticamente">🔄 Sincronizar POS</button>` : ""}
           <button type="button" class="fin-btn ghost" data-fin-act="export-doc">⬇ Dossier .DOC</button>
           <button type="button" class="fin-btn ghost" data-fin-act="export-csv">⬇ Datos .CSV</button>
@@ -1617,8 +1618,8 @@ function pintarVista() {
 
       <div class="fin-command-strip">
         <div class="fin-filter-group">
-          <label>Desde <input type="date" id="finDesde" class="fin-input" value="${esc(st.desde)}" /></label>
-          <label>Hasta <input type="date" id="finHasta" class="fin-input" value="${esc(st.hasta)}" /></label>
+          <label>Desde <input type="date" id="finDesde" class="fin-input" value="${esc(st.desde)}" max="${esc(st.hasta || todayISO())}" /></label>
+          <label>Hasta <input type="date" id="finHasta" class="fin-input" value="${esc(st.hasta)}" min="${esc(st.desde)}" max="${todayISO()}" /></label>
           <label>Centro
             <select id="finCentro" class="fin-select">
               <option value="">Consolidado general</option>
@@ -1721,12 +1722,6 @@ function enlazarDelegacion(root) {
     }
     if (btn.dataset.capMode) {
       st.modoCaptura = btn.dataset.capMode;
-      pintarVista();
-      return;
-    }
-    if (btn.dataset.finPal) {
-      st.palette = btn.dataset.finPal;
-      try { localStorage.setItem("novagest.fin.palette", st.palette); } catch { /* ignore */ }
       pintarVista();
       return;
     }
@@ -1848,9 +1843,22 @@ function enlazarDelegacion(root) {
 
   root.addEventListener("change", (ev) => {
     const t = ev.target;
-    if (t.id === "finDesde") st.desde = t.value;
-    else if (t.id === "finHasta") st.hasta = t.value;
-    else if (t.id === "finCentro") st.centro = t.value;
+    if (t.id === "finDesde") {
+      const hoy = todayISO();
+      st.desde = t.value > hoy ? hoy : t.value;
+      if (st.hasta && st.desde > st.hasta) st.hasta = st.desde;
+      const hasta = root.querySelector("#finHasta");
+      if (hasta) { hasta.min = st.desde; hasta.value = st.hasta; }
+      t.max = st.hasta || hoy;
+    } else if (t.id === "finHasta") {
+      const hoy = todayISO();
+      st.hasta = t.value > hoy ? hoy : t.value;
+      if (st.desde && st.hasta < st.desde) st.desde = st.hasta;
+      const desde = root.querySelector("#finDesde");
+      if (desde) { desde.max = st.hasta || hoy; desde.value = st.desde; }
+      t.min = st.desde;
+      t.max = hoy;
+    } else if (t.id === "finCentro") st.centro = t.value;
     else if (t.dataset.lnIdx != null) {
       const row = st.lineasManuales[Number(t.dataset.lnIdx)];
       if (row) {
@@ -1942,7 +1950,7 @@ function enlazarDelegacion(root) {
 export async function montarFinanzas(rootEl) {
   if (!rootEl) return;
   st.root = rootEl;
-  st.palette = leerPaletaInicial();
+  st.palette = leerPaletaGlobal();
   enlazarDelegacion(rootEl);
 
   if (typeof ResizeObserver !== "undefined" && !_resizeObs) {
@@ -1957,6 +1965,7 @@ export async function montarFinanzas(rootEl) {
 
 if (typeof window !== "undefined") {
   window.addEventListener("novagest:theme", () => {
+    st.palette = leerPaletaGlobal();
     repintarTodosLosGraficos();
   });
   // Auto-montaje cuando se abre directamente web/financiero.html

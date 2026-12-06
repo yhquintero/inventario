@@ -46,7 +46,7 @@
    v70: guarda de integridad de datos en el servidor, informe de integridad en Seguridad,
         identificadores criptográficos y defensas de navegador contra scripts inyectados.
    v69: Nebula Quantum Financial Cockpit (NCIF Cuba + NIIF/IFRS), seguridad ECC P-256 y retiro de importador de libros personales Excel. */
-const CACHE = "novagest-v93";
+const CACHE = "novagest-v94";
 const SHELL = [
   "./js/fpa.js",
   "./access-diagnostics.html", "./css/access-diagnostics.css", "./js/access-diagnostics.js",

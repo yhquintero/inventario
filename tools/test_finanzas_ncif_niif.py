@@ -103,6 +103,16 @@ def main() -> None:
     }, role="ECONOMICO")
     assert st_prof == 200 and prof["perfil"]["tipo_entidad"] == "MIPYME_PRIVADA"
 
+    # El régimen TCP no usa una tasa plana inventada si faltan modalidad/modelo oficial.
+    tcp_liq = server.financiero.calcular_liquidacion_tributaria(
+        {**server.financiero.PERFIL_DEFECTO, "tipo_entidad": "TCP"},
+        ingresos_operativos=10000, gastos_salarios=0, utilidad_antes_impuestos=5000,
+    )
+    assert tcp_liq["cuba_onat"]["estado_modelo"] == "PENDIENTE_VALIDACION"
+    assert tcp_liq["cuba_onat"]["total_usd"] is None
+    assert tcp_liq["cuba_onat"]["total_cup"] is None
+    assert tcp_liq["cuba_onat"]["conceptos"][0]["monto"] is None
+
     # 3. Tarjetas Inteligentes sin tecnicismos (`/api/fin/operacion-guiada`)
     st_op1, op1 = call("POST", "/api/fin/operacion-guiada", {
         "plantilla_id": "aporte_capital",
