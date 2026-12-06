@@ -31,6 +31,7 @@ import eltoque  # noqa: E402
 import financiero  # noqa: E402  · módulo económico-financiero (contabilidad)
 import tls_ecc  # noqa: E402     · TLS de curva elíptica (ECDHE/ECDSA P-256) y firmas digitales
 import warehouse_clear  # noqa: E402
+import guarda  # noqa: E402  · validación de integridad del estado (defensa en profundidad)
 
 def server_code_fingerprint():
     """Fingerprint executable sources, never data, credentials or filesystem paths."""
@@ -933,7 +934,8 @@ def fernet():
 def make_backup(kind="auto", user="sistema"):
     st = q("SELECT version,data FROM app_state WHERE id=1", one=True)
     payload = {
-        "createdAt": now(), "kind": kind, "version": st["version"], "state": json.loads(st["data"]) if st["data"] else None,
+        "createdAt": now(), "kind": kind, "version": st["version"],
+        "state": guarda.sanear(json.loads(st["data"])) if st["data"] else None,
         "closedDays": [dict(r) for r in q("SELECT * FROM closed_days")],
         "users": [dict(r) for r in q("SELECT * FROM users")],
         "licenses": [dict(r) for r in q("SELECT * FROM licenses")],
@@ -948,7 +950,9 @@ def make_backup(kind="auto", user="sistema"):
         "finBudgets": [dict(r) for r in q("SELECT * FROM fin_presupuestos")],
         "finProfile": [dict(r) for r in q("SELECT * FROM fin_perfil")],
     }
-    blob = cifrar_copia(gzip.compress(json.dumps(payload, ensure_ascii=False).encode()))
+    # `allow_nan=False`: una copia que no se puede volver a leer como JSON estándar
+    # no sirve de nada; mejor fallar al crearla (y quedar en el registro) que al restaurar.
+    blob = cifrar_copia(gzip.compress(json.dumps(payload, ensure_ascii=False, allow_nan=False).encode()))
     name = dt.datetime.now().strftime(f"novagest_%Y-%m-%d_%H%M%S_{kind}.bak")
     ruta = os.path.join(BACKUPS, name)
     with open(ruta, "wb") as f: f.write(blob)
@@ -987,8 +991,15 @@ def replicar_copia(blob, name, user="sistema"):
 
 
 def abrir_copia(blob):
-    """Descifra y descomprime una copia. Es lo que usa la verificación de S-14."""
-    return json.loads(gzip.decompress(descifrar_copia(blob)))
+    """Descifra y descomprime una copia. Es lo que usa la verificación de S-14.
+
+    Rechaza `NaN`/`Infinity`: son válidos para Python pero no para el JSON
+    estándar. Una copia manipulada no debe poder meter números imposibles que
+    luego se sirvieran a los clientes.
+    """
+    def _no_admitido(valor):
+        raise ValueError(f"La copia contiene un valor no permitido: {valor}")
+    return json.loads(gzip.decompress(descifrar_copia(blob)), parse_constant=_no_admitido)
 
 
 def read_backup(name):
@@ -1605,8 +1616,18 @@ MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=ut
         ".css": "text/css; charset=utf-8", ".png": "image/png", ".jpg": "image/jpeg", ".json": "application/json", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".webmanifest": "application/manifest+json", ".txt": "text/plain; charset=utf-8", ".woff2": "font/woff2"}
 # Sin 'unsafe-inline': los estilos en línea se migraron a clases/data-* + CSSOM
 # y ningún script en línea se ejecuta. Ver docs/CUMPLIMIENTO.md y MEJORA_CONTINUA.
+# Páginas independientes (no forman parte de la SPA) que usan estilos en línea.
+DIAGNOSTIC_PAGES = {"access-diagnostics.html", "recovery.html"}
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; "
        "font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'")
+# Diagnósticos de acceso y recuperación: son páginas independientes de la SPA y
+# necesitan hablar con la API del propio servidor aunque se abran por una IP de la
+# red local distinta de la del `Host` que ven (por ejemplo al diagnosticar por qué
+# no entra el móvil). `connect-src 'self' http: https:` permite ese sondeo de solo
+# lectura; el resto de la política (sin scripts ni estilos en línea) se mantiene.
+CSP_DIAGNOSTICO = ("default-src 'self'; script-src 'self'; style-src 'self'; "
+                   "font-src 'self'; img-src 'self' data:; connect-src 'self' http: https:; "
+                   "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'")
 
 # Límite de peticiones por IP (además del bloqueo por cuenta que ya existe):
 # (método, ruta) -> (máximo, ventana en segundos)
@@ -1637,6 +1658,10 @@ def cleanup_rate_hits(t=None):
 
 RATE_LIMITS = {
     ("GET", "/api/exchange/divisa"): (12, 60),
+    # Probar claves a ciegas (activar/verificar) es barato para el atacante y caro
+    # para el servidor: se limita por IP como el acceso.
+    ("POST", "/api/license/activate"): (20, 3600),
+    ("POST", "/api/license/verify"): (30, 3600),
     ("POST", "/api/login"): (30, 60),
     ("POST", "/api/recover"): (10, 3600),
     ("POST", "/api/license/request"): (10, 3600),
@@ -1676,6 +1701,31 @@ class Api(BaseHTTPRequestHandler):
     def secure(self):
         return HTTPS or (self.trusted_proxy() and self.headers.get("X-Forwarded-Proto", "").lower() == "https")
 
+    def origen_propio(self):
+        """¿La mutación viene de este mismo sitio?
+
+        `Sec-Fetch-Site` (navegadores modernos) vale `same-origin`/`none` en lo
+        legítimo y `cross-site` en un ataque CSRF. Si no viene, se compara
+        `Origin`/`Referer` con el `Host` de la petición. Sin ninguna de las dos
+        (App Android, scripts autorizados con Bearer) se acepta: la cabecera
+        X-CP ya impide que un formulario de otro sitio lo consiga.
+        """
+        sitio = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if sitio:
+            return sitio in ("same-origin", "none", "same-site-for-legacy")
+        origen = (self.headers.get("Origin") or "").strip().lower()
+        if not origen:
+            referer = (self.headers.get("Referer") or "").strip().lower()
+            if not referer:
+                return True
+            try:
+                origen = "{}://{}".format(*urlparse(referer)[0:2])
+            except Exception:
+                return False
+        extras = {o.strip().lower().rstrip("/") for o in os.environ.get("NOVAGEST_EXTRA_ORIGINS", "").split(",") if o.strip()}
+        host = (self.headers.get("Host") or "").strip().lower()
+        return origen in extras or urlparse(origen).netloc == host
+
     def headers_common(self):
         self.send_header("X-Content-Type-Options", "nosniff")
         if not ALLOW_EMBED:
@@ -1685,10 +1735,11 @@ class Api(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
         self.send_header("Permissions-Policy", "geolocation=(), microphone=(), camera=(self)")
         self.send_header("X-Permitted-Cross-Domain-Policies", "none")
-        csp_val = CSP.replace("frame-ancestors 'self'", "frame-ancestors 'self' https:") if ALLOW_EMBED else CSP
+        base_csp = CSP_DIAGNOSTICO if getattr(self, "_csp_diagnostico", False) else CSP
+        csp_val = base_csp.replace("frame-ancestors 'self'", "frame-ancestors 'self' https:") if ALLOW_EMBED else base_csp
         self.send_header("Content-Security-Policy", csp_val)
         self.send_header("Vary", "Accept-Encoding")
-        if self.secure(): self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        if self.secure(): self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload")
 
     def accepts_gzip(self):
         return "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
@@ -1743,8 +1794,16 @@ class Api(BaseHTTPRequestHandler):
         if n < 0:
             raise ValueError("Content-Length inválido")
         if n > tope: raise PayloadTooLarge(tope)
+        tipo = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if n and tipo and tipo != "application/json":
+            raise ValueError("El cuerpo debe enviarse como application/json")
         try:
-            obj = json.loads(self.rfile.read(n) or b"{}")
+            # parse_constant rechaza Infinity/NaN: son válidos para Python pero no
+            # para el JSON estándar y romperían a cualquier cliente JavaScript.
+            obj = json.loads(
+                self.rfile.read(n) or b"{}",
+                parse_constant=lambda c: (_ for _ in ()).throw(ValueError(f"Valor no admitido: {c}")),
+            )
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise ValueError("El cuerpo debe ser JSON válido") from exc
         if not isinstance(obj, dict):
@@ -1805,6 +1864,12 @@ class Api(BaseHTTPRequestHandler):
         # CSRF: toda petición que modifica exige la cabecera X-CP (un formulario de otro sitio no puede ponerla)
         if effective_method != "GET" and self.headers.get("X-CP") != "1":
             return self.err(403, "Falta cabecera anti-CSRF")
+        # Segunda barrera CSRF: el navegador envía Origin en toda mutación. La App
+        # Android y las herramientas no lo envían y siguen funcionando; si viene,
+        # tiene que ser este mismo origen (o el declarado en NOVAGEST_EXTRA_ORIGINS
+        # para una Web embebida legítima).
+        if effective_method != "GET" and not self.origen_propio():
+            return self.send_json(403, {"error": "Origen no permitido para modificar datos.", "code": "BAD_ORIGIN"})
         # Límite de peticiones por IP: rutas sensibles tienen su propio tope (RATE_LIMITS)
         # y el resto de mutaciones (POST/PUT/DELETE) lleva un tope por defecto (H8, auditoría 2026).
         limit = RATE_LIMITS.get((effective_method, path)) or ((int(os.environ.get("RATE_MUT_MAX", "120")), 60) if effective_method != "GET" else None)
@@ -1851,6 +1916,7 @@ class Api(BaseHTTPRequestHandler):
             self.headers_common()
             self.end_headers()
             return
+        self._csp_diagnostico = os.path.basename(full) in DIAGNOSTIC_PAGES
         mime = MIME.get(os.path.splitext(full)[1], "application/octet-stream")
         # Solo se almacena en memoria texto comprimible y pequeño. Los binarios y
         # archivos grandes se envían por bloques para evitar duplicar su tamaño en RAM.
@@ -3108,7 +3174,7 @@ def state_get(h, u, _):
     if changed:
         audit(u["username"], "MIGRATE", "Datos convertidos al módulo de almacenes", h.ip())
     cerrados = [dict(x, snapshot=None) for x in q("SELECT date,closed_by,closed_at,note FROM closed_days ORDER BY date DESC")]
-    estado = json.loads(r["data"]) if r["data"] else None
+    estado = guarda.sanear(json.loads(r["data"])) if r["data"] else None
     visible = state_for_role(estado, u["role"])
     base = {"version": r["version"], "updatedBy": r["updated_by"], "updatedAt": r["updated_at"], "closedDays": cerrados,
             "readableSections": readable_state_sections(estado, u["role"])}
@@ -3179,6 +3245,75 @@ def exchange_divisa(h, u, _):
     h.send_json(200, {"ok": True, **result})
 
 
+def revisar_integridad(estado):
+    """Comprueba el estado guardado sin modificarlo (informe para el titular).
+
+    Devuelve una lista de hallazgos con severidad. Es la versión «de consulta» de
+    la guarda: sirve para detectar a posteriori ediciones hechas por detrás
+    (SQLite abierto a mano, copia retocada) sin bloquear la operación normal.
+    """
+    hallazgos = []
+    if not isinstance(estado, dict):
+        return [{"severidad": "alta", "tipo": "documento", "detalle": "El estado guardado no es un objeto."}]
+    # 1) Estructura y contenido no válido.
+    try:
+        guarda.validar(json.loads(json.dumps(estado)), modo="reparar")
+    except guarda.GuardaError as exc:
+        for motivo in exc.motivos[:20]:
+            hallazgos.append({"severidad": "alta", "tipo": "estructura", "detalle": motivo})
+    # 2) Importes descuadrados.
+    for aviso in guarda._avisos_aritmeticos(estado)[:20]:
+        hallazgos.append({"severidad": "media", "tipo": "importe", "detalle": aviso})
+    # 3) Existencias distintas de las que resultan del libro de movimientos.
+    calculado = guarda.recalcular_existencias(estado)
+    for prod in estado.get("products") or []:
+        if not isinstance(prod, dict) or prod.get("id") is None:
+            continue
+        esperado = calculado.get(str(prod["id"]))
+        if not esperado:
+            continue
+        if abs(guarda._redondear(prod.get("stockActual")) - esperado["stockActual"]) > guarda.TOLERANCIA:
+            hallazgos.append({"severidad": "alta", "tipo": "existencias",
+                              "detalle": f"«{str(prod.get('name'))[:60]}»: guardado {prod.get('stockActual')}, "
+                                         f"libro de movimientos {esperado['stockActual']}"})
+    # 4) Movimientos que apuntan a productos o almacenes inexistentes.
+    productos = {str(p.get("id")) for p in estado.get("products") or [] if isinstance(p, dict)}
+    almacenes = {str(w.get("id")) for w in estado.get("warehouses") or [] if isinstance(w, dict)}
+    for mov in estado.get("movements") or []:
+        if not isinstance(mov, dict) or mov.get("deletedAt"):
+            continue
+        if mov.get("productId") is not None and str(mov.get("productId")) not in productos:
+            hallazgos.append({"severidad": "media", "tipo": "referencia",
+                              "detalle": f"movimiento {str(mov.get('id'))[:30]} con producto inexistente"})
+        if mov.get("warehouseId") and str(mov.get("warehouseId")) not in almacenes:
+            hallazgos.append({"severidad": "baja", "tipo": "referencia",
+                              "detalle": f"movimiento {str(mov.get('id'))[:30]} con almacén inexistente"})
+    return hallazgos[:60]
+
+
+@route("GET", "/api/integrity/verify", roles=ADMINS | {"ECONOMICO", "CONTADOR", "AUDITOR", "SUPERVISOR"})
+def integrity_verify(h, u, _):
+    """Informe de integridad de los datos guardados (solo lectura)."""
+    r = q("SELECT version,data,updated_at,updated_by FROM app_state WHERE id=1", one=True)
+    estado = json.loads(r["data"]) if r and r["data"] else {}
+    hallazgos = revisar_integridad(estado)
+    por_severidad = {}
+    for hallazgo in hallazgos:
+        por_severidad[hallazgo["severidad"]] = por_severidad.get(hallazgo["severidad"], 0) + 1
+    h.send_json(200, {
+        "ok": not any(x["severidad"] in ("alta", "critica") for x in hallazgos),
+        "version": r["version"] if r else 0,
+        "updatedAt": r["updated_at"] if r else None,
+        "updatedBy": r["updated_by"] if r else None,
+        "checkedAt": now(),
+        "resumen": por_severidad,
+        "hallazgos": hallazgos,
+        "sello": guarda.sello(estado) if isinstance(estado, dict) else None,
+        "nota": "Comprobación de solo lectura: no modifica los datos. Ejecútela tras una "
+                "restauración o cuando sospeche de cambios externos.",
+    })
+
+
 @route("GET", "/api/state/version")
 def state_version(h, u, _):
     r = q("SELECT version,updated_by,updated_at FROM app_state WHERE id=1", one=True)
@@ -3192,6 +3327,7 @@ def state_put(h, u, _):
     except PayloadTooLarge:
         return h.err(413, f"El estado de la base es demasiado grande para guardarlo (máximo {MAX_STATE // (1024 * 1024)} MB). "
                           "Limpia los almacenes que no uses o recorta el historial de entradas (Copias → estado).")
+    informe = {}
     with _lock:
         r = q("SELECT * FROM app_state WHERE id=1", one=True)
         if int(b.get("version", -1)) != r["version"]:
@@ -3217,14 +3353,36 @@ def state_put(h, u, _):
         else:
             bad = validate_change(json.loads(r["data"]), new, u["role"], closed_set())
             if bad: return h.err(*bad)
+        # Un estado nulo borraría el negocio: solo la operación administrativa de
+        # vaciado puede hacerlo, y esta ruta nunca la sustituye.
+        if isinstance(new, dict) or new is None:
+            if new is None:
+                return h.err(400, "El estado no puede quedar vacío desde este guardado. "
+                                  "Use «Vaciar proyecto» con su aprobación para borrar los datos.")
         if isinstance(new, dict):
+            # Guarda de integridad (defensa en profundidad): rechaza tipos imposibles,
+            # NaN/Infinity, claves de contaminación de prototipo, identificadores
+            # duplicados y fechas inválidas; recalcula importes y existencias con el
+            # libro de movimientos. Lo que repara se audita y se informa al cliente.
+            try:
+                informe = guarda.validar(new, modo=os.environ.get("STATE_GUARD_MODE", "reparar"))
+            except guarda.GuardaError as exc:
+                audit(u["username"], "STATE_REJECTED",
+                      f"Guardado bloqueado: {exc.mensaje} · {'; '.join(exc.motivos[:3])}", h.ip())
+                return h.send_json(exc.codigo, {**exc.as_dict(), "version": r["version"]})
             compactar_estado(new)
         v = r["version"] + 1
         q("UPDATE app_state SET version=?, data=?, updated_at=?, updated_by=? WHERE id=1",
           (v, json.dumps(new, ensure_ascii=False, separators=(",", ":")), now(), u["display_name"]))
         index_state_changes(new, v)
     if r["data"] is None: audit(u["username"], "SEED", "Datos iniciales cargados desde el Excel", h.ip())
-    h.send_json(200, {"ok": True, "version": v})
+    if informe.get("repaired"):
+        audit(u["username"], "STATE_REPAIRED",
+              f"{informe['repaired']} producto(s) con existencias corregidas por el libro de movimientos · v{v}", h.ip())
+    if informe.get("warnings"):
+        audit(u["username"], "STATE_WARN",
+              f"Importes descuadrados detectados: {informe['warnings'][0][:120]}", h.ip())
+    h.send_json(200, {"ok": True, "version": v, "integrity": informe})
 
 
 RESET_TABLES = {"closedDays": "closed_days", "finEntries": "fin_asientos", "finLines": "fin_lineas",
@@ -3647,6 +3805,13 @@ def backups_restore(h, u, name):
         require_critical_approval(b.get("approvalId"), "restore", backup_digest(data), u["username"])
     except ValueError as exc:
         return h.err(403, str(exc))
+    try:
+        guarda.validar(data.get("state") or {}, modo=os.environ.get("STATE_GUARD_MODE", "reparar"))
+    except guarda.GuardaError as exc:
+        audit(u["username"], "BACKUP_RESTORE_REJECTED",
+              f"{name}: {exc.mensaje} · {'; '.join(exc.motivos[:3])}", h.ip())
+        return h.send_json(exc.codigo, {"error": "La copia contiene datos no válidos y no se ha restaurado. " + exc.mensaje,
+                                        "motivos": exc.motivos[:10], "code": "BACKUP_REJECTED"})
     make_backup("pre-restore", u["username"])
 
 

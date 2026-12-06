@@ -276,8 +276,25 @@ try {
   }
 } catch {}
 
+/**
+ * Identificador único de un registro.
+ *
+ * Usa `crypto.getRandomValues` (no `Math.random`): los identificadores viajan al
+ * servidor y a las auditorías, y con un generador predecible se puede adivinar
+ * el de un registro ajeno o forzar una colisión entre dos equipos. El decimal de
+ * `Date.now()` evita además que dos registros creados en el mismo milisegundo en
+ * el mismo equipo compartan identificador (antes solo cabía esperar 36^8).
+ */
 function uid(prefix = "id") {
-  return prefix + "_" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  let azar = "";
+  if (globalThis.crypto?.getRandomValues) {
+    const bytes = crypto.getRandomValues(new Uint8Array(12));
+    azar = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  } else {
+    // Navegador muy antiguo sin Web Crypto: se mantiene un valor improbable.
+    azar = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+  }
+  return `${prefix}_${Date.now().toString(36)}${azar.slice(0, 16)}`;
 }
 
 function emptyState() {
@@ -633,6 +650,14 @@ class Store {
       this.version = r.version;
       this.lastSaved = Date.now();
       this.setSync("ok");
+      // La guarda del servidor puede haber recalculado existencias o importes.
+      // Se avisa una sola vez por sesión de guardado para no repetir el mensaje.
+      const rep = r.integrity?.repaired || 0;
+      if (rep && this._repairedNotice !== r.version) {
+        this._repairedNotice = r.version;
+        this.onNotice(`El servidor comprobó los datos y corrigió las existencias de ${rep} producto(s) con el libro de movimientos.`, "info");
+        this._rev++;
+      }
       if (this.dirty) {
         // La respuesta confirma solo el estado enviado, no cambios posteriores.
         // Conserva la versión más reciente antes de iniciar el siguiente envío.
@@ -1785,19 +1810,23 @@ class Store {
         if (mw !== wid) continue;
         m.stockInicial = stock;
         m.stockFinal = stockFinal(stock, m.type, m.quantity);
-        m.importeUsd = m.type === "VENTA"
-          ? (m.importedAmountUsd != null ? round2(m.importedAmountUsd) : importeUsd(m.type, m.quantity, m.unitPriceUsd))
-          : 0;
+        // Misma fórmula que la guarda del servidor (server/guarda.py): si aquí se
+        // calculara distinto, cada guardado vendría "descuadrado" y el servidor
+        // tendría que repararlo. La comisión no depende del tipo de movimiento:
+        // es un dato del producto que se captura en ese momento.
+        const importeCalculado = m.importedAmountUsd != null
+          ? m.importedAmountUsd
+          : round2((Number(m.quantity) || 0) * (Number(m.unitPriceUsd) || 0));
+        m.importeUsd = m.type === "VENTA" ? round2(importeCalculado) : 0;
         if (m.type === "VENTA") {
           if (m.unitCostUsd == null) m.unitCostUsd = Number(prod.precioCostoUsd) || 0;
           m.costoUsd = round2(m.quantity * (Number(m.unitCostUsd) || 0));
-          m.comisionCup = m.importedCommissionCup != null
-            ? round2(m.importedCommissionCup)
-            : (!soloGestor || m.center === "GESTOR" ? round2(m.quantity * (prod.comisionCup || 0)) : 0);
         } else {
           m.costoUsd = 0;
-          m.comisionCup = 0;
         }
+        m.comisionCup = m.importedCommissionCup != null
+          ? round2(m.importedCommissionCup)
+          : (!soloGestor || m.center === "GESTOR" ? round2((Number(m.quantity) || 0) * (Number(prod.comisionCup) || 0)) : 0);
         if (m.stockFinal < -1e-9 && !err) err = `Stock insuficiente de ${prod.name} en «${this.warehouseName(wid)}» el ${m.date} (quedaría en ${m.stockFinal}).`;
         stock = m.stockFinal;
       }

@@ -26,7 +26,17 @@ s, h, b = req("/")
 for cab in ("X-Frame-Options", "X-Content-Type-Options", "Referrer-Policy"):
     check(cab, cab in h)
 check("CSP con frame-ancestors", "frame-ancestors" in h.get("Content-Security-Policy", ""))
-check("CSP sin unsafe-inline", "unsafe-inline" not in h.get("Content-Security-Policy", ""))
+check("CSP de la app sin unsafe-inline", "unsafe-inline" not in (h.get("Content-Security-Policy") or ""))
+# HSTS solo tiene sentido (y solo se envía) cuando la respuesta viaja por TLS:
+# anunciarlo por HTTP sería inútil y confundiría al operador. Por HTTP se comprueba
+# lo contrario: que NO se envíe; por HTTPS, que lleve preload.
+es_https = BASE.lower().startswith("https://")
+if es_https:
+    check("HSTS con preload", "preload" in (h.get("Strict-Transport-Security") or ""))
+else:
+    check("sin HSTS por HTTP (correcto: solo con TLS)", "Strict-Transport-Security" not in h)
+check("sin X-Powered-By", "X-Powered-By" not in h)
+check("servidor sin versión en la cabecera", "Server" not in h or "NovaGest" in (h.get("Server") or ""))
 print("== Divulgación responsable ==")
 s, h, b = req("/.well-known/security.txt"); check("security.txt publicado", s == 200 and b"Contact:" in b, f"[{s}]")
 print(f"\nAsserts fallidos: {fail} (ok: {ok})")

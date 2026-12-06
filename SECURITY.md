@@ -62,6 +62,8 @@ No incluyas datos personales reales, claves de licencia válidas, contraseñas n
 - **Sesiones con caducidad** por inactividad (20 min) y por duración máxima (12 h), configurables con `SESSION_IDLE_MIN` y `SESSION_MAX_HOURS`.
 - **Permisos validados en el servidor**, cabecera **anti-CSRF** en toda petición que modifica datos y **límite de peticiones por IP** en acceso, recuperación y solicitudes de licencia.
 - **Cabeceras de seguridad**: Content-Security-Policy, `X-Frame-Options`, `X-Content-Type-Options: nosniff`, `Referrer-Policy` y HSTS cuando se sirve por HTTPS.
+- **Guarda de integridad del estado**: cada guardado se valida antes de escribirse. Se rechazan tipos imposibles, `NaN`/`Infinity`, claves de contaminación de prototipo, identificadores duplicados, fechas inválidas, cantidades no positivas y documentos con más de 250 000 registros; las existencias se recalculan con el libro de movimientos y cualquier reparación queda auditada (`STATE_REJECTED` / `STATE_REPAIRED`). Un informe de solo lectura (`GET /api/integrity/verify`) detecta ediciones hechas por detrás en la base. Detalle en [docs/GUARDA_INTEGRIDAD_Y_ANTISABOTAJE.md](docs/GUARDA_INTEGRIDAD_Y_ANTISABOTAJE.md).
+- **Cabecera Origin verificada** en toda mutación, además de la cabecera anti-CSRF `X-CP`.
 - **Licencias firmadas** con HMAC-SHA256 y un secreto propio de cada instalación.
 - **Copias de seguridad cifradas** (Fernet) cada día, con rotación y réplica opcional fuera del equipo; **auditoría** de las acciones de cada usuario.
 - **Dependencias vigiladas** con Dependabot y una auditoría `pip-audit` en la integración continua.
@@ -122,7 +124,8 @@ Please include the affected component (Web, Android, server/API, license generat
 - **Passwords** hashed with PBKDF2-SHA256 (210,000 iterations) and a **5-minute lockout after 5 failed attempts**.
 - **Two-step verification (TOTP)** with recovery codes, required by default for the Administrator role (`REQUIRE_ADMIN_TOTP=1`).
 - **Expiring sessions** after inactivity (20 min) and a maximum duration (12 h), configurable with `SESSION_IDLE_MIN` and `SESSION_MAX_HOURS`.
-- **Server-side permission checks**, an **anti-CSRF** header on every state-changing request, and **per-IP rate limits** on sign-in, recovery, and license requests.
+- **Server-side permission checks**, an **anti-CSRF** header on every state-changing request, an **Origin/Sec-Fetch-Site check**, and **per-IP rate limits** on sign-in, recovery, and license requests.
+- **State integrity guard**: every save is validated before it is written. Impossible types, `NaN`/`Infinity`, prototype-pollution keys, duplicate identifiers, invalid dates, non-positive quantities, and documents over 250,000 records are rejected; stock levels are recomputed from the movement ledger and every repair is audited (`STATE_REJECTED` / `STATE_REPAIRED`). A read-only report (`GET /api/integrity/verify`) detects edits made behind the app's back. Details in [docs/GUARDA_INTEGRIDAD_Y_ANTISABOTAJE.md](docs/GUARDA_INTEGRIDAD_Y_ANTISABOTAJE.md).
 - **Security headers**: Content-Security-Policy, `X-Frame-Options`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, and HSTS when served over HTTPS.
 - **Signed licenses** using HMAC-SHA256 with a per-installation secret.
 - **Encrypted daily backups** (Fernet) with rotation and optional off-device replication, plus an **audit log** of every user's actions.

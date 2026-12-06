@@ -51,7 +51,12 @@ function getDiagnosticTabId(storage) {
   try {
     let id = storage?.getItem(TAB_ID_KEY) || "";
     if (!/^[a-f0-9]{8}$/.test(id)) {
-      id = (globalThis.crypto?.randomUUID?.().replaceAll("-", "") || `${Math.random().toString(16).slice(2)}${Date.now().toString(16)}`).slice(0, 8).toLowerCase().padEnd(8, "0");
+      // Identificador de pestaña con Web Crypto (el respaldo aleatorio solo aplica a
+      // navegadores sin `crypto`, y no identifica a nadie: es un número de pestaña).
+      const azarHex = globalThis.crypto?.getRandomValues
+        ? Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, "0")).join("")
+        : `${Math.random().toString(16).slice(2)}${Date.now().toString(16)}`.slice(0, 8);
+      id = azarHex.slice(0, 8).toLowerCase().padEnd(8, "0");
       storage?.setItem(TAB_ID_KEY, id);
     }
     return id;

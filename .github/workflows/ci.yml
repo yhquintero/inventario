@@ -84,6 +84,7 @@ jobs:
           bash tools/ci_paso.sh node tools/test_eliminar_municipios.mjs
           bash tools/ci_paso.sh node tools/test_eliminar_municipios_persiste.mjs
           bash tools/ci_paso.sh node tools/test_escape_funciones_xss.mjs
+          bash tools/ci_paso.sh node tools/test_defensas_navegador.mjs
           bash tools/ci_paso.sh node tools/test_estado_compactado.mjs
           bash tools/ci_paso.sh node tools/test_etiquetas_precio_w26.mjs
           bash tools/ci_paso.sh node tools/test_limpieza_cliente.mjs
@@ -138,6 +139,8 @@ jobs:
           bash tools/ci_paso.sh python3 tools/test_seguridad_servidor.py
           bash tools/ci_paso.sh python3 tools/test_salud_servidor.py
           bash tools/ci_paso.sh python3 tools/test_auditoria_http.py
+          bash tools/ci_paso.sh python3 tools/test_guarda_estado.py
+          bash tools/ci_paso.sh python3 tools/test_origen_mutaciones.py
           bash tools/ci_paso.sh python3 tools/test_acceso_lan.py
           bash tools/ci_paso.sh python3 tools/test_health_lightweight.py
           bash tools/ci_paso.sh python3 tools/test_login_cookie.py

@@ -2198,9 +2198,16 @@ class StudioHandler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def _body(self):
+        """Cuerpo JSON del panel, sin NaN/Infinity (no son JSON estándar).
+
+        El panel emite licencias: un número imposible en el cuerpo no debe poder
+        llegar a un plazo, un precio o un límite de usuarios.
+        """
+        def _no_admitido(valor):
+            raise ValueError(f"Valor no permitido: {valor}")
         try:
             n = int(self.headers.get("Content-Length") or 0)
-            return json.loads(self.rfile.read(n) or b"{}") if n else {}
+            return json.loads(self.rfile.read(n) or b"{}", parse_constant=_no_admitido) if n else {}
         except Exception:
             return {}
 

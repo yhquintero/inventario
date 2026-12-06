@@ -118,11 +118,8 @@ class SyncManager @Inject constructor(
         return base
     }
 
-    private fun normalizeServer(url: String): String {
-        val base = url.trim().trimEnd('/')
-        if (base.isBlank()) return ""
-        return if (base.startsWith("http")) base else "https://$base"
-    }
+    /** Rechaza HTTP en claro fuera de la red local y quita credenciales de la URL. */
+    private fun normalizeServer(url: String): String = ServerAddress.normalizar(url)
 
     private fun token(): String? = prefs.getString("token", null)
     private fun version(): Int = prefs.getInt("version", -1)
@@ -522,14 +519,24 @@ class SyncManager @Inject constructor(
                     .sortedWith(compareBy({ it.str("date") }, { it.optLong("createdAt") }))
                 val running = HashMap<String, Double>()
                 val out = ArrayList<MovementEntity>()
+                // Antes, un solo registro corrupto (tipo desconocido, fecha ilegible o
+                // cantidad no numérica) lanzaba una excepción y dejaba la sincronización
+                // atascada para siempre: el equipo no podía volver a subir ni bajar nada.
+                // Ahora se omite el registro, se cuenta y se avisa en el estado de sync.
+                var omitidos = 0
                 for (m in movs) {
                     val prod = byRemote.getValue(m.str("productId"))
-                    val type = MovementType.from(m.str("type"))
+                    val type = runCatching { MovementType.from(m.str("type")) }.getOrNull()
                     val qty = m.num("quantity")
+                    val fecha = runCatching { LocalDate.parse(m.str("date")) }.getOrNull()
+                    if (type == null || fecha == null || !qty.isFinite() || qty <= 0.0) {
+                        omitidos++
+                        continue
+                    }
                     val ini = running[prod.remoteId!!] ?: prod.stockInicial
                     val fin = StockCalculator.stockFinal(ini, type, qty)
                     running[prod.remoteId] = fin
-                    val d = LocalDate.parse(m.str("date"))
+                    val d = fecha
                     val unitPrice = m.num("unitPriceUsd")
                     val amount = when {
                         m.has("importedAmountUsd") && !m.isNull("importedAmountUsd") -> m.num("importedAmountUsd")
@@ -550,6 +557,11 @@ class SyncManager @Inject constructor(
                     )
                 }
                 db.movements().insertAll(out)
+                if (omitidos > 0) {
+                    _status.value = _status.value.copy(
+                        message = "Se omitieron $omitidos movimiento(s) con datos no válidos al sincronizar. Revisa el registro del servidor."
+                    )
+                }
                 for (r in state.optJSONArray("rates").objects()) {
                     db.exchange().insert(ExchangeRateEntity(pair = "CUP/" + r.str("currency").ifBlank { "USD" }, rate = r.num("rate"),
                         dateEpoch = epoch(r.str("date")), userId = me, note = r.str("note"), remoteId = r.str("id")))

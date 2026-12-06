@@ -1,3 +1,20 @@
+## Sin publicar · Guarda de integridad, datos a prueba de sabotaje y origen verificado
+
+- **Guarda de integridad del estado** (`server/guarda.py`): todo `PUT /api/state` se valida antes de escribirse. Rechaza (422) tipos imposibles, `NaN`/`Infinity`, claves `__proto__`/`constructor`, identificadores duplicados, fechas imposibles, cantidades negativas o cero, tipos de movimiento desconocidos, cadenas de más de 20 000 caracteres, caracteres de control, secciones desconocidas y documentos con más de 250 000 registros. Lo bloqueado queda en el registro de seguridad como `STATE_REJECTED`, sin tocar los datos.
+- **Existencias recalculadas en el servidor**: la guarda reproduce el cálculo del libro de movimientos. Un cliente que envíe existencias inventadas las ve corregidas, la reparación se audita (`STATE_REPAIRED`) y el usuario recibe el aviso en la Web.
+- **Informe de integridad** (`GET /api/integrity/verify`, solo lectura): existencias que no cuadran, importes que no son cantidad × precio, referencias a productos o almacenes inexistentes y sello del estado. Se muestra en **Auditoría → Seguridad** con severidades y botón «Comprobar ahora». Sirve para detectar una edición hecha por detrás en el SQLite.
+- **Un estado nulo ya no borra el negocio**: `{"state": null}` por `PUT /api/state` responde 400; el vaciado solo existe por la operación administrativa con doble aprobación.
+- **JSON estricto**: se rechazan `NaN` e `Infinity` al recibir (`400`) y al abrir una copia; las copias nuevas se escriben con `allow_nan=False` y el estado se sirve saneado.
+- **Origin verificado en mutaciones** (segunda capa CSRF): `Sec-Fetch-Site` o `Origin`/`Referer` deben coincidir con el `Host`; los clientes sin esas cabeceras (App Android, scripts autorizados) siguen funcionando. `NOVAGEST_EXTRA_ORIGINS` permite una Web embebida legítima.
+- **Identificadores criptográficos en la Web**: `uid()` usa `crypto.getRandomValues` y deja de colisionar dentro del mismo milisegundo (`Date.now()` decimal).
+- **Defensas de navegador** (`web/js/defensas.js`): retira cualquier `script/iframe/object/embed` inyectado dentro de la app y cancela enlaces `javascript:`, `data:` y de otro origen. La CSP sigue siendo la primera barrera. Probado en jsdom (`test_defensas_navegador.mjs`).
+- **Aritmética única**: la Web calcula importes y comisiones con la misma fórmula que la guarda, para que un guardado normal no se «repare» ni pierda la comisión de una entrada.
+- **Android resiliente a datos corruptos**: un movimiento con tipo desconocido, fecha ilegible o cantidad no numérica se omite y se avisa, en vez de dejar la sincronización bloqueada para siempre.
+- **Dirección del servidor en Android**: HTTP en claro solo se admite en red local (10/8, 172.16–31, 192.168/16, localhost); una dirección pública se eleva a HTTPS y se descartan las credenciales incrustadas. `ServerAddressTest` (9 casos).
+- **Copias y licencias**: límite de intentos en activación/verificación de claves; HSTS con `preload`.
+- **Otros**: `Content-Type` obligatorio en el cuerpo JSON; CSP de las páginas de diagnóstico publicada explícitamente; `auditoria_seguridad.py` comprueba HSTS/`preload` y ausencia de `X-Powered-By`.
+- Regresiones nuevas en CI: `test_guarda_estado.py` (50), `test_origen_mutaciones.py` (11), `test_defensas_navegador.mjs` (13). Precaché v92.
+
 ## Sin publicar · Disponibilidad verificable, avisos y revisión de seguridad
 
 - Ojo accesible dentro del campo Contraseña; comprobación de disponibilidad con progreso, hora, respuesta sin cambios y error visible sin reabrir el acceso.

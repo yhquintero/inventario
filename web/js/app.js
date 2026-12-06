@@ -2191,6 +2191,72 @@ function verificarCadenaAuditoria() {
 }
 
 /**
+ * Comprueba la integridad de los datos guardados (solo lectura).
+ *
+ * A diferencia de la cadena de auditoría —que vigila *quién hizo qué*—, esta
+ * comprobación revisa *qué hay guardado*: existencias que no cuadran con el libro
+ * de movimientos, importes que no son cantidad × precio, registros duplicados y
+ * referencias a productos o almacenes que ya no existen. Se usa tras restaurar una
+ * copia o cuando se sospecha de una edición hecha por detrás (abrir el SQLite a mano).
+ */
+function verificarIntegridadDatos() {
+  if (!ui.integridad) ui.integridad = {};
+  ui.integridad = { ...ui.integridad, cargando: true, error: null };
+  render();
+  api("/integrity/verify")
+    .then((r) => {
+      ui.integridad = { ...r, cargando: false, error: r.ok === undefined ? "No se pudo leer el informe." : null };
+      if (r.ok) {
+        toast("Datos íntegros: existencias, importes y referencias cuadran", "ok");
+        announce(`Integridad correcta. Versión ${r.version} revisada.`);
+      } else {
+        toast(`⚠ Se encontraron ${(r.hallazgos || []).length} incidencia(s) en los datos`, "err");
+        announce(`Atención: el informe de integridad encontró ${(r.hallazgos || []).length} incidencias.`);
+      }
+      render();
+    })
+    .catch(() => {
+      ui.integridad = { ...ui.integridad, cargando: false, error: "No se pudo comprobar la integridad." };
+      toast("No se pudo comprobar la integridad de los datos.", "err");
+      render();
+    });
+}
+
+/**
+ * Tarjeta del informe de integridad: resumen, hallazgos y sello del estado.
+ * Solo se pinta cuando el usuario lo ha pedido (no se ejecuta en cada visita).
+ */
+function integridadCard() {
+  const inf = ui.integridad;
+  if (!inf) {
+    return `<div class="card mb12"><div class="card-h"><span class="k">🧮 Integridad de los datos</span>
+      <button class="btn ghost small" data-act="integrity-check">Comprobar ahora</button></div>
+      <p class="hint">Revisa que las existencias cuadren con el libro de movimientos, que cada importe sea cantidad × precio y que no haya registros duplicados ni referencias rotas. Es una lectura: no cambia nada.</p></div>`;
+  }
+  if (inf.cargando) {
+    return `<div class="card mb12"><span class="k">🧮 Integridad de los datos</span><p class="hint">Revisando el estado guardado…</p></div>`;
+  }
+  if (inf.error) {
+    return `<div class="card mb12"><div class="card-h"><span class="k">🧮 Integridad de los datos</span>
+      <button class="btn ghost small" data-act="integrity-check">Reintentar</button></div>
+      <div class="banner err">${esc(inf.error)}</div></div>`;
+  }
+  const resumen = inf.resumen || {};
+  const graves = (resumen.alta || 0) + (resumen.critica || 0);
+  const total = (inf.hallazgos || []).length;
+  const banner = total === 0
+    ? `<div class="banner ok"><b>✔ Todo cuadra.</b> Se revisó la versión <b>${esc(inf.version)}</b> del ${esc(new Date((inf.checkedAt || 0) * 1000).toLocaleString("es-CU"))}. Sello <span class="mono">${esc(inf.sello || "—")}</span></div>`
+    : `<div class="banner ${graves ? "err" : "warn"}"><b>${graves ? "⚠ Hay incidencias graves" : "Hay incidencias leves"}.</b>
+        ${graves ? `${graves} grave(s)` : ""}${graves && total - graves ? " · " : ""}${total - graves} leve(s) de ${total}. Revise la lista y, si no reconoce los cambios, restaure una copia verificada y avise al administrador.</div>`;
+  const filas = (inf.hallazgos || []).slice(0, 40).map((h) => `<tr><td><span class="tag ${h.severidad === "alta" || h.severidad === "critica" ? "salida" : h.severidad === "media" ? "mov" : "entrada"}">${esc(h.severidad)}</span></td><td>${esc(h.tipo)}</td><td>${esc(h.detalle)}</td></tr>`).join("");
+  return `<div class="card mb12"><div class="card-h"><span class="k">🧮 Integridad de los datos</span>
+    <div class="row"><span class="hint">versión ${esc(inf.version)} · ${esc(inf.updatedBy || "—")}</span><button class="btn ghost small" data-act="integrity-check">Volver a comprobar</button></div></div>
+    ${banner}
+    <p class="hint">${esc(inf.nota || "")}</p>
+    ${filas ? `<div class="table-wrap"><table><thead><tr><th>Severidad</th><th>Tipo</th><th>Detalle</th></tr></thead><tbody>${filas}</tbody></table></div>` : ""}</div>`;
+}
+
+/**
  * Pide la lista de anclajes del sello (S-12).
  *
  * Un anclaje es una línea firmada e independiente que recuerda cuántas líneas tenía el
@@ -2344,7 +2410,9 @@ function auditView() {
       <div class="row mt12"><button class="btn ghost small" data-act="sec-verify" ${ui.secLog.verificando ? "disabled" : ""}>${ui.secLog.verificando ? "Comprobando…" : "🔗 Comprobar cadena"}</button>
       ${ui.secLog.hasMore ? `<button class="btn ghost small" data-act="sec-more">Ver más eventos</button>` : ""}</div>
       ${veredicto}</div>`;
-    return tabs + pie + anclajesCard() + `<div class="card table-wrap flush"><table><thead><tr><th>Fecha</th><th>Usuario</th><th>Evento</th><th>Detalle</th><th>Huella</th><th>IP</th></tr></thead>
+    // La matriz de permisos (calc.js) manda; el servidor aplica la misma lista de roles.
+    const puedeIntegridad = allowed("INTEGRITY_VIEW");
+    return tabs + pie + (puedeIntegridad ? integridadCard() : "") + anclajesCard() + `<div class="card table-wrap flush"><table><thead><tr><th>Fecha</th><th>Usuario</th><th>Evento</th><th>Detalle</th><th>Huella</th><th>IP</th></tr></thead>
       <tbody>${rows.map((a) => `<tr><td class="hint">${new Date(a.ts * 1000).toLocaleString("es-CU")}</td><td>${esc(a.user)}</td><td><span class="tag ${bad(a.action) ? "salida" : a.action.startsWith("LOGIN") ? "entrada" : "mov"}">${esc(a.action)}</span></td><td>${hl(a.details || "")}</td><td class="mono hint" data-tip="Hash SHA-256 de esta línea encadenado con la anterior">${esc(a.hashShort || "—")}</td><td class="mono hint">${esc(a.ip || "")}</td></tr>`).join("") || "<tr><td colspan=6 class=hint>Sin eventos.</td></tr>"}</tbody></table></div>`;
   }
   const logs = store.state.audit.filter((a) => !ui.q || has(a.action, ui.q) || has(a.userName || "", ui.q) || has(a.details || "", ui.q) || has(a.entity || "", ui.q));
@@ -5541,6 +5609,7 @@ function onClick(e) {
   else if (act === "iv-clear") { const st = ivState(); st.rows = []; st.text = ""; st.last = null; st.warn = false; render(); }
   else if (act === "iv-template") ivTemplate();
   else if (act === "sec-verify") { verificarCadenaAuditoria(); }
+  else if (act === "integrity-check") { verificarIntegridadDatos(); }
   else if (act === "export-xlsx") { exportXlsx(d.xlsx || "inventory", d.xlsx === "analytics" ? ui.lastAnalytics || {} : {}); }
   else if (act === "mes-prev") { ui.mesInforme = shiftMonth(ui.mesInforme || monthKey(todayISO()), -1); render(); }
   else if (act === "mes-next") { ui.mesInforme = shiftMonth(ui.mesInforme || monthKey(todayISO()), 1); render(); }

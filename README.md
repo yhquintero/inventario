@@ -43,7 +43,7 @@
 
 ## Actualización técnica y experiencia guiada
 
-[Investigación y plan de mejora — diciembre de 2026](docs/INVESTIGACION_TOP1_2026-12.md) · [Política HTTPS ECC](docs/HTTPS_ECC.md) · [Catálogo limpio y actualización segura](docs/ACTUALIZACION_SEGURA_Y_CATALOGO.md)
+[Informe de mejoras y seguridad — diciembre de 2026](docs/INFORME_MEJORAS_DICIEMBRE_2026.md) · [Guarda de integridad y defensa contra datos maliciosos](docs/GUARDA_INTEGRIDAD_Y_ANTISABOTAJE.md) · [Investigación y plan de mejora](docs/INVESTIGACION_TOP1_2026-12.md) · [Política HTTPS ECC](docs/HTTPS_ECC.md) · [Catálogo limpio y actualización segura](docs/ACTUALIZACION_SEGURA_Y_CATALOGO.md)
 
 El tutor Web ofrece guías según permisos, búsqueda de ayuda y lectura opcional con voces locales. No ejecuta operaciones ni sustituye la autorización del servidor.
 
