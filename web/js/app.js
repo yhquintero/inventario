@@ -791,15 +791,17 @@ function licenseView() {
 function loginView() {
   // Si la licencia no es válida, no muestra login, muestra licencia
   if (!ui.license.status?.valid) return licenseView();
+  const maintenance = !!store.maintenance?.enabled;
   const expiring = LicenseManager.isExpiringSoon(ui.license.status);
   return `
-    <div class="login-wrap">
+    <div class="login-wrap ${ui.license.expand ? "license-management-open" : ""} ${maintenance ? "maintenance-login" : ""}">
       ${temaPreAcceso()}
       <div class="login-hero">
-        <div class="eyebrow">Gestión comercial · Web y Android</div>
+        ${maintenance ? `<div class="maintenance-emblem" aria-hidden="true">◇</div><div class="maintenance-badge" role="status">Mantenimiento activo</div><h1>Estamos preparando<br>una mejor experiencia.</h1><p>La Web está temporalmente en mantenimiento. Solo los Administradores pueden iniciar sesión para supervisar el servicio.</p><p class="hint">Tus datos y cambios pendientes se conservan. No borres el almacenamiento del navegador.</p>` : `<div class="eyebrow">Gestión comercial · Web y Android</div>
         <h1>Gestiona. Crece.<br>Avanza.</h1>
         <p><strong>Inventario, punto de venta, caja diaria y fiados</strong> de tu negocio en una sola aplicación: multialmacén, informes con análisis y los mismos datos en la Web y en Android.</p>
         <div class="hero-cats">${Object.values(CATEGORIES).filter((c) => c.img).slice(0, 6).map((c) => `<img src="./public/cat/${c.img}.jpg" alt="">`).join("")}</div>
+        `}
         ${expiring ? `<div class="banner mt16">⚠ Licencia vence en ${ui.license.status.daysLeft} días (${LicenseManager.fmtDate(ui.license.status.expiresAt)}). Renueve pronto.</div>` : ""}
         <div class="card mt12"><div class="card-h"><span class="k">🔐 Licencia de uso</span><span class="tag entrada">${esc(ui.license.status.type)} · ${ui.license.status.daysLeft === -1 ? "Permanente" : `${ui.license.status.daysLeft} días`}</span></div>
           <p class="hint">${esc(ui.license.status.clientName)} · ${ui.license.status.daysLeft === -1 ? "Permanente" : `${ui.license.status.daysLeft} días restantes`} · el acceso se verifica siempre primero por la licencia.</p>
@@ -810,7 +812,7 @@ function loginView() {
         </div>
         ${ui.license.expand ? `<div class="card lic-panel mt12"><div class="card-h"><span class="k">Gestión de la licencia</span><span class="tag mov">${esc(ui.license.status.type)}</span></div>${licensePanelBody()}</div>` : ""}
       </div>
-      <div class="login-panel">
+      ${!ui.license.expand ? `<div class="login-panel">
         <form class="login-card" id="loginForm">
           <div class="brand-row"><img src="./public/icon-app.png" alt="" /><div><div class="eyebrow">Acceso</div><div>NovaGest</div></div></div>
           ${ui.recover ? `
@@ -827,7 +829,7 @@ function loginView() {
             <button class="btn full mt16">Verificar</button>
             <button type="button" class="btn ghost full mt8" data-act="back-login">Cancelar</button>
           ` : `
-            <div class="h2">Entrar a la tienda</div>
+            <div class="h2">${maintenance ? "Acceso de Administradores" : "Entrar a la tienda"}</div>
             <label>Usuario<input name="username" required autocomplete="username" /></label>
             <label>Contraseña<input name="password" type="password" required autocomplete="current-password" /></label>
             <button class="btn full mt16">Entrar</button>
@@ -840,7 +842,7 @@ function loginView() {
             Use la cuenta que le entregó su administrador. En instalaciones de prueba local deben cambiarse las contraseñas iniciales antes de usar datos reales (ver README).
           </div>
         </form>
-      </div>
+      </div>` : ""}
     </div>`;
 }
 
@@ -2582,7 +2584,7 @@ function operationsView() {
     <p>${esc(maintenance?.reason || "Sin motivo registrado")}</p>
     <label>Motivo<input id="maintenanceReason" maxlength="300" placeholder="Preparar copia, restauración o vaciado"></label>
     <button class="btn danger" data-act="maintenance-toggle" data-enabled="${maintenance?.enabled ? "false" : "true"}">${maintenance?.enabled ? "Finalizar mantenimiento" : "Activar mantenimiento"}</button>
-    <p class="hint">Bloquea escrituras operativas en el servidor y persiste tras reiniciarlo. No impide editar offline; coordina primero con los usuarios. Copias, ensayo y recuperación administrativa permanecen disponibles.</p>
+    <p class="hint">Restringe el acceso a Administradores, bloquea escrituras operativas y persiste tras reiniciarlo. Un equipo desconectado puede no conocer todavía el mantenimiento; coordina primero con los usuarios. Copias, ensayo y recuperación administrativa permanecen disponibles.</p>
     <h3>Preparación y salud</h3>
     ${data?.checklist ? `<ul><li>Copia de menos de 24 horas: ${data.checklist.backupRecent ? "Sí" : "NO"}</li><li>Última copia ensayada, con misma huella: ${data.checklist.rehearsed ? "Sí" : "NO"}</li><li>Sesiones con pendientes: ${data.checklist.pendingSessions}; sin reporte reciente: ${data.checklist.unknownSessions}</li></ul><p class="hint">${esc(data.checklist.note)}</p>` : `<p>Actualiza el centro para revisar la preparación antes de operar.</p>`}
     <details><summary>Historial persistente de alertas de salud</summary><p class="hint">Se toma una muestra cada diez minutos mientras el servidor está activo y al actualizar este centro. No envía notificaciones externas. Solo se inspecciona HTTPS local, no el certificado del proxy.</p>${(data?.events || []).map(event => `<p>${esc(timestamp(event.observed_at))} · ${event.active ? "⚠ Activa" : "✓ Sin alerta"} · ${esc(event.message)}</p>`).join("")}</details>
@@ -4402,6 +4404,10 @@ function render() {
     ensureClicks();
     return;
   }
+  if (store.maintenance?.enabled && store.state.session && store.state.session.role !== "ADMINISTRADOR") {
+    app.innerHTML = `<main class="maintenance-gate"><section class="login-card"><div class="maintenance-emblem" aria-hidden="true">◇</div><span class="maintenance-badge">Mantenimiento activo</span><h1>Volveremos pronto</h1><p>Solo los Administradores tienen acceso durante el mantenimiento.</p><p>Tus cambios pendientes permanecen en este dispositivo. No borres sus datos.</p><button class="btn" data-act="maintenance-refresh">Comprobar disponibilidad</button><button class="btn ghost" data-act="logout">Cerrar sesión</button></section></main>`;
+    ensureClicks(); return;
+  }
   if (!store.state.session) { app.innerHTML = loginView(); bindLogin(); ensureClicks(); return; }
   if (store.clearConflictPending) {
     const avisoCola = store.clearConflictSnapshot
@@ -5484,6 +5490,7 @@ function onClick(e) {
     });
   }
   else if (act === "license-refresh-info") { ui.license.infoLoaded = false; loadLicenseInfo(true).then(() => toast("Listado actualizado", "ok")); }
+  else if (act === "maintenance-refresh") { refreshMaintenance(); }
   else if (act === "license-close") { ui.license.expand = false; render(); }
   else if (act === "license-copy-message") {
     const r = (ui.license.requests || []).find((x) => String(x.id) === String(ui.license.msgRequest));
@@ -6194,8 +6201,19 @@ setLicenseErrorHandler((msg) => {
 });
 store.subscribe(() => render());
 vigilarTemaDelSistema();
-// Flujo de inicio: primero licencia, luego sesión
-LicenseManager.fetchStatus().then((st) => {
+async function refreshMaintenance() {
+  try {
+    const status = await api("/maintenance/status");
+    if (status.ok && typeof status.enabled === "boolean") {
+      const changed = !!store.maintenance?.enabled !== status.enabled;
+      store.maintenance = { ...store.maintenance, enabled: status.enabled };
+      if (changed) render();
+    }
+  } catch { /* Preserve the last known state; the server enforces access. */ }
+}
+setInterval(refreshMaintenance, 15000);
+// Flujo de inicio: disponibilidad pública, licencia y después sesión.
+Promise.all([LicenseManager.fetchStatus(), refreshMaintenance()]).then(([st]) => {
   ui.license.status = st;
   ui.license.loading = false;
   render();

@@ -1,3 +1,11 @@
+## Sin publicar · Cabecera centrada e inicio en mantenimiento
+
+- Títulos de todas las secciones y metadatos centrados en una fila superior independiente; la fecha, tasa y licencia no se fragmentan verticalmente.
+- Inicio dedicado a mantenimiento, con acceso exclusivo para Administradores verificado también por la API; sesiones no administrativas sin acceso a datos protegidos mientras dure la pausa.
+- Estado público mínimo (solo disponibilidad), sin revelar motivo ni operador; comprobación periódica sin eliminar cambios pendientes.
+- Gestionar licencia oculta el formulario de entrada; Cerrar restaura la vista completa. Diseño adaptado a escritorio y móvil.
+- Regresiones: 80 vistas por rol/tema/tamaño y cuatro escenarios de inicio/gestión; smoke 93/93 y permisos 1307/1307. Service worker v77.
+
 ## Sin publicar · Continuidad, aprobación guiada e imagen profesional
 
 - Guía dentro del vaciado, comprobación de aprobación sin credenciales y errores específicos de caducidad, cambios y uso previo; ayuda para contraseña/TOTP.

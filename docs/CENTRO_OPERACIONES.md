@@ -106,3 +106,12 @@ ha vaciado o restaurado para validar esta entrega.
 Vaciado y restauración requieren ahora doble aprobación de Administradores distintos.
 La lista de preparación, historial de salud y firma de paquetes se documentan en
 [Actualización segura y catálogo](ACTUALIZACION_SEGURA_Y_CATALOGO.md).
+
+
+## Acceso durante mantenimiento
+
+La pantalla de entrada anuncia **Mantenimiento activo** y reserva el acceso a cuentas Administrador. El servidor rechaza el inicio de sesión de los demás roles y sus consultas protegidas, incluso con una sesión previa. Los Administradores conservan su autenticación y 2FA; las escrituras operativas siguen pausadas, mientras están disponibles los controles de recuperación autorizados.
+
+La Web consulta la disponibilidad al arrancar y cada 15 segundos. Los equipos desconectados no conocen necesariamente un cambio de estado: coordine antes con los usuarios. No se borra el almacenamiento ni el trabajo pendiente. Al finalizar mantenimiento se recupera el inicio habitual. Actualice Web y servidor juntos para aplicar esta política.
+
+En la pantalla de entrada, **Gestionar licencia** muestra la gestión sin el formulario **Entrar a la tienda**; **Cerrar** restaura ambos paneles. La licencia válida continúa siendo un requisito: el modo mantenimiento no omite licenciamiento ni autenticación.
