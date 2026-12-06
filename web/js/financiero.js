@@ -758,7 +758,7 @@ function renderCapturaInteligente() {
             </label>
             <label>Canal de tesorería / contrapartida
               <select name="canal" class="fin-select">
-                <option value="banco">🏦 Banco / Pasarela Digital (Transfermóvil · EnZona · Zelle)</option>
+                <option value="banco">🏦 Banco / transferencia (registro manual; NovaGest no inicia ni confirma el pago)</option>
                 <option value="caja">💵 Efectivo en Caja</option>
                 <option value="credito">📋 Crédito Comercial / Devengo (CxC · CxP · ONAT)</option>
               </select>
