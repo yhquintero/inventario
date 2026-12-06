@@ -68,10 +68,21 @@ try {
           `Keyboard-accessible positioning (x=${Math.round(moved.x)}, y=${Math.round(moved.y)})`);
         await page.keyboard.press('Escape');
         const start = await icon.boundingBox();
-        await page.mouse.move(start.x+28,start.y+28); await page.mouse.down();
-        await page.mouse.move(Math.min(width-35, start.x+110),start.y+110,{steps:4}); await page.mouse.up();
-        const dragged = await page.locator('.ng-coach').boundingBox();
-        assert.ok(dragged.y > start.y+40, 'Pointer drag moves Nova');
+        // El arrastre sintético de Chrome sin interfaz puede perder el primer
+        // pointermove sobre un elemento con captura de puntero: se reintenta una
+        // vez y, si aun así no se mueve, el mensaje dice las coordenadas reales.
+        const dragNova = async () => {
+          await page.mouse.move(start.x+28,start.y+28);
+          await page.mouse.down();
+          await page.mouse.move(start.x+60,start.y+60,{steps:6});
+          await page.mouse.move(Math.min(width-35, start.x+110),start.y+110,{steps:10});
+          await page.mouse.up();
+          return page.locator('.ng-coach').boundingBox();
+        };
+        let dragged = await dragNova();
+        if (!(dragged.y > start.y+40)) dragged = await dragNova();
+        assert.ok(dragged.y > start.y+40,
+          `Pointer drag moves Nova (de y=${Math.round(start.y)} a y=${Math.round(dragged.y)})`);
         assert.equal(await page.locator('.ng-coach').evaluate(el=>el.open),false, 'Dragging must not open the panel');
         await page.reload(); await page.locator('.shell').waitFor();
         const restored = await page.locator('.ng-coach').boundingBox();
