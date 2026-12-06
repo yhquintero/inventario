@@ -191,7 +191,9 @@ def main() -> None:
     }
     for role in ("AUDITOR", "SUPERVISOR", "VENDEDOR"):
         denied, _ = call("GET", "/api/fin/bank-references", role=role)
-        assert denied == 403, (role, denied)
+        denied_export, _ = call("GET", "/api/fin/bank-references/export", role=role)
+        denied_reveal, _ = call("GET", "/api/fin/bank-references/00000000000000000000000000000000/reveal", role=role, ident="00000000000000000000000000000000")
+        assert denied == denied_export == denied_reveal == 403, (role, denied, denied_export, denied_reveal)
     imported_status, imported = call("POST", "/api/fin/bank-references/import", intercambio, role="ECONOMICO")
     assert imported_status == 200 and imported["inserted"] == {"own_card": 1, "beneficiary": 1}, imported
     encrypted_rows = server.q("SELECT payload FROM fin_bank_refs")
@@ -199,9 +201,20 @@ def main() -> None:
     assert all(b"1234567890123456" not in bytes(r["payload"]) and b"987654321098" not in bytes(r["payload"]) for r in encrypted_rows)
     repeated_status, repeated = call("POST", "/api/fin/bank-references/import", intercambio, role="CONTADOR")
     assert repeated_status == 200 and sum(repeated["duplicates"].values()) == 2 and sum(repeated["inserted"].values()) == 0
-    exported_status, exported = call("GET", "/api/fin/bank-references", role="ECONOMICO")
+    listed_status, listed = call("GET", "/api/fin/bank-references", role="ECONOMICO")
+    assert listed_status == 200 and listed["own_accounts"][0]["masked_account"] == "•••• 3456"
+    assert "account_number" not in listed["own_accounts"][0] and "notification_mobile" not in listed["own_accounts"][0]
+    assert "account_number" not in listed["beneficiaries"][0] and "mobile" not in listed["beneficiaries"][0]
+    ref_id = listed["own_accounts"][0]["id"]
+    revealed_status, revealed = call("GET", f"/api/fin/bank-references/{ref_id}/reveal", role="ECONOMICO", ident=ref_id)
+    assert revealed_status == 200 and revealed["account_number"] == "1234567890123456"
+    reveal_audit = server.q("SELECT details FROM audit WHERE action='fin_banco_revelar' ORDER BY id DESC LIMIT 1", one=True)
+    assert reveal_audit and ref_id in reveal_audit["details"] and "1234567890123456" not in reveal_audit["details"]
+    exported_status, exported = call("GET", "/api/fin/bank-references/export", role="ECONOMICO")
     assert exported_status == 200 and exported["own_accounts"][0]["account_number"] == "1234567890123456"
     assert exported["beneficiaries"][0]["account_number"] == "987654321098"
+    export_audit = server.q("SELECT details FROM audit WHERE action='fin_bancos_exportar' ORDER BY id DESC LIMIT 1", one=True)
+    assert export_audit and "1234567890123456" not in export_audit["details"] and "987654321098" not in export_audit["details"]
     bad_payload = {**intercambio, "own_accounts": [{"account_number": "not-an-account"}]}
     bad_status, _ = call("POST", "/api/fin/bank-references/import", bad_payload, role="ECONOMICO")
     assert bad_status == 400 and server.q("SELECT COUNT(*) AS n FROM fin_bank_refs", one=True)["n"] == 2

@@ -1993,6 +1993,18 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
                 records.append((kind, payload))
         return records
 
+    def bank_payload(row):
+        payload = json.loads(decrypt_bank_data(bytes(row["payload"])).decode("utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError("Registro cifrado inválido")
+        return payload
+
+    def bank_safe_item(row, payload):
+        account = str(payload.get("account_number") or "")
+        allowed = ("alias", "currency", "branch") if row["kind"] == "own_card" else ("display_name",)
+        visible = {k: payload[k] for k in allowed if k in payload}
+        return {"id": row["id"], **visible, "last4": account[-4:], "masked_account": "•••• " + account[-4:]}
+
     @route("GET", "/api/fin/bank-references", roles=roles_mut)
     def fin_bank_refs_get(h, u, ident):
         if not callable(decrypt_bank_data):
@@ -2000,13 +2012,42 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
         own, beneficiaries = [], []
         try:
             for row in q("SELECT id,kind,payload FROM fin_bank_refs ORDER BY kind,created_at,id"):
-                payload = json.loads(decrypt_bank_data(bytes(row["payload"])).decode("utf-8"))
-                if not isinstance(payload, dict):
-                    raise ValueError("Registro cifrado inválido")
+                payload = bank_payload(row)
+                item = bank_safe_item(row, payload)
+                (own if row["kind"] == "own_card" else beneficiaries).append(item)
+        except Exception:
+            return h.err(500, "No se pudo abrir el directorio bancario; no se devolvieron datos parciales.")
+        return h.send_json(200, {"schema": bank_schema, "own_accounts": own, "beneficiaries": beneficiaries})
+
+    @route("GET", "/api/fin/bank-references/:id/reveal", roles=roles_mut)
+    def fin_bank_ref_reveal(h, u, ident):
+        if not callable(decrypt_bank_data):
+            return h.err(503, "Almacenamiento cifrado de datos bancarios no disponible.")
+        if not re.fullmatch(r"[a-f0-9]{32}", str(ident or "")):
+            return h.err(404, "Cuenta o beneficiario no encontrado.")
+        row = q("SELECT id,kind,payload FROM fin_bank_refs WHERE id=?", (ident,), one=True)
+        if not row:
+            return h.err(404, "Cuenta o beneficiario no encontrado.")
+        try:
+            payload = bank_payload(row)
+        except Exception:
+            return h.err(500, "No se pudo abrir el registro bancario.")
+        audit(u["username"], "fin_banco_revelar", f"{row['kind']} id={ident}", _ip_of(h))
+        return h.send_json(200, {"id": row["id"], "kind": row["kind"], **payload})
+
+    @route("GET", "/api/fin/bank-references/export", roles=roles_mut)
+    def fin_bank_refs_export(h, u, ident):
+        if not callable(decrypt_bank_data):
+            return h.err(503, "Almacenamiento cifrado de datos bancarios no disponible.")
+        own, beneficiaries = [], []
+        try:
+            for row in q("SELECT id,kind,payload FROM fin_bank_refs ORDER BY kind,created_at,id"):
+                payload = bank_payload(row)
                 item = {"id": row["id"], **payload}
                 (own if row["kind"] == "own_card" else beneficiaries).append(item)
         except Exception:
             return h.err(500, "No se pudo abrir el directorio bancario; no se devolvieron datos parciales.")
+        audit(u["username"], "fin_bancos_exportar", f"cuentas={len(own)} beneficiarios={len(beneficiaries)}", _ip_of(h))
         return h.send_json(200, {"schema": bank_schema, "own_accounts": own, "beneficiaries": beneficiaries})
 
     @route("POST", "/api/fin/bank-references/import", roles=roles_mut)

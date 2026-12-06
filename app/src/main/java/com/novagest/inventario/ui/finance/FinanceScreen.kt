@@ -46,6 +46,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -64,7 +65,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -116,7 +119,13 @@ data class FinPaletteSpec(
     val textSecondary: Color
 )
 
-data class BankReferenceLine(val title: String, val maskedAccount: String, val detail: String)
+data class BankReferenceLine(
+    val id: String,
+    val title: String,
+    val maskedAccount: String,
+    val detail: String,
+    val accountNumber: String = ""
+)
 
 data class BankReferencesSnapshot(
     val ownAccounts: List<BankReferenceLine> = emptyList(),
@@ -182,10 +191,55 @@ class FinanceViewModel @Inject constructor(
     val remote: StateFlow<RemoteFinSnapshot> = _remote
     private val _bankReferences = MutableStateFlow(BankReferencesSnapshot())
     val bankReferences: StateFlow<BankReferencesSnapshot> = _bankReferences
+    private var bankRevealGeneration = 0
 
     fun bankDirectoryConnected(): Boolean = sync.isConnected()
 
+    suspend fun revealBankReference(id: String): String? {
+        if (!sync.isConnected() || id.isBlank()) return null
+        val generation = bankRevealGeneration
+        _bankReferences.value = _bankReferences.value.copy(loading = true, feedback = null)
+        val response = sync.apiCall("/fin/bank-references/${Uri.encode(id)}/reveal")
+        if (generation != bankRevealGeneration) return null
+        if (!response.ok) {
+            _bankReferences.value = _bankReferences.value.copy(loading = false, feedback = response.error)
+            return null
+        }
+        val account = response.body.optString("account_number")
+        if (!account.matches(Regex("\\d{8,20}"))) {
+            _bankReferences.value = _bankReferences.value.copy(loading = false, feedback = "El número devuelto no pasó la validación y no se mostrará.")
+            return null
+        }
+        fun reveal(rows: List<BankReferenceLine>) = rows.map { if (it.id == id) it.copy(accountNumber = account) else it }
+        _bankReferences.value = _bankReferences.value.copy(
+            ownAccounts = reveal(_bankReferences.value.ownAccounts),
+            beneficiaries = reveal(_bankReferences.value.beneficiaries),
+            feedback = "Número revelado. Ocúltalo al terminar.",
+            loading = false,
+        )
+        return account
+    }
+
+    fun hideBankReference(id: String) {
+        bankRevealGeneration++
+        fun hide(rows: List<BankReferenceLine>) = rows.map { if (it.id == id) it.copy(accountNumber = "") else it }
+        _bankReferences.value = _bankReferences.value.copy(
+            ownAccounts = hide(_bankReferences.value.ownAccounts),
+            beneficiaries = hide(_bankReferences.value.beneficiaries),
+            feedback = "Número oculto.",
+        )
+    }
+
+    fun hideAllBankNumbers() {
+        bankRevealGeneration++
+        _bankReferences.value = _bankReferences.value.copy(
+            ownAccounts = _bankReferences.value.ownAccounts.map { it.copy(accountNumber = "") },
+            beneficiaries = _bankReferences.value.beneficiaries.map { it.copy(accountNumber = "") },
+        )
+    }
+
     fun refreshBankReferences(successMessage: String? = null) {
+        hideAllBankNumbers()
         if (!sync.isConnected()) {
             _bankReferences.value = BankReferencesSnapshot(feedback = "Conéctate al servidor NovaGest para importar o exportar datos.")
             return
@@ -203,8 +257,9 @@ class FinanceViewModel @Inject constructor(
                     val row = array.optJSONObject(i) ?: return@mapNotNull null
                     val account = row.optString("account_number")
                     BankReferenceLine(
+                        id = row.optString("id"),
                         title = row.optString(if (own) "alias" else "display_name").ifBlank { if (own) "Cuenta propia" else "Beneficiario" },
-                        maskedAccount = "•••• " + account.takeLast(4),
+                        maskedAccount = row.optString("masked_account").ifBlank { "•••• " + row.optString("last4", account.takeLast(4)) },
                         detail = if (own) row.optString("currency").ifBlank { "Moneda no indicada" } else "Beneficiario"
                     )
                 }
@@ -243,7 +298,7 @@ class FinanceViewModel @Inject constructor(
             _bankReferences.value = _bankReferences.value.copy(feedback = "Conéctate al servidor NovaGest para exportar.")
             return null
         }
-        val response = sync.apiCall("/fin/bank-references")
+        val response = sync.apiCall("/fin/bank-references/export")
         if (!response.ok) {
             _bankReferences.value = _bankReferences.value.copy(feedback = response.error)
             return null
@@ -353,6 +408,9 @@ fun FinanceScreen(user: UserAccount, paletteId: String, vm: FinanceViewModel = h
         vm.refreshRemoteDossier()
         if (RolePermissions.can(user.role, Permission.FINANCE_EDIT)) vm.refreshBankReferences()
     }
+    DisposableEffect(Unit) {
+        onDispose { vm.hideAllBankNumbers() }
+    }
 
     val canFinanceEdit = RolePermissions.can(user.role, Permission.FINANCE_EDIT)
     val canRateEdit = RolePermissions.can(user.role, Permission.EXCHANGE_EDIT)
@@ -372,7 +430,9 @@ fun FinanceScreen(user: UserAccount, paletteId: String, vm: FinanceViewModel = h
     )
     var activeTab by remember { mutableStateOf("cockpit") }
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
+    var invoiceReference by remember { mutableStateOf("") }
     var transferPreview by remember { mutableStateOf<TransfermovilImport?>(null) }
     var transferError by remember { mutableStateOf<String?>(null) }
     var showExportWarning by remember { mutableStateOf(false) }
@@ -562,7 +622,7 @@ fun FinanceScreen(user: UserAccount, paletteId: String, vm: FinanceViewModel = h
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("🏦 Cuentas Transfermóvil · Importar / Exportar", color = pal.textPrimary, fontWeight = FontWeight.Bold)
                     if (canFinanceEdit) {
-                        Text("${bank.ownAccounts.size} cuenta(s) propia(s) · ${bank.beneficiaries.size} beneficiario(s). Cifrado en servidor; la App solo muestra alias y últimos 4 dígitos.", color = pal.textSecondary, style = MaterialTheme.typography.bodySmall)
+                        Text("${bank.ownAccounts.size} cuenta(s) propia(s) · ${bank.beneficiaries.size} beneficiario(s). Números ocultos por defecto; cada revelado se audita.", color = pal.textSecondary, style = MaterialTheme.typography.bodySmall)
                         Text("Se procesa localmente el archivo. No se importan SMS, PIN, OTP ni claves. La importación se combina sin sobrescribir duplicados.", color = pal.textSecondary, style = MaterialTheme.typography.bodySmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(enabled = vm.bankDirectoryConnected() && !bank.loading, onClick = { importLauncher.launch(arrayOf("*/*")) }) {
@@ -576,8 +636,58 @@ fun FinanceScreen(user: UserAccount, paletteId: String, vm: FinanceViewModel = h
                         if (!vm.bankDirectoryConnected()) Text("Conecta la App al servidor NovaGest para habilitar la importación y exportación.", color = pal.amber, style = MaterialTheme.typography.bodySmall)
                         bank.feedback?.let { Text(it, color = if (bank.loading) pal.textSecondary else pal.cyan, style = MaterialTheme.typography.bodySmall) }
                         if (transferError != null) Text(transferError!!, color = pal.amber, style = MaterialTheme.typography.bodySmall)
-                        bank.ownAccounts.forEach { Text("${it.title} · ${it.maskedAccount} · ${it.detail}", color = pal.textPrimary, style = MaterialTheme.typography.bodySmall) }
-                        bank.beneficiaries.forEach { Text("${it.title} · ${it.maskedAccount}", color = pal.textPrimary, style = MaterialTheme.typography.bodySmall) }
+                        if (bank.ownAccounts.isNotEmpty()) {
+                            OutlinedTextField(
+                                value = invoiceReference,
+                                onValueChange = { invoiceReference = it.take(80) },
+                                label = { Text("Referencia de factura (opcional)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text("En una cuenta propia, copia el bloque de pago listo para pegar en la factura. NovaGest no emite ni certifica facturas fiscales.", color = pal.textSecondary, style = MaterialTheme.typography.bodySmall)
+                        }
+                        bank.ownAccounts.forEach { line ->
+                            Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+                                Text("${line.title} · ${line.accountNumber.ifBlank { line.maskedAccount }} · ${line.detail}", color = pal.textPrimary, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(enabled = !bank.loading, onClick = {
+                                        if (line.accountNumber.isNotBlank()) vm.hideBankReference(line.id)
+                                        else scope.launch { vm.revealBankReference(line.id) }
+                                    }) { Text(if (line.accountNumber.isNotBlank()) "Ocultar" else "Mostrar número") }
+                                    OutlinedButton(enabled = !bank.loading, onClick = {
+                                        scope.launch {
+                                            val number = line.accountNumber.ifBlank { vm.revealBankReference(line.id).orEmpty() }
+                                            if (number.isNotBlank()) {
+                                                val ref = invoiceReference.replace(Regex("[\\r\\n\\t]+"), " ").trim().take(80)
+                                                val details = listOf("Datos para pago por transferencia", "Titular: ${line.title}", "Cuenta: $number", "Moneda: ${line.detail}", ref.takeIf { it.isNotBlank() }?.let { "Referencia: $it" }).filterNotNull().joinToString("\n")
+                                                clipboard.setText(AnnotatedString(details))
+                                                transferError = "Bloque de pago copiado. Contiene el número completo; pégalo solo en la factura prevista."
+                                            }
+                                        }
+                                    }) { Text("Copiar para factura") }
+                                }
+                            }
+                        }
+                        bank.beneficiaries.forEach { line ->
+                            Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+                                Text("${line.title} · ${line.accountNumber.ifBlank { line.maskedAccount }}", color = pal.textPrimary, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(enabled = !bank.loading, onClick = {
+                                        if (line.accountNumber.isNotBlank()) vm.hideBankReference(line.id)
+                                        else scope.launch { vm.revealBankReference(line.id) }
+                                    }) { Text(if (line.accountNumber.isNotBlank()) "Ocultar" else "Mostrar número") }
+                                    OutlinedButton(enabled = !bank.loading, onClick = {
+                                        scope.launch {
+                                            val number = line.accountNumber.ifBlank { vm.revealBankReference(line.id).orEmpty() }
+                                            if (number.isNotBlank()) {
+                                                clipboard.setText(AnnotatedString(number))
+                                                transferError = "Número del beneficiario copiado; el portapapeles contiene datos sensibles."
+                                            }
+                                        }
+                                    }) { Text("Copiar número") }
+                                }
+                            }
+                        }
                     } else {
                         Text("Este módulo está disponible en Finanzas. Para importar o exportar, solicita el permiso de edición financiera al Administrador.", color = pal.textSecondary, style = MaterialTheme.typography.bodySmall)
                     }

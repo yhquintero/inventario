@@ -143,6 +143,8 @@ def license_public_config():
 # Quién puede modificar cada sección del estado compartido
 WRITE = {
     "products": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ALMACENERO"},
+    "services": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ALMACENERO"},
+    "serviceJobs": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ALMACENERO"},
     "movements": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ALMACENERO", "VENDEDOR"},
     "priceHistory": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ALMACENERO"},
     "cuadres": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ECONOMICO", "CONTADOR"},
@@ -165,6 +167,8 @@ CLOSE_DAY = {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ECONOMICO"}
 READ = {
     "resetEpoch": set(ROLES),
     "products": set(ROLES),
+    "services": set(ROLES),
+    "serviceJobs": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ECONOMICO", "ALMACENERO", "VENDEDOR"},
     "movements": set(ROLES),
     "cuadres": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ECONOMICO", "CONTADOR", "AUDITOR", "ALMACENERO"},
     "audit": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ECONOMICO", "CONTADOR", "AUDITOR"},
@@ -3183,7 +3187,7 @@ def closed_set():
 
 
 # Secciones del estado que se indexan por registro para poder enviar solo lo que cambió (S-03).
-DELTA_SECTIONS = ("products", "movements", "priceHistory", "cuadres", "rates",
+DELTA_SECTIONS = ("products", "services", "serviceJobs", "movements", "priceHistory", "cuadres", "rates",
                   "warehouses", "warehouseEntries", "customers", "credits", "fichas", "ipvControls",
                   "surveys", "audit")
 # Versiones que se conservan en el índice; un cliente más atrasado recibe el estado completo.
@@ -3500,7 +3504,7 @@ def reset_preview():
         row = q("SELECT version,data FROM app_state WHERE id=1", one=True)
         state = json.loads(row["data"]) if row["data"] else {}
         tables = {k: [dict(r) for r in q("SELECT * FROM " + t)] for k, t in RESET_TABLES.items()}
-        counts = {k: len(state.get(k) or []) for k in ("products", "movements", "cuadres", "rates", "priceHistory",
+        counts = {k: len(state.get(k) or []) for k in ("products", "services", "serviceJobs", "movements", "cuadres", "rates", "priceHistory",
                   "warehouses", "warehouseEntries", "customers", "credits", "fichas", "ipvControls", "surveys", "weekly", "audit")}
         counts.update({k: len(v) for k, v in tables.items()})
         fingerprint = hashlib.sha256(json.dumps([row["version"], state, tables], sort_keys=True).encode()).hexdigest()
@@ -3562,7 +3566,7 @@ def reset_project(h, u, _):
             return h.err(409, "Los datos cambiaron durante la copia; no se borró nada.")
     except Exception:
         return h.err(503, "No se pudo verificar la copia previa; no se borró nada.")
-    clean = {key: [] for key in ("products", "movements", "cuadres", "audit", "rates", "priceHistory",
+    clean = {key: [] for key in ("products", "services", "serviceJobs", "movements", "cuadres", "audit", "rates", "priceHistory",
              "warehouses", "warehouseEntries", "customers", "credits", "fichas", "ipvControls", "surveys")}
     clean.update(weekly={}, settings=(original or {}).get("settings", {}), resetEpoch=secrets.token_hex(16))
     clean, _changed = ensure_warehouses(clean)

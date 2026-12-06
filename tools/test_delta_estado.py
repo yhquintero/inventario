@@ -115,6 +115,8 @@ try:
     print("\nPrimera carga")
     inicial = {
         "products": [producto("p1", "ARROZ", 10), producto("p2", "FRIJOL", 12)],
+        "services": [{"id": "srv-1", "name": "Diagnóstico", "category": "Informática", "status": "ACTIVE"}],
+        "serviceJobs": [],
         "movements": ["m1", "m2"],
         "rates": [{"id": "r1", "currency": "USD", "date": "2026-10-20", "rate": 100, "createdAt": 1}],
         "settings": {"businessName": "Delta", "theme": "light"},
@@ -150,6 +152,8 @@ try:
         {"id": "m3", "date": "2026-10-21", "productId": "p3", "productName": "AZÚCAR", "type": "VENTA",
          "quantity": 2, "unitPriceUsd": 9, "importeUsd": 18, "center": "TIENDA", "warehouseId": "w1",
          "createdAt": 50, "updatedAt": 50})
+    actualizado["serviceJobs"].append({"id": "sj-1", "serviceId": "srv-1", "customerId": "customer-1",
+        "hours": 1.5, "deliverables": "Diagnóstico entregado", "status": "COMPLETED"})
     estado, r = admin("PUT", "/api/state", {"version": v1, "state": actualizado})
     ok("se guarda la segunda versión", estado == 200, str(estado))
     v2 = r["version"]
@@ -169,7 +173,9 @@ try:
     ok("no se reenvían las secciones sin cambios", "settings" not in (r.get("state") or {}), str(list((r.get("state") or {}))))
     tasas = (r.get("state") or {}).get("rates") or []
     ok("el historial de tasas viaja en la descarga incremental", len(tasas) == 1 and tasas[0].get("revisionHistory") == actualizado["rates"][0]["revisionHistory"])
-    ok("se informa cuántos registros cambiaron", r.get("changed") == 4, str(r.get("changed")))
+    jobs = (r.get("state") or {}).get("serviceJobs") or []
+    ok("el trabajo de servicio viaja por la descarga incremental", [job["id"] for job in jobs] == ["sj-1"], str(jobs))
+    ok("se informa cuántos registros cambiaron", r.get("changed") == 5, str(r.get("changed")))
     ok("no hay borrados que anunciar", r.get("removed") == 0, str(r.get("removed")))
     ok("el estado completo no se envía en modo incremental", "settings" not in (r.get("state") or {}))
 

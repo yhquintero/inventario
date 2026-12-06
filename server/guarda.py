@@ -61,14 +61,14 @@ CLAVES_PROHIBIDAS = {"__proto__", "constructor", "prototype"}
 # Secciones que el servidor conoce. Cualquier otra se rechaza: evita que un
 # cliente guarde basura que luego el servidor reenvía a todos.
 SECCIONES = {
-    "resetEpoch", "products", "movements", "priceHistory", "cuadres", "rates",
+    "resetEpoch", "products", "services", "serviceJobs", "movements", "priceHistory", "cuadres", "rates",
     "weekly", "settings", "warehouses", "warehouseEntries", "customers",
     "credits", "fichas", "ipvControls", "surveys", "audit", "backups",
 }
 
 # Secciones que son listas de registros con `id`.
 COLECCIONES = {
-    "products", "movements", "priceHistory", "cuadres", "rates", "warehouses",
+    "products", "services", "serviceJobs", "movements", "priceHistory", "cuadres", "rates", "warehouses",
     "warehouseEntries", "customers", "credits", "fichas", "ipvControls",
     "surveys", "audit",
 }

@@ -658,6 +658,53 @@ tr.muted td { opacity: .55; }
 .hbar i { display: block; height: 100%; border-radius: 6px; }
 .list .li { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
 
+/* Catálogo de servicios de informática dentro de Inventario */
+.service-hub { margin-bottom: 16px; padding: 18px; }
+.service-hub-head, .service-entry-head, .service-entry-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.service-hub-head { margin-bottom: 8px; }
+.service-hub-head h3 { margin: 0 0 3px; color: var(--ink); font-size: 17px; }
+.service-hub-head .hint { margin: 0; }
+.service-safety-note { margin: 10px 0 12px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--primary) 22%, var(--line)); border-left: 4px solid var(--primary); border-radius: 9px; background: color-mix(in srgb, var(--primary) 6%, var(--surface)); color: var(--muted); font-size: 12px; line-height: 1.5; }
+.service-guide { margin: 10px 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.service-guide > summary { color: var(--primary); font-weight: 750; cursor: pointer; }
+.service-guide-tools { display: grid; grid-template-columns: minmax(180px, 2fr) minmax(180px, 1fr); gap: 9px; margin: 12px 0; }
+.service-template-grid, .service-entry-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+.service-template-card, .service-entry-card { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
+.service-template-card[hidden] { display: none !important; }
+.service-template-meta { display: block; margin-bottom: 5px; color: var(--primary); font-size: 10px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; }
+.service-template-card > strong { display: block; color: var(--ink); font-size: 13px; line-height: 1.35; }
+.service-template-card p, .service-entry-card p { margin: 7px 0 10px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.service-template-card .btn { margin-top: 2px; }
+.service-entry-card h4 { margin: 0; font-size: 14px; }
+.service-entry-head { align-items: flex-start; }
+.service-status { flex: none; padding: 3px 8px; border-radius: 999px; background: var(--gold-soft); color: var(--gold); font-size: 9px; font-weight: 800; letter-spacing: .05em; }
+.service-status.active { background: var(--ok-soft); color: var(--ok); }
+.service-entry-included { padding-top: 7px; border-top: 1px solid var(--line); }
+.service-entry-foot { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); color: var(--ink); font-size: 12px; }
+.service-entry-actions { display: flex; gap: 5px; }
+.service-hub textarea { min-height: 76px; resize: vertical; }
+.service-entry-toolbar { display: grid; grid-template-columns: 1fr minmax(160px, 1fr) minmax(150px, .6fr); align-items: center; gap: 9px; margin: 13px 0 8px; }
+.service-jobs { display: grid; gap: 7px; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); }
+.service-job-card { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-2); }
+.service-job-card p { margin: 5px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.service-quote-area { display: none; }
+.service-quote-kicker { color: #2563eb; font-size: 11pt; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+.service-quote-area h1 { margin: 4mm 0 1mm; font-size: 24pt; }
+.service-quote-area h2 { margin: 0 0 3mm; font-size: 14pt; }
+.service-quote-area section { margin: 8mm 0; padding: 5mm; border: 1px solid #cbd5e1; border-radius: 3mm; }
+.service-quote-area p { line-height: 1.55; white-space: normal; }
+.service-quote-summary { display: flex; justify-content: space-between; gap: 8mm; }
+.service-quote-disclaimer { margin-top: 15mm; color: #475569; font-size: 9pt; }
+@media (max-width: 760px) { .service-template-grid, .service-entry-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 520px) { .service-hub { padding: 13px; } .service-hub-head { align-items: flex-start; flex-direction: column; } .service-template-grid, .service-entry-grid, .service-guide-tools, .service-entry-toolbar { grid-template-columns: 1fr; } .service-entry-foot, .service-job-card { align-items: flex-start; flex-direction: column; } }
+@page servicequote { size: A4 portrait; margin: 18mm; }
+@media print {
+  html.print-service-quote #app, html.print-service-quote .toast, html.print-service-quote .celebrate { display: none !important; }
+  html.print-service-quote body { margin: 0 !important; padding: 0 !important; background: #fff !important; color: #17212b !important; }
+  html.print-service-quote .service-quote-area { display: block !important; page: servicequote; width: 100%; max-width: none; padding: 0; color: #17212b !important; background: #fff !important; font: 11pt Arial, sans-serif; }
+  html.print-service-quote .service-quote-area section { break-inside: avoid; }
+}
+
 /* Dashboard interactivo y tipografía de lectura */
 .dashboard-page { font-size: 14px; line-height: 1.5; }
 .dashboard-page .hero h1 { font-family: var(--font); font-size: clamp(27px, 2.5vw, 34px); font-weight: 750; line-height: 1.14; letter-spacing: -.035em; }

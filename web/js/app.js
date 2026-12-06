@@ -15,7 +15,8 @@ import {
   normalizeBarcode, creditPending, creditStatus, reorderSuggestions, reorderSummary,
 } from "./calc.js";
 import { moneyIn } from "./ipv.js";
-import { montarFinanzas } from "./financiero.js";
+import { montarFinanzas, ocultarNumerosBancarios } from "./financiero.js";
+import { IT_SERVICE_CATALOG, IT_SERVICE_CATEGORIES } from "./service-catalog.js";
 import { categoryBreakdown, compactNumber, heatLevel, heatmapCsv, heatmapGrid, heatmapSummary, niceTicks } from "./charts.js";
 import { buildRateSeries, buildRateChanges, rateSource, RATE_CHART_CURRENCIES } from "./rate-chart.js";
 import { LEGAL_DOCS, LEGAL_KEYS, LEGAL_CAMPOS, LEGAL_CAMPOS_LARGOS, legalFooter, legalLinks, rellenarLegal } from "./legal.js";
@@ -1452,6 +1453,111 @@ function reorderModalMarkup() {
 const kpi = (k, v, s, tone = "") => `<div class="card kpi ${tone}"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
 
 /* ============================ INVENTARIO ============================ */
+function serviceHubMarkup(canEdit) {
+  const services = (store.state.services || []).filter((item) => !item.deletedAt);
+  const templates = IT_SERVICE_CATALOG.map((item) => {
+    const added = services.some((saved) => normName(saved.name) === normName(item.name) && normName(saved.category) === normName(item.category));
+    const searchText = `${item.name} ${item.category} ${item.description}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("es");
+    return `<article class="service-template-card" data-service-category="${esc(item.category)}" data-service-search="${esc(searchText)}">
+      <div class="service-template-meta">${esc(item.category)}</div><strong>${esc(item.name)}</strong><p>${esc(item.description)}</p>
+      ${canEdit ? `<button type="button" class="btn small ${added ? "ghost" : ""}" data-service-add="${esc(item.id)}" ${added ? "disabled" : ""}>${added ? "✓ Ya agregado" : "＋ Agregar a mis servicios"}</button>` : ""}
+    </article>`;
+  }).join("");
+  const customers = (store.state.customers || []).filter((item) => !item.deletedAt);
+  const jobs = (store.state.serviceJobs || []).filter((job) => !job.deletedAt);
+  const cards = services.map((item) => {
+    const hasPrice = item.price !== null && item.price !== undefined && item.price !== "";
+    const price = hasPrice ? `${new Intl.NumberFormat("es", { maximumFractionDigits: 2 }).format(Number(item.price))} ${esc(item.currency || "USD")}` : "A cotizar";
+    const serviceJobs = jobs.filter((job) => job.serviceId === item.id).map((job) => {
+      const customer = customers.find((entry) => entry.id === job.customerId);
+      const amount = job.quoteAmount == null ? "A cotizar" : `${new Intl.NumberFormat("es", { maximumFractionDigits: 2 }).format(Number(job.quoteAmount))} ${esc(job.currency || item.currency || "USD")}`;
+      const jobStatus = { PLANNED: "PLANIFICADO", IN_PROGRESS: "EN CURSO", COMPLETED: "COMPLETADO" }[job.status] || "PLANIFICADO";
+      return `<div class="service-job-card"><div><b>${esc(customer?.name || "Cliente no disponible")}</b><span class="service-status">${jobStatus}</span><p>${Number(job.hours) || 0} h · ${esc(job.deliverables || "Sin entregables descritos")} · ${amount}</p></div><div class="service-entry-actions"><button type="button" class="btn ghost small" data-print-service-quote="${esc(job.id)}">Imprimir cotización</button>${canEdit ? `<button type="button" class="btn ghost small" data-edit-service-job="${esc(job.id)}">Editar trabajo</button><button type="button" class="btn ghost small" data-archive-service-job="${esc(job.id)}">Archivar</button>` : ""}</div></div>`;
+    }).join("");
+    const jobSearch = jobs.filter((job) => job.serviceId === item.id).map((job) => customers.find((entry) => entry.id === job.customerId)?.name || "").join(" ");
+    const searchText = `${item.name} ${item.category} ${item.description} ${item.included} ${jobSearch}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("es");
+    return `<article class="service-entry-card" data-service-status="${esc(item.status || "DRAFT")}" data-service-search="${esc(searchText)}">
+      <div class="service-entry-head"><div><span class="service-template-meta">${esc(item.category)}</span><h4>${esc(item.name)}</h4></div><span class="service-status ${item.status === "ACTIVE" ? "active" : "draft"}">${item.status === "ACTIVE" ? "ACTIVO" : "BORRADOR"}</span></div>
+      ${item.description ? `<p>${esc(item.description)}</p>` : ""}
+      ${item.included ? `<p class="service-entry-included"><b>Alcance:</b> ${esc(item.included)}</p>` : ""}
+      <div class="service-entry-foot"><span><b>${price}</b>${item.duration ? ` · ${esc(item.duration)}` : ""}</span>${canEdit ? `<span class="service-entry-actions"><button type="button" class="btn ghost small" data-create-service-job="${esc(item.id)}">＋ Asignar trabajo</button><button type="button" class="btn ghost small" data-edit-service="${esc(item.id)}">Editar</button><button type="button" class="btn ghost small" data-archive-service="${esc(item.id)}">Archivar</button></span>` : ""}</div>
+      ${serviceJobs ? `<div class="service-jobs">${serviceJobs}</div>` : ""}
+    </article>`;
+  }).join("");
+  return `<section class="card service-hub" aria-labelledby="serviceHubTitle">
+    <div class="service-hub-head"><div><h3 id="serviceHubTitle">🧰 Servicios informáticos</h3><p class="hint">${services.length} servicio(s) en tu catálogo · ideas para TCP y MiPyme, desde revisión hasta puesta en marcha.</p></div>${canEdit ? `<button type="button" class="btn" data-act="new-service">＋ Nuevo servicio</button>` : ""}</div>
+    <p class="service-safety-note">Guía referencial, editable y no exhaustiva; no es un catálogo oficial ni fija precios o requisitos legales. Define el alcance y valida licencias, garantías y permisos con el cliente. Para activaciones, solo licencias legítimas o software libre: no se ofrecen cracks, activadores no autorizados ni elusión de licencias.</p>
+    ${canEdit ? `<details class="service-guide"><summary>Ver ${IT_SERVICE_CATALOG.length} ideas de servicios y agregarlas al catálogo</summary>
+      <div class="service-guide-tools"><input type="search" id="serviceCatalogSearch" placeholder="Buscar servicio o tarea…" aria-label="Buscar en ideas de servicios"><select id="serviceCategoryFilter" aria-label="Filtrar ideas por categoría"><option value="">Todas las categorías</option>${IT_SERVICE_CATEGORIES.map((category) => `<option value="${esc(category)}">${esc(category)}</option>`).join("")}</select></div>
+      <div class="service-template-grid">${templates}</div>
+    </details>` : ""}
+    <div class="service-entry-toolbar"><strong>Mis servicios y trabajos</strong><input type="search" id="savedServiceSearch" placeholder="Buscar servicio o cliente…" aria-label="Buscar servicios guardados"><select id="serviceStatusFilter" aria-label="Filtrar servicios por estado"><option value="">Todos los estados</option><option value="ACTIVE">Activos</option><option value="DRAFT">Borradores</option></select></div>
+    <div class="service-entry-grid">${cards || `<p class="hint">Aún no hay servicios guardados. ${canEdit ? "Usa «＋ Nuevo servicio» o elige ideas del catálogo referencial." : "Solicita permiso de edición de inventario para administrar servicios."}</p>`}</div>
+  </section>`;
+}
+
+function serviceModal(service = null, suggestion = null) {
+  const source = suggestion || service || {};
+  const categories = [...new Set([...IT_SERVICE_CATEGORIES, source.category || "", "Otros servicios informáticos"])].filter(Boolean);
+  const currency = ["USD", "CUP", "MLC", "EUR"].includes(source.currency) ? source.currency : "USD";
+  const picker = !service ? `<label class="span-2">Cargar una idea referencial<select id="serviceTemplatePicker"><option value="">— Servicio personalizado —</option>${IT_SERVICE_CATALOG.map((item) => `<option value="${esc(item.id)}" ${suggestion?.id === item.id ? "selected" : ""}>${esc(item.category)} · ${esc(item.name)}</option>`).join("")}</select></label>` : "";
+  modal(service ? "Editar servicio" : "Nuevo servicio", `
+    <p class="hint">Configura tu oferta y su alcance. La tarifa es opcional y no viene sugerida por NovaGest.</p>
+    <div class="form-grid">${picker}
+      <label>Nombre del servicio<input name="name" maxlength="120" value="${esc(source.name || "")}" required></label>
+      <label>Categoría<select name="category">${categories.map((c) => `<option value="${esc(c)}" ${source.category === c ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label>
+      <label class="span-2">Descripción para mostrar<textarea name="description" maxlength="1200" rows="3">${esc(source.description || "")}</textarea></label>
+      <label class="span-2">Alcance / qué incluye<textarea name="included" maxlength="1600" rows="3" placeholder="Entregables, límites, requisitos y lo que se cotiza aparte">${esc(source.included || "")}</textarea></label>
+      <label>Duración estimada<input name="duration" maxlength="100" value="${esc(source.duration || "")}" placeholder="Ej. 2 horas · acordar tras diagnóstico"></label>
+      <label>Estado<select name="status"><option value="DRAFT" ${(source.status || "DRAFT") === "DRAFT" ? "selected" : ""}>Borrador</option><option value="ACTIVE" ${source.status === "ACTIVE" ? "selected" : ""}>Activo</option></select></label>
+      <label>Tarifa opcional<input name="price" type="number" min="0" max="1000000000000" step="0.01" value="${esc(source.price ?? "")}" placeholder="Vacío = a cotizar"></label>
+      <label>Moneda<select name="currency">${["USD", "CUP", "MLC", "EUR"].map((c) => `<option value="${c}" ${currency === c ? "selected" : ""}>${c}</option>`).join("")}</select></label>
+    </div>
+    <p class="hint">No introduzcas contraseñas, claves de software ni datos de acceso en la descripción.</p>
+    <div class="row mt14"><button class="btn">${service ? "Guardar cambios" : "Guardar servicio"}</button><button type="button" class="btn ghost" data-act="close-modal">Cancelar</button></div>`, "serviceForm", `data-id="${esc(service?.id || "")}"`);
+}
+
+function serviceJobModal(service, job = null) {
+  const customers = (store.state.customers || []).filter((item) => !item.deletedAt);
+  const source = job || {};
+  const customerOptions = customers.map((customer) => `<option value="${esc(customer.id)}" ${source.customerId === customer.id ? "selected" : ""}>${esc(customer.name)}</option>`).join("");
+  modal(job ? "Editar trabajo de servicio" : "Asignar trabajo a cliente", `
+    <p class="hint"><b>${esc(service.name)}</b> · registra cliente, horas, entregables y una cotización opcional.</p>
+    ${customers.length ? "" : `<p class="banner warn">Primero agrega un cliente en «Clientes y fiados».</p>`}
+    <div class="form-grid">
+      <label class="span-2">Cliente<select name="customerId" required ${customers.length ? "" : "disabled"}><option value="">Selecciona un cliente</option>${customerOptions}</select></label>
+      <label>Horas de trabajo<input type="number" name="hours" min="0" max="100000" step="0.25" value="${esc(source.hours ?? "0")}" required></label>
+      <label>Estado<select name="status"><option value="PLANNED" ${(!source.status || source.status === "PLANNED") ? "selected" : ""}>Planificado</option><option value="IN_PROGRESS" ${source.status === "IN_PROGRESS" ? "selected" : ""}>En curso</option><option value="COMPLETED" ${source.status === "COMPLETED" ? "selected" : ""}>Completado</option></select></label>
+      <label class="span-2">Entregables / alcance acordado<textarea name="deliverables" maxlength="2000" rows="4" required>${esc(source.deliverables || service.included || service.description || "")}</textarea></label>
+      <label>Cotización opcional<input type="number" name="quoteAmount" min="0" max="1000000000000" step="0.01" value="${esc(source.quoteAmount ?? "")}" placeholder="Vacío = a cotizar"></label>
+      <label>Moneda<select name="currency">${["USD", "CUP", "MLC", "EUR"].map((currency) => `<option value="${currency}" ${(source.currency || service.currency || "USD") === currency ? "selected" : ""}>${currency}</option>`).join("")}</select></label>
+    </div>
+    <p class="hint">La cotización impresa es orientativa y no constituye factura fiscal ni confirmación de pago. No incluyas contraseñas, números bancarios ni códigos en entregables.</p>
+    <div class="row mt14"><button class="btn" ${customers.length ? "" : "disabled"}>${job ? "Guardar cambios" : "Guardar trabajo"}</button><button type="button" class="btn ghost" data-act="close-modal">Cancelar</button></div>`, "serviceJobForm", `data-id="${esc(job?.id || "")}" data-service-id="${esc(service.id)}"`);
+}
+
+function printServiceQuote(jobId) {
+  const job = (store.state.serviceJobs || []).find((item) => item.id === jobId && !item.deletedAt);
+  const service = (store.state.services || []).find((item) => item.id === job?.serviceId);
+  const customer = (store.state.customers || []).find((item) => item.id === job?.customerId);
+  if (!job || !service) return toast("No se encontró el trabajo para cotizar.", "err");
+  const amount = job.quoteAmount == null ? "A cotizar" : `${new Intl.NumberFormat("es", { maximumFractionDigits: 2 }).format(Number(job.quoteAmount))} ${esc(job.currency || service.currency || "USD")}`;
+  const ref = `COT-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${esc(job.id.slice(-6).toUpperCase())}`;
+  let area = document.querySelector("#serviceQuoteArea");
+  if (!area) { area = document.createElement("section"); area.id = "serviceQuoteArea"; area.className = "service-quote-area"; document.body.appendChild(area); }
+  area.innerHTML = `<header><p class="service-quote-kicker">Propuesta de servicio informático</p><h1>${esc(service.name)}</h1><p>${esc(service.category)}</p></header>
+    <section><p><b>Referencia:</b> ${ref}</p><p><b>Fecha:</b> ${esc(todayISO())}</p><p><b>Cliente:</b> ${esc(customer?.name || "Cliente")}</p></section>
+    <section><h2>Alcance y entregables</h2><p>${esc(String(job.deliverables || "")).replace(/\n/g, "<br>")}</p></section>
+    <section class="service-quote-summary"><p><b>Horas estimadas:</b> ${Number(job.hours) || 0}</p><p><b>Importe propuesto:</b> ${amount}</p></section>
+    <p class="service-quote-disclaimer">Documento de propuesta orientativa; no es factura fiscal, no certifica obligaciones tributarias ni confirma un pago. Alcance, plazo, licencias, garantías y condiciones deben acordarse por escrito.</p>`;
+  const root = document.documentElement;
+  root.classList.add("print-service-quote");
+  const cleanup = () => { root.classList.remove("print-service-quote"); area.remove(); };
+  window.addEventListener("afterprint", cleanup, { once: true });
+  window.print();
+  setTimeout(() => { if (root.classList.contains("print-service-quote")) cleanup(); }, 60000);
+}
+
 function inventoryView() {
   const all = store.activeProducts();
   const wh = store.activeWarehouse();
@@ -1481,6 +1587,7 @@ function inventoryView() {
   const inventorySubtitle = `${list.length} productos · ${wh?.name || "Almacén"}${ui.filter !== "TODOS" ? ` · ${ui.filter}` : ""}${ui.cat !== "TODAS" ? ` · ${ui.cat}` : ""}`;
   return `
     ${printReportHeader("Inventario", inventorySubtitle)}
+    ${serviceHubMarkup(canEdit)}
     ${allowed("WAREHOUSE_CLEAR") ? `<p><button class="btn danger" data-act="project-reset">⚠ Vaciar datos del proyecto</button></p>` : ""}
     <div class="toolbar">
       <div class="chips">
@@ -4750,6 +4857,7 @@ function render() {
   }
   app.innerHTML = shell(page());
   if (ui.route === "finanzas") montarFinanzas($("#fin-root")); // apartado «Económico y financiero» dentro de la app
+  else ocultarNumerosBancarios();
   restoreSidebarScroll($(".rail nav"));
   hydrateStyles(app);
   if (hadModal && ui.modal) {
@@ -4961,7 +5069,8 @@ function paletteCtx() {
   };
 }
 function runAct(a) {
-  if (a === "new-product") { productModal(null); render(); }
+  if (a === "new-service") { if (!allowed("INVENTORY_EDIT")) return toast("Tu rol no puede administrar servicios.", "err"); serviceModal(); render(); }
+  else if (a === "new-product") { productModal(null); render(); }
   else if (a === "new-movement") { movementModal(); render(); }
   else if (a === "new-warehouse") { warehouseModal(); ui.route = "warehouses"; render(); }
   else if (a === "import-values") { const st = ivState(); st.warehouseId = store.activeWarehouseId(); ui.route = "importValues"; render(); }
@@ -5277,6 +5386,67 @@ function bindApp() {
     if (changed) { store.state.products.forEach((p) => store.recalcProduct(p.id)); store.emit(); }
     toast("Ajustes guardados", "ok");
   });
+  const filterServiceTemplates = () => {
+    const query = String($("#serviceCatalogSearch")?.value || "").trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("es");
+    const category = $("#serviceCategoryFilter")?.value || "";
+    document.querySelectorAll(".service-template-card").forEach((card) => {
+      card.hidden = Boolean((query && !card.dataset.serviceSearch.includes(query)) || (category && card.dataset.serviceCategory !== category));
+    });
+  };
+  $("#serviceCatalogSearch")?.addEventListener("input", filterServiceTemplates);
+  $("#serviceCategoryFilter")?.addEventListener("change", filterServiceTemplates);
+  const filterSavedServices = () => {
+    const query = String($("#savedServiceSearch")?.value || "").trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("es");
+    const status = $("#serviceStatusFilter")?.value || "";
+    document.querySelectorAll(".service-entry-card").forEach((card) => {
+      card.hidden = Boolean((status && card.dataset.serviceStatus !== status) || (query && !card.dataset.serviceSearch.includes(query)));
+    });
+  };
+  $("#savedServiceSearch")?.addEventListener("input", filterSavedServices);
+  $("#serviceStatusFilter")?.addEventListener("change", filterSavedServices);
+  $("#serviceTemplatePicker")?.addEventListener("change", (e) => {
+    const template = IT_SERVICE_CATALOG.find((item) => item.id === e.target.value);
+    if (!template) return;
+    const form = $("#serviceForm");
+    if (!form) return;
+    form.elements.name.value = template.name;
+    form.elements.category.value = template.category;
+    form.elements.description.value = template.description;
+    form.elements.included.value = "";
+    form.elements.duration.value = "";
+    form.elements.price.value = "";
+    form.elements.status.value = "DRAFT";
+  });
+  $("#serviceForm")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (!allowed("INVENTORY_EDIT")) return toast("Tu rol no puede guardar servicios.", "err");
+    const fd = new FormData(e.target);
+    const r = store.saveService({
+      id: e.target.dataset.id || undefined,
+      name: fd.get("name"), category: fd.get("category"), description: fd.get("description"),
+      included: fd.get("included"), duration: fd.get("duration"), price: fd.get("price"),
+      currency: fd.get("currency"), status: fd.get("status"),
+    });
+    if (r.error) return toast(r.error, "err");
+    ui.modal = null;
+    toast(e.target.dataset.id ? "Servicio actualizado" : "Servicio agregado al catálogo", "ok");
+    render();
+  });
+  $("#serviceJobForm")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (!allowed("INVENTORY_EDIT")) return toast("Tu rol no puede gestionar trabajos de servicios.", "err");
+    const fd = new FormData(e.target);
+    const r = store.saveServiceJob({
+      id: e.target.dataset.id || undefined, serviceId: e.target.dataset.serviceId,
+      customerId: fd.get("customerId"), hours: fd.get("hours"), deliverables: fd.get("deliverables"),
+      quoteAmount: fd.get("quoteAmount"), currency: fd.get("currency"), status: fd.get("status"),
+    });
+    if (r.error) return toast(r.error, "err");
+    ui.modal = null;
+    toast(e.target.dataset.id ? "Trabajo actualizado" : "Trabajo asignado al cliente", "ok");
+    render();
+  });
+
   $("#productForm")?.addEventListener("submit", (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
@@ -5531,7 +5701,7 @@ function result(r, okMsg) { r?.error ? toast(r.error, "err") : toast(okMsg, "ok"
 function onClick(e) {
   if (ui.resetBusy) { e.preventDefault(); return; }
   const openerBefore = document.activeElement;
-  const t = e.target.closest("[data-rate-range],[data-rate-currency],[data-add-cart],[data-poscat],[data-cart-inc],[data-cart-dec],[data-act],[data-nav],[data-filter],[data-period],[data-edit-product],[data-toggle-user],[data-del-product],[data-quick-mov],[data-edit-mov],[data-del-mov],[data-restore-product],[data-purge-product],[data-restore-mov],[data-purge-mov],[data-edit-rate],[data-del-rate],[data-cdate],[data-wdate],[data-htab],[data-htab-go],[data-goto-cuadre],[data-edit-user],[data-reset2fa],[data-audit-tab],[data-kill-session],[data-bk-dl],[data-bk-test],[data-bk-restore],[data-wh-tab],[data-wh-kind],[data-wh-filter],[data-wh-use],[data-wh-edit],[data-wh-del],[data-wh-clear],[data-wh-tr],[data-wh-imp],[data-wh-entry],[data-wh-undo],[data-wh-export],[data-wh-pdf],[data-iv-wh],[data-iv-src],[data-iv-delrow],[data-iv-selonly],[data-iv-confirm],[data-send-wh],[data-lic-term],[data-lic-tab],[data-lic-tab-go],[data-lic-filter],[data-lic-msg],[data-lic-key],[data-lic-status],[data-lic-req-del],[data-cust-tab],[data-consent],[data-consent-open],[data-legal-doc],[data-edit-customer],[data-del-customer],[data-credit-for],[data-pay-credit],[data-del-credit],[data-ticket-mov],[data-ticket-last],[data-fc-order],[data-mg-hist],[data-theme-set],[data-palette-set]");
+  const t = e.target.closest("[data-rate-range],[data-rate-currency],[data-add-cart],[data-poscat],[data-cart-inc],[data-cart-dec],[data-act],[data-nav],[data-filter],[data-period],[data-edit-product],[data-toggle-user],[data-del-product],[data-quick-mov],[data-edit-mov],[data-del-mov],[data-restore-product],[data-purge-product],[data-restore-mov],[data-purge-mov],[data-edit-rate],[data-del-rate],[data-cdate],[data-wdate],[data-htab],[data-htab-go],[data-goto-cuadre],[data-edit-user],[data-reset2fa],[data-audit-tab],[data-kill-session],[data-bk-dl],[data-bk-test],[data-bk-restore],[data-wh-tab],[data-wh-kind],[data-wh-filter],[data-wh-use],[data-wh-edit],[data-wh-del],[data-wh-clear],[data-wh-tr],[data-wh-imp],[data-wh-entry],[data-wh-undo],[data-wh-export],[data-wh-pdf],[data-iv-wh],[data-iv-src],[data-iv-delrow],[data-iv-selonly],[data-iv-confirm],[data-send-wh],[data-lic-term],[data-lic-tab],[data-lic-tab-go],[data-lic-filter],[data-lic-msg],[data-lic-key],[data-lic-status],[data-lic-req-del],[data-cust-tab],[data-consent],[data-consent-open],[data-legal-doc],[data-edit-customer],[data-del-customer],[data-credit-for],[data-pay-credit],[data-del-credit],[data-ticket-mov],[data-ticket-last],[data-fc-order],[data-mg-hist],[data-theme-set],[data-palette-set],[data-service-add],[data-edit-service],[data-archive-service],[data-create-service-job],[data-edit-service-job],[data-archive-service-job],[data-print-service-quote]");
   if (!t) return;
   const d = t.dataset;
   const act = d.act;
@@ -5568,6 +5738,15 @@ function onClick(e) {
     return render();
   }
   if (d.addCart) return addToCart(d.addCart);
+  if (d.serviceAdd) {
+    if (!allowed("INVENTORY_EDIT")) return toast("Tu rol no puede agregar servicios.", "err");
+    const template = IT_SERVICE_CATALOG.find((item) => item.id === d.serviceAdd);
+    if (!template) return toast("La idea de servicio ya no está disponible.", "err");
+    const r = store.saveService({ ...template, status: "DRAFT", currency: "USD", price: null });
+    if (r.error) return toast(r.error, "err");
+    toast(`«${template.name}» agregado como borrador. Completa su alcance y tarifa antes de ofrecerlo.`, "ok");
+    return render();
+  }
   if (d.poscat) { ui.posCat = d.poscat; return render(); }
   if (d.cartInc) { const it = ui.cart[+d.cartInc]; const p = store.state.products.find((x) => x.id === it.productId); const have = store.stockIn(p, store.activeWarehouseId()); if (it.qty + 1 > have) return toast(`Solo hay ${qty(have)} en «${store.warehouseName(store.activeWarehouseId())}».`, "err"); it.qty++; return render(); }
   if (d.cartDec) { const it = ui.cart[+d.cartDec]; it.qty--; if (it.qty <= 0) ui.cart.splice(+d.cartDec, 1); return render(); }
@@ -5647,6 +5826,38 @@ function onClick(e) {
   else if (d.payCredit) { const cr = store.creditById(d.payCredit); if (cr) { creditPaymentModal(cr); render(); } }
   else if (d.delCustomer) { const c = store.customerById(d.delCustomer); if (c) confirmModal(`¿Eliminar al cliente <b>${esc(c.name)}</b>? Solo se puede si no debe nada.`, () => result(store.deleteCustomer(c.id), "Cliente eliminado")); }
   else if (d.delCredit) confirmModal("¿Eliminar este fiado? No tiene abonos registrados.", () => result(store.deleteCredit(d.delCredit), "Fiado eliminado"));
+  else if (d.createServiceJob) {
+    if (!allowed("INVENTORY_EDIT")) return toast("Tu rol no puede gestionar trabajos de servicios.", "err");
+    const service = (store.state.services || []).find((item) => item.id === d.createServiceJob && !item.deletedAt);
+    if (service) { serviceJobModal(service); render(); }
+  }
+  else if (d.editServiceJob) {
+    if (!allowed("INVENTORY_EDIT")) return toast("Tu rol no puede gestionar trabajos de servicios.", "err");
+    const job = (store.state.serviceJobs || []).find((item) => item.id === d.editServiceJob && !item.deletedAt);
+    const service = (store.state.services || []).find((item) => item.id === job?.serviceId);
+    if (job && service) { serviceJobModal(service, job); render(); }
+  }
+  else if (d.archiveServiceJob) {
+    if (!allowed("INVENTORY_EDIT")) return toast("Tu rol no puede gestionar trabajos de servicios.", "err");
+    confirmModal("¿Archivar este trabajo? Se conservará en el registro.", () => {
+      result(store.deleteServiceJob(d.archiveServiceJob), "Trabajo archivado");
+      render();
+    });
+  }
+  else if (d.printServiceQuote) printServiceQuote(d.printServiceQuote);
+  else if (d.editService) {
+    if (!allowed("INVENTORY_EDIT")) return toast("Tu rol no puede editar servicios.", "err");
+    const service = (store.state.services || []).find((item) => item.id === d.editService && !item.deletedAt);
+    if (service) { serviceModal(service); render(); }
+  }
+  else if (d.archiveService) {
+    if (!allowed("INVENTORY_EDIT")) return toast("Tu rol no puede archivar servicios.", "err");
+    const service = (store.state.services || []).find((item) => item.id === d.archiveService && !item.deletedAt);
+    if (service) confirmModal(`¿Archivar «<b>${esc(service.name)}</b>»? Se ocultará del catálogo activo, pero quedará en el registro compartido.`, () => {
+      result(store.deleteService(service.id), "Servicio archivado");
+      render();
+    });
+  }
   else if (d.editProduct) { productModal(store.state.products.find((x) => x.id === d.editProduct)); render(); }
   else if (d.quickMov) { movementModal(null, d.quickMov); render(); }
   else if (d.purgeProduct && !allowed("INVENTORY_PURGE")) { return toast("Solo administrador o jefe pueden borrar definitivamente.", "err"); }
