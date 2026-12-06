@@ -1,3 +1,12 @@
+## Sin publicar · Disponibilidad verificable, avisos y revisión de seguridad
+
+- Ojo accesible dentro del campo Contraseña; comprobación de disponibilidad con progreso, hora, respuesta sin cambios y error visible sin reabrir el acceso.
+- Aviso previo y horario estimado públicos, persistentes y manuales; revisión de preparación antes de confirmar reapertura; resumen de seguridad personal y recuperación restante.
+- Seguridad: impedir reemplazo de 2FA activo, reautenticar altas, caducar y limitar altas por sesión, consumir TOTP de recuperación, limitar fallos e invalidar desafíos ante cambios administrativos.
+- Proxy: confiar únicamente en las redes explícitas TRUSTED_PROXY_CIDRS (loopback por defecto), con interpretación de X-Forwarded-For desde la derecha.
+- Informe detallado, evidencia y riesgos pendientes en docs/INFORME_SEGURIDAD_Y_MEJORA_CONTINUA.md. Passkeys siguen pendientes: incluye diseño y criterios, no una implementación ficticia.
+- Precaché v80 y nuevas regresiones de seguridad en CI.
+
 ## Sin publicar · Mantenimiento inmersivo y acceso 2FA temporal
 
 - Pantalla completa «Web en modo Mantenimiento», fondo tecnológico, indicador orbital con movimiento reducido y continuación explícita para sesiones Administrador.

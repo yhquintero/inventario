@@ -152,11 +152,13 @@ try {
   }
   // A restored administrator session must see the maintenance landing before the app.
   {
+    let availability = true;
     const context = await browser.newContext({viewport:{width:1280,height:900},serviceWorkers:'block'});
     const page = await context.newPage();
     await page.route('**/api/**', route => {
       const path = new URL(route.request().url()).pathname;
-      const body = path === '/api/maintenance/status' ? {ok:true,enabled:true} :
+      if (path === '/api/maintenance/status' && availability === 'error') return route.fulfill({status:503,json:{error:'Unavailable fixture'}});
+      const body = path === '/api/maintenance/status' ? {ok:true,enabled:availability,plan:{startsAt:1796385600,endsAt:1896389200,message:'<img src=x onerror=alert(1)>'}} :
         path === '/api/license/status' ? {valid:true,type:'FULL',daysLeft:-1,features:['*']} :
         path === '/api/me' ? {user:{id:1,username:'admin-test',displayName:'Administrador ficticio',role:'ADMINISTRADOR',totpEnabled:true}} :
         path === '/api/state' ? {version:1,full:true,closedDays:[],state:{products:[],movements:[],warehouses:[],settings:{theme:'dark'}}} : {ok:true};
@@ -165,9 +167,25 @@ try {
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     await page.locator('.maintenance-gate').waitFor();
     assert.equal(await page.locator('.shell').count(),0);
+    assert.equal(await page.locator('.maintenance-plan img').count(),0,'Public notice must be escaped');
+    assert.ok((await page.locator('.maintenance-plan').innerText()).includes('<img src=x onerror=alert(1)>'));
+    await page.locator('[data-act="maintenance-refresh"]').click();
+    await page.locator('#maintenanceFeedback').filter({hasText:'El mantenimiento continúa'}).waitFor();
+    availability = 'error';
+    await page.locator('[data-act="maintenance-refresh"]').click();
+    await page.locator('#maintenanceFeedback').filter({hasText:'No se pudo verificar'}).waitFor();
+    assert.equal(await page.locator('.maintenance-gate').count(),1,'Network failure must not reopen access');
+    assert.equal(await page.locator('[data-act="maintenance-refresh"]').isDisabled(),false);
+    availability = true;
     await page.screenshot({path:resolve(output,'maintenance-admin-gate.png')});
     await page.locator('[data-act="maintenance-enter"]').click();
     await page.locator('.shell').waitFor();
+    await page.reload();
+    await page.locator('.maintenance-gate').waitFor();
+    availability = false;
+    await page.locator('[data-act="maintenance-refresh"]').click();
+    await page.locator('.shell').waitFor();
+    assert.equal(await page.locator('.maintenance-gate').count(),0);
     await context.close();
   }
   console.log(`OK — ${reports.length} role/theme/viewport views captured and geometry checked.`);

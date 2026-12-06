@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, quote
 import urllib.request
 import unicodedata
+import ipaddress
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # S-14: el módulo de copia externa vive junto al servidor; se importa por ruta para que
@@ -56,6 +57,7 @@ if not (CERT and KEY) and os.environ.get("SSL_AUTO_ECC", "0") == "1":
 HTTPS = bool(CERT and KEY)
 ALLOW_EMBED = os.environ.get("NOVAGEST_ALLOW_EMBED", "0") == "1"
 TRUST_PROXY = os.environ.get("TRUST_PROXY", "0") == "1"
+TRUSTED_PROXY_NETWORKS = tuple(ipaddress.ip_network(part.strip()) for part in os.environ.get("TRUSTED_PROXY_CIDRS", "127.0.0.1/32,::1/128").split(",") if part.strip())
 IDLE = int(os.environ.get("SESSION_IDLE_MIN", "20")) * 60
 MAXAGE = int(os.environ.get("SESSION_MAX_HOURS", "12")) * 3600
 # Límites de tamaño de las peticiones (S-11). El estado es el único que crece de verdad.
@@ -711,6 +713,7 @@ def init_db():
     CON.executescript("""
     CREATE TABLE IF NOT EXISTS operation_control(id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL DEFAULT 0, reason TEXT DEFAULT '', updated_by TEXT DEFAULT '', updated_at INTEGER DEFAULT 0);
     INSERT OR IGNORE INTO operation_control(id) VALUES(1);
+    CREATE TABLE IF NOT EXISTS maintenance_plan(id INTEGER PRIMARY KEY CHECK(id=1), starts INTEGER NOT NULL, ends INTEGER NOT NULL, message TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS critical_requests(id TEXT PRIMARY KEY, kind TEXT NOT NULL, target TEXT NOT NULL, label TEXT NOT NULL, requester TEXT NOT NULL, approver TEXT, expires INTEGER NOT NULL, consumed INTEGER DEFAULT 0);
     CREATE TABLE IF NOT EXISTS rehearsal_results(name TEXT PRIMARY KEY, digest TEXT NOT NULL, tested_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS health_events(id INTEGER PRIMARY KEY, code TEXT NOT NULL, active INTEGER NOT NULL, observed_at INTEGER NOT NULL, message TEXT NOT NULL);
@@ -1627,13 +1630,29 @@ class Api(BaseHTTPRequestHandler):
     sys_version = ""
 
     # ---------- utilidades
+    def trusted_proxy(self):
+        if not TRUST_PROXY: return False
+        try:
+            peer = ipaddress.ip_address(self.client_address[0])
+            return any(peer in network for network in TRUSTED_PROXY_NETWORKS)
+        except ValueError:
+            return False
+
     def ip(self):
-        if TRUST_PROXY and self.headers.get("X-Forwarded-For"):
-            return self.headers["X-Forwarded-For"].split(",")[0].strip()
+        if self.trusted_proxy() and self.headers.get("X-Forwarded-For"):
+            parts = self.headers["X-Forwarded-For"].split(",")
+            if len(parts) <= 16:
+                try:
+                    for part in reversed(parts):
+                        address = ipaddress.ip_address(part.strip())
+                        if not any(address in network for network in TRUSTED_PROXY_NETWORKS):
+                            return str(address)
+                except ValueError:
+                    pass
         return self.client_address[0]
 
     def secure(self):
-        return HTTPS or (TRUST_PROXY and self.headers.get("X-Forwarded-Proto", "").lower() == "https")
+        return HTTPS or (self.trusted_proxy() and self.headers.get("X-Forwarded-Proto", "").lower() == "https")
 
     def headers_common(self):
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -1877,7 +1896,7 @@ def maintenance_blocks(method, path, user):
         return False
     if path in ("/api/login", "/api/logout", "/api/logout-all", "/api/devices/report"):
         return False
-    if user and user["role"] == "ADMINISTRADOR" and (path in TOTP_GRACE_PATHS or path in ("/api/operations/maintenance", "/api/operations/requests", "/api/operations/approve", "/api/operations/check-approval", "/api/operations/checklist", "/api/project/reset", "/api/backups", "/api/backups/rehearse") or path == "/api/backups/:id"):
+    if user and user["role"] == "ADMINISTRADOR" and (path in TOTP_GRACE_PATHS or path in ("/api/operations/maintenance-plan", "/api/operations/maintenance", "/api/operations/requests", "/api/operations/approve", "/api/operations/check-approval", "/api/operations/checklist", "/api/project/reset", "/api/backups", "/api/backups/rehearse") or path == "/api/backups/:id"):
         return False
     return True
 
@@ -2333,10 +2352,15 @@ def license_health(info=None):
     return {"tipo": payload.get("type"), "vence": int(exp), "diasRestantes": dias}
 
 
+def public_maintenance_plan():
+    row = q("SELECT starts,ends,message FROM maintenance_plan WHERE id=1", one=True)
+    return {"startsAt": row["starts"], "endsAt": row["ends"], "message": row["message"]} if row else None
+
+
 @route("GET", "/api/maintenance/status", need=False)
 def maintenance_public_status(h, u, _):
     # Public availability only: never expose the internal reason or operator.
-    h.send_json(200, {"ok": True, "enabled": maintenance_enabled()})
+    h.send_json(200, {"ok": True, "enabled": maintenance_enabled(), "plan": public_maintenance_plan()})
 
 
 @route("GET", "/api/health", need=False)
@@ -2407,6 +2431,13 @@ def new_session(h, user):
 
 # Ephemeral second-factor challenges: hashes only, invalidated by restart/account changes.
 LOGIN_CHALLENGES = {}
+TOTP_ENROLLMENTS = {}
+
+def invalidate_login_challenges(username):
+    for key, item in list(LOGIN_CHALLENGES.items()):
+        if item["username"] == username:
+            LOGIN_CHALLENGES.pop(key, None)
+
 
 def login_fingerprint(user):
     return hashlib.sha256((user["pw_hash"] + str(user["totp_secret"]) + str(user["totp_enabled"]) + user["role"]).encode()).hexdigest()
@@ -2634,7 +2665,29 @@ def operations_checklist(h, u, _):
 @route("GET", "/api/operations/status")
 def operations_status(h, u, _):
     control = dict(q("SELECT * FROM operation_control WHERE id=1", one=True))
-    h.send_json(200, {"ok": True, "maintenance": control if u["role"] == "ADMINISTRADOR" else {"enabled": control["enabled"]}})
+    control["plan"] = public_maintenance_plan()
+    h.send_json(200, {"ok": True, "maintenance": control if u["role"] == "ADMINISTRADOR" else {"enabled": control["enabled"], "plan": control["plan"]}})
+
+
+@route("POST", "/api/operations/maintenance-plan", roles={"ADMINISTRADOR"})
+def maintenance_plan_set(h, u, _):
+    b = h.body()
+    if b.get("clear") is True:
+        q("DELETE FROM maintenance_plan WHERE id=1")
+    else:
+        start, end, message = b.get("startsAt"), b.get("endsAt"), b.get("message")
+        if type(start) is not int or type(end) is not int or not now()-86400 <= start <= now()+90*86400 or not max(start,now()) < end <= start+7*86400 or not isinstance(message,str) or not 1 <= len(message.strip()) <= 300:
+            return h.err(400, "Indique inicio y fin estimados válidos (máximo siete días) y un aviso público de 1–300 caracteres.")
+        q("INSERT OR REPLACE INTO maintenance_plan VALUES(1,?,?,?)", (start,end,message.strip()))
+    audit(u["username"], "MAINTENANCE_PLAN", "Aviso público actualizado", h.ip())
+    h.send_json(200, {"ok": True, "plan": public_maintenance_plan()})
+
+
+@route("GET", "/api/security/overview")
+def personal_security(h, u, _):
+    user = q("SELECT totp_enabled,recovery,pw_changed FROM users WHERE id=?", (u["user_id"],), one=True)
+    events = q("SELECT ts,action,ip FROM audit WHERE user=? AND action IN ('LOGIN','LOGIN_FAIL','2FA_FAIL','PASSWORD_CHANGE','PASSWORD_RESET','2FA_ON','2FA_OFF','SESSION_REVOKE') ORDER BY id DESC LIMIT 20", (u["username"],))
+    h.send_json(200, {"ok": True, "totpEnabled": bool(user["totp_enabled"]), "recoveryRemaining": len(json.loads(user["recovery"] or "[]")), "passwordChangedAt": user["pw_changed"], "events": [dict(row) for row in events]})
 
 
 @route("POST", "/api/operations/maintenance", roles={"ADMINISTRADOR"})
@@ -2699,7 +2752,7 @@ def change_pw(h, u, _):
 def question(h, _, __):
     un = parse_qs(urlparse(h.path).query).get("u", [""])[0]
     r = q("SELECT question FROM users WHERE username=? AND active=1", (un,), one=True)
-    h.send_json(200, {"question": r["question"] if r else "¿Ciudad de la tienda?"})  # no revela si el usuario existe
+    h.send_json(200, {"question": r["question"] if r else "¿Ciudad de la tienda?"})  # La pregunta personalizada puede revelar existencia; sustituir por recuperación no enumerable.
 
 
 @route("POST", "/api/recover", need=False)
@@ -2713,22 +2766,54 @@ def recover(h, _, __):
         n = (f["n"] if f else 0) + 1
         q("INSERT OR REPLACE INTO fails(k,n,until) VALUES(?,?,?)", (k, 0 if n >= 5 else n, now() + 600 if n >= 5 else 0))
         return h.err(400, "Datos de recuperación incorrectos.")
+    step = None
     if usr["totp_enabled"]:
-        if not totp_verify(usr["totp_secret"], b.get("code"), usr["totp_last"]):
-            return h.send_json(400, {"error": "Esta cuenta tiene verificación en dos pasos: indica el código.", "need2fa": True})
+        step = totp_verify(usr["totp_secret"], b.get("code"), usr["totp_last"])
+        if not step:
+            n = (f["n"] if f else 0) + 1
+            q("INSERT OR REPLACE INTO fails(k,n,until) VALUES(?,?,?)", (k, 0 if n >= 5 else n, now()+600 if n >= 5 else 0))
+            return h.send_json(400, {"error": "Código de recuperación de cuenta incorrecto o ya utilizado.", "need2fa": True})
     e = pw_policy(b.get("newPassword"))
     if e: return h.err(400, e)
     q("UPDATE users SET pw_hash=?, pw_changed=? WHERE id=?", (hash_pw(b["newPassword"]), now(), usr["id"]))
     q("DELETE FROM sessions WHERE user_id=?", (usr["id"],))
+    if step: q("UPDATE users SET totp_last=? WHERE id=?", (step, usr["id"]))
+    q("DELETE FROM fails WHERE k=?", (k,))
+    invalidate_login_challenges(usr["username"])
     audit(usr["username"], "PASSWORD_RESET", "Recuperación por pregunta", h.ip())
     h.send_json(200, {"ok": True})
+
+
+def verify_security_change(h, user, body, with_totp=False):
+    key = "security:" + user["username"] + "|" + h.ip()
+    failed = q("SELECT * FROM fails WHERE k=?", (key,), one=True)
+    if failed and failed["until"] > now():
+        h.err(429, "Demasiados intentos. Espere cinco minutos.")
+        return False
+    valid = check_pw(str(body.get("password", "")), user["pw_hash"])
+    if with_totp and user["totp_enabled"]:
+        valid = valid and bool(totp_verify(user["totp_secret"], body.get("code"), user["totp_last"]))
+    if not valid:
+        n = (failed["n"] if failed else 0) + 1
+        q("INSERT OR REPLACE INTO fails(k,n,until) VALUES(?,?,?)", (key,0 if n>=5 else n,now()+300 if n>=5 else 0))
+        h.err(403, "Contraseña o código incorrecto o ya utilizado.")
+        return False
+    q("DELETE FROM fails WHERE k=?", (key,))
+    return True
 
 
 # ------------------------------------------------------------------ 2FA
 @route("POST", "/api/2fa/setup")
 def tfa_setup(h, u, _):
+    usr = q("SELECT * FROM users WHERE id=?", (u["user_id"],), one=True)
+    if usr["totp_enabled"]:
+        return h.err(409, "2FA ya está activo. No se puede sustituir desde una sesión; primero desactívelo con contraseña y código vigente.")
+    if not verify_security_change(h, usr, h.body()): return
     secret = base64.b32encode(secrets.token_bytes(20)).decode().rstrip("=")
     q("UPDATE users SET totp_pending=? WHERE id=?", (secret, u["user_id"]))
+    for ident, record in list(TOTP_ENROLLMENTS.items()):
+        if record["expires"] <= now(): TOTP_ENROLLMENTS.pop(ident, None)
+    TOTP_ENROLLMENTS[u["user_id"]] = {"sid":u["sid"], "expires":now()+600, "attempts":0, "fingerprint":login_fingerprint(usr)}
     uri = f"otpauth://totp/{quote(ISSUER)}:{quote(u['username'])}?secret={secret}&issuer={quote(ISSUER)}&algorithm=SHA1&digits=6&period=30"
     h.send_json(200, {"secret": secret, "uri": uri})
 
@@ -2737,12 +2822,23 @@ def tfa_setup(h, u, _):
 def tfa_enable(h, u, _):
     b = h.body()
     usr = q("SELECT * FROM users WHERE id=?", (u["user_id"],), one=True)
-    if not usr["totp_pending"]: return h.err(400, "Primero genera el código QR.")
+    if usr["totp_enabled"]: return h.err(409, "2FA ya está activo; no se permite sustituir el autenticador.")
+    enrollment = TOTP_ENROLLMENTS.get(u["user_id"])
+    if not usr["totp_pending"] or not enrollment or enrollment["expires"] <= now() or enrollment["sid"] != u["sid"] or enrollment["fingerprint"] != login_fingerprint(usr):
+        return h.err(400, "Configuración caducada o de otra sesión. Genera un nuevo QR con tu contraseña.")
     step = totp_verify(usr["totp_pending"], b.get("code"))
-    if not step: return h.err(400, "Código incorrecto. Revisa la hora del teléfono.")
+    if not step:
+        enrollment["attempts"] += 1
+        if enrollment["attempts"] >= 5:
+            TOTP_ENROLLMENTS.pop(u["user_id"], None)
+            q("UPDATE users SET totp_pending=NULL WHERE id=?", (u["user_id"],))
+            return h.err(429, "Se agotaron los intentos. Genera otro QR con tu contraseña.")
+        return h.err(400, "Código incorrecto. Revisa la hora del teléfono.")
+    TOTP_ENROLLMENTS.pop(u["user_id"], None)
     codes = [f"{secrets.token_hex(2)}-{secrets.token_hex(2)}".upper() for _ in range(8)]
     q("UPDATE users SET totp_secret=totp_pending, totp_pending=NULL, totp_enabled=1, totp_last=?, recovery=? WHERE id=?",
       (step, json.dumps([hashlib.sha256(c.replace("-", "").encode()).hexdigest() for c in codes]), usr["id"]))
+    q("DELETE FROM sessions WHERE user_id=? AND id<>?", (usr["id"], u["sid"]))
     audit(usr["username"], "2FA_ON", "", h.ip())
     h.send_json(200, {"ok": True, "recoveryCodes": codes})
 
@@ -2751,10 +2847,10 @@ def tfa_enable(h, u, _):
 def tfa_disable(h, u, _):
     b = h.body()
     usr = q("SELECT * FROM users WHERE id=?", (u["user_id"],), one=True)
-    if not check_pw(b.get("password", ""), usr["pw_hash"]): return h.err(400, "Contraseña incorrecta.")
-    if usr["totp_enabled"] and not totp_verify(usr["totp_secret"], b.get("code"), usr["totp_last"]):
-        return h.err(400, "Código incorrecto.")
+    if not verify_security_change(h, usr, b, with_totp=True): return
     q("UPDATE users SET totp_enabled=0, totp_secret=NULL, totp_pending=NULL, totp_last=0, recovery='[]' WHERE id=?", (usr["id"],))
+    q("DELETE FROM sessions WHERE user_id=? AND id<>?", (usr["id"], u["sid"]))
+    invalidate_login_challenges(usr["username"])
     audit(usr["username"], "2FA_OFF", "", h.ip())
     h.send_json(200, {"ok": True})
 
@@ -2810,6 +2906,8 @@ def user_update(h, u, ident):
     if b.get("reset2fa"): q("UPDATE users SET totp_enabled=0, totp_secret=NULL, totp_pending=NULL, totp_last=0, recovery='[]' WHERE id=?", (usr["id"],))
     if not active or b.get("password") or b.get("reset2fa") or role != usr["role"]:
         q("DELETE FROM sessions WHERE user_id=?", (usr["id"],))
+        invalidate_login_challenges(usr["username"])
+        TOTP_ENROLLMENTS.pop(usr["id"], None)
     audit(u["username"], "USER_UPDATE", f"{usr['username']} rol={role} activo={active}", h.ip())
     h.send_json(200, {"ok": True})
 

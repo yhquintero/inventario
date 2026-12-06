@@ -33,6 +33,7 @@ test-python:
 	$(PYTHON) tools/test_salud_servidor.py
 	$(PYTHON) tools/test_health_lightweight.py
 	$(PYTHON) tools/test_login_cookie.py
+	$(PYTHON) tools/test_security_review.py
 
 test-backup:
 	$(PYTHON) tools/test_restauracion.py
