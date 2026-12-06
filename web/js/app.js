@@ -1,3 +1,4 @@
+import { pinModalBars } from "./modal-layout.js";
 import { mountCoach, clearCoach } from "./coach.js";
 import { monitorBoot } from "./boot-diagnostics.js";
 import { store, warehouseIcon, warehouseProvince, WAREHOUSE_ICON_OPTIONS, CUBA_PROVINCES, TOTAL_MUNICIPIOS } from "./store.js";
@@ -1155,24 +1156,7 @@ function alertsCardMarkup(lista = alertasReposicion()) {
 }
 
 /** Modal con la lista completa de alertas y el botón para ir a reponer. */
-function alertsModalMarkup(lista) {
-  const resumen = alertsSummary(lista);
-  return `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="alertsModalTitle">
-    <div class="modal-card">
-      <div class="card-h"><span class="k" id="alertsModalTitle">🔔 Reposición sugerida</span><button class="btn ghost small" data-act="close-modal" aria-label="Cerrar">✕</button></div>
-      <p class="hint">${esc(resumen.text)} Con el almacén en uso y las ventas de los últimos 30 días.</p>
-      <div class="table-wrap"><table>
-        <thead><tr><th>Producto</th><th class="r">Vendidos</th><th class="r">Por día</th><th class="r">Quedan</th><th>Se agota</th><th class="r">Reponer</th><th>Prioridad</th></tr></thead>
-        <tbody>${lista.map((a) => `<tr><td>${esc(a.product.name)}</td><td class="mono r">${qty(a.sold)}</td><td class="mono r">${a.perDay}</td>
-          <td class="mono r">${qty(a.stock)}</td><td>${esc(a.when)}</td><td class="mono r"><b>${qty(a.suggested)}</b></td>
-          <td><span class="tag ${{ alta: "salida", media: "gestor", baja: "entrada" }[a.severity] || "mov"}">${severityLabel(a.severity)}</span></td></tr>`).join("")}</tbody>
-      </table></div>
-      <div class="row mt12"><button class="btn" data-act="alerts-go">Ir al inventario</button>
-        <button class="btn ghost" data-act="alerts-silence">No avisar más hoy</button>
-        <button class="btn ghost" data-act="close-modal">Cerrar</button></div>
-    </div>
-  </div>`;
-}
+function alertsModalMarkup(lista) { return reorderModalMarkup(); }
 
 /**
  * Avisa al entrar (una vez al día y solo si hay algo urgente).
@@ -1181,17 +1165,17 @@ function alertsModalMarkup(lista) {
  * hay que reponer, vuelve a avisar; si es lo mismo, no molesta.
  */
 function maybeNotifyAlerts() {
-  if (!store.state.session || ui._alertsNotified) return;
+  if (!store.state.session || !allowed("INVENTORY_VIEW") || ui._alertsNotified) return;
   ui._alertsNotified = true;
   const lista = alertasReposicion();
   if (!shouldNotify(lista, { enabled: store.state.settings.lowStockAlerts !== false })) return;
   const firma = `${todayISO()}|${alertSignature(lista.filter((a) => a.severity === "alta"))}`;
   let visto = "";
-  try { visto = localStorage.getItem("novagest.alerts.visto") || ""; } catch {}
+  try { visto = localStorage.getItem(`novagest.alerts.visto.${store.state.session?.id}`) || ""; } catch {}
   if (visto === firma) return;
   const urgentes = lista.filter((a) => a.severity === "alta").length;
   setTimeout(() => {
-    if (ui.route !== "home") return;   // solo avisar en el Panel
+    if (ui.route !== "home" || !store.state.session || !allowed("INVENTORY_VIEW")) return;   // solo avisar en el Panel
     toast(`🔔 ${urgentes} producto(s) se agotan: revisa la reposición`, "warn");
     announce(`Aviso de reposición: ${urgentes} producto(s) urgente(s). ${alertsSummary(lista).text}`);
     // El aviso sale también como modal, para que no pase desapercibido.
@@ -1384,6 +1368,7 @@ function inventoryView() {
   const inventorySubtitle = `${list.length} productos · ${wh?.name || "Almacén"}${ui.filter !== "TODOS" ? ` · ${ui.filter}` : ""}${ui.cat !== "TODAS" ? ` · ${ui.cat}` : ""}`;
   return `
     ${printReportHeader("Inventario", inventorySubtitle)}
+    ${allowed("WAREHOUSE_CLEAR") ? `<p><button class="btn danger" data-act="project-reset">⚠ Vaciar datos del proyecto</button></p>` : ""}
     <div class="toolbar">
       <div class="chips">
         ${[["AQUI", `En ${wh?.code || wh?.name || "almacén"}`], ["TODOS", "Catálogo completo"], ["STOCK", "Con stock"], ["BAJO", "Stock bajo"], ["AGOTADOS", "Agotados"]].map(([k, l]) => `<button class="chip ${ui.filter === k ? "on" : ""}" data-filter="${k}">${l}</button>`).join("")}
@@ -4396,7 +4381,8 @@ function render() {
     if (el) { el.focus(); try { if (selStart != null) el.setSelectionRange(selStart, selEnd); } catch {} }
   }
   applyTips(app);
-  mountCoach(role(), navTo);
+  if (!ui.modal) mountCoach(role(), navTo);
+  pinModalBars(app);
   if (ui._lastRoute !== ui.route) { ui._lastRoute = ui.route; animateCounters(app); $(".content")?.classList.add("enter"); }
   // W-09: al cerrar un diálogo, el foco vuelve a quien lo abrió.
   if (ui._hadModal && !ui.modal) {
@@ -4708,7 +4694,7 @@ function bindLogin() {
     if (r.need2fa) { ui.pending2fa = creds; render(); $("#code2fa")?.focus(); return; }
     ui.pending2fa = null;
     if (r.error) { render(); const inp = $("#loginForm input[name=username]"); if (inp) inp.value = creds.u; }
-    else { ui.loginErr = null; lastActivity = Date.now(); render(); }
+    else { ui.loginErr = null; ui._alertsNotified = false; lastActivity = Date.now(); render(); }
   });
 }
 
@@ -5113,6 +5099,7 @@ function ensureClicks() {
 function result(r, okMsg) { r?.error ? toast(r.error, "err") : toast(okMsg, "ok"); }
 
 function onClick(e) {
+  if (ui.resetBusy) { e.preventDefault(); return; }
   const openerBefore = document.activeElement;
   const t = e.target.closest("[data-rate-range],[data-rate-currency],[data-add-cart],[data-poscat],[data-cart-inc],[data-cart-dec],[data-act],[data-nav],[data-filter],[data-period],[data-edit-product],[data-toggle-user],[data-del-product],[data-quick-mov],[data-edit-mov],[data-del-mov],[data-restore-product],[data-purge-product],[data-restore-mov],[data-purge-mov],[data-edit-rate],[data-del-rate],[data-cdate],[data-wdate],[data-htab],[data-htab-go],[data-goto-cuadre],[data-edit-user],[data-reset2fa],[data-audit-tab],[data-kill-session],[data-bk-dl],[data-bk-restore],[data-wh-tab],[data-wh-kind],[data-wh-filter],[data-wh-use],[data-wh-edit],[data-wh-del],[data-wh-clear],[data-wh-tr],[data-wh-imp],[data-wh-entry],[data-wh-undo],[data-wh-export],[data-wh-pdf],[data-iv-wh],[data-iv-src],[data-iv-delrow],[data-iv-selonly],[data-iv-confirm],[data-send-wh],[data-lic-term],[data-lic-tab],[data-lic-tab-go],[data-lic-filter],[data-lic-msg],[data-lic-key],[data-lic-status],[data-lic-req-del],[data-cust-tab],[data-consent],[data-consent-open],[data-legal-doc],[data-edit-customer],[data-del-customer],[data-credit-for],[data-pay-credit],[data-del-credit],[data-ticket-mov],[data-ticket-last],[data-fc-order],[data-mg-hist],[data-theme-set]");
   if (!t) return;
@@ -5330,7 +5317,7 @@ function onClick(e) {
   else if (act === "alerts-go") { ui.modal = null; navTo("inventory"); }
   else if (act === "alerts-silence") {
     const lista = alertasReposicion().filter((a) => a.severity === "alta");
-    try { localStorage.setItem("novagest.alerts.visto", `${todayISO()}|${alertSignature(lista)}`); } catch {}
+    try { localStorage.setItem(`novagest.alerts.visto.${store.state.session?.id}`, `${todayISO()}|${alertSignature(lista)}`); } catch {}
     ui.modal = null;
     toast("Sin avisos de reposición durante hoy.", "ok");
     render();
@@ -5652,11 +5639,27 @@ function onClick(e) {
     ui.loadingEltoque = true;
     render();
     api("/exchange/eltoque", { timeout: 20000 }).then((data) => {
-      if (data.error || !data.ok) return toast(data.error || "No se pudo consultar elTOQUE.", "err");
+      if (data.error || !data.ok) {
+        modal("Consulta de elTOQUE no disponible", `<p role="alert">${esc(data.error || "No se pudo consultar la fuente.")}</p><p>No se han cambiado tus tasas. El acceso desde el navegador puede funcionar aunque el proveedor bloquee al servidor. No se reemplaza una fuente por otra sin tu decisión.</p><div class="row mt14"><a class="btn ghost" href="https://eltoque.com/tasas-de-cambio-cuba" target="_blank" rel="noopener noreferrer">Abrir elTOQUE</a><button type="button" class="btn" data-act="new-rate">Registrar manualmente</button><button type="button" class="btn ghost" data-act="divisa-update">Consultar Divisa</button><button type="button" class="btn ghost" data-act="close-modal">Cerrar</button></div>`, "eltoqueHelpForm");
+        return;
+      }
       const result = store.importEltoqueRates(data);
       if (result.error) return toast(result.error, "err");
       toast(`${result.count} tasas de elTOQUE registradas para ${result.date}.`, "ok");
     }).catch(() => toast("No se pudo consultar elTOQUE.", "err")).finally(() => { ui.loadingEltoque = false; render(); });
+  }
+  else if (act === "project-reset") {
+    if (!allowed("WAREHOUSE_CLEAR")) return;
+    modal("Vaciar datos del proyecto", `<p>Se eliminarán productos, almacenes, movimientos, clientes, créditos, tasas, historiales, cuadres, fichas y operaciones financieras. Se conservan usuarios, licencias, configuración, catálogo contable y auditoría de seguridad. Se crea una copia previa verificada y se cierran todas las sesiones.</p><p>Los dispositivos con cambios offline deberán revisarlos: no se fusionarán automáticamente.</p><label>Escribe VACIAR PROYECTO<input id="resetConfirmation" autocomplete="off"></label><div class="row mt14"><button type="button" class="btn danger" data-act="project-reset-confirm">Crear copia y vaciar</button><button type="button" class="btn ghost" data-act="close-modal">Cancelar</button></div>`, "resetProjectForm"); render();
+  }
+  else if (act === "project-reset-confirm") {
+    if (!allowed("WAREHOUSE_CLEAR") || ui.resetBusy) return;
+    if ($("#resetConfirmation")?.value !== "VACIAR PROYECTO") return toast("Escribe exactamente VACIAR PROYECTO.", "err");
+    ui.resetBusy = true; t.disabled = true;
+    store.resetProject().then(r => {
+      if (r.error) toast(r.error, "err");
+      else { ui.modal = null; toast(`Proyecto vaciado. Copia: ${r.backup}. Vuelve a iniciar sesión.`, "ok"); }
+    }).catch(() => toast("No se recibió confirmación. Recarga y verifica antes de reintentar.", "err")).finally(() => { ui.resetBusy = false; render(); });
   }
   else if (act === "new-rate") { rateModal(); render(); }
   else if (act === "new-user") { userModal(); render(); }

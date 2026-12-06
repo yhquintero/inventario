@@ -316,7 +316,7 @@ function emptyState() {
     users: [],
   };
 }
-const SHARED = ["products", "movements", "cuadres", "audit", "rates", "priceHistory", "weekly", "settings", "warehouses", "warehouseEntries", "customers", "credits", "fichas", "ipvControls", "surveys"];
+const SHARED = ["resetEpoch", "products", "movements", "cuadres", "audit", "rates", "priceHistory", "weekly", "settings", "warehouses", "warehouseEntries", "customers", "credits", "fichas", "ipvControls", "surveys"];
 
 /* ------------------------------------------------------------------
  * Tamaño del estado que viaja al servidor.
@@ -1190,6 +1190,23 @@ class Store {
     }
     this.emit();
     return { ok: true, deleted: targets.length, names: targets.map((w) => w.name), movedProducts, movimientos: movs, destino: target?.name || "", destinoId: target?.id || "", simulados: retirado };
+  }
+
+  async resetProject() {
+    if (!can(this.state.session?.role, "WAREHOUSE_CLEAR")) return { error: "Solo Administrador." };
+    if (this.saving || this.clearConflictPending) return { error: "Resuelve los cambios pendientes antes de vaciar." };
+    if (this.dirty && !(await this.flush())) return { error: "Sincroniza los cambios primero." };
+    if (this.dirty || this.saving || this.sync !== "ok") return { error: "Se requiere conexión y sincronización completa." };
+    this.saving = true;
+    try {
+      const r = await api("/project/reset", { method: "POST", timeout: 120000, body: { version: this.version, confirmation: "VACIAR PROYECTO" } });
+      if (!r.ok) return { error: r.error || "Sin confirmación del servidor: verifica el estado antes de reintentar." };
+      clearPending(localStorage);
+      this.dirty = false;
+      this.clearSession();
+      this.emit(false);
+      return r;
+    } finally { this.saving = false; }
   }
 
   async clearWarehouse(warehouseId, municipalityIds = null) {
