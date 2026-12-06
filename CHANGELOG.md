@@ -1329,3 +1329,9 @@ compatibilidad con los datos y licencias existentes.
 
 - Centro de operaciones muestra una muestra administrativa del estado del aviso con hora de consulta y horario, diferenciando inicio futuro, publicación, final estimado y mantenimiento todavía activo. No presenta una muestra antigua como actual cuando cambia el estado conocido.
 - Pruebas de estados y permisos, y documentación de límites y propuestas adicionales. La verificación visual real y los demás paquetes de la hoja de ruta siguen pendientes.
+
+## Continuidad de ventas y cola
+
+- Se conserva la cola más reciente cuando hay cambios durante un envío y se notifica una respuesta incierta o la imposibilidad de escribir la cola local. Confirmar un envío anterior ya no borra la cola de cambios posteriores.
+- El POS comprueba rol, almacén y todas las líneas antes de mutar movimientos. El aviso de venta indica que fue registrada en el equipo y solicita revisar sincronización. No se declara idempotencia de extremo a extremo.
+- Pruebas aisladas de carrera de cola, fallos de almacenamiento y validación de carrito; tarea de CI añadida.

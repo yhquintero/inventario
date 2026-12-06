@@ -122,6 +122,30 @@ test("venta POS a fiado sin cliente se rechaza sin tocar stock", () => {
   assert.equal(store.state.products.find((p) => p.id === "p1").stockActual, before);
 });
 
+test("POS valida todas las líneas antes de alterar movimientos o fiados", () => {
+  const snapshot = () => JSON.stringify({products:store.state.products, movements:store.state.movements, credits:store.state.credits, audit:store.state.audit});
+  const valid = {productId:"p1",qty:1,price:100};
+  const cases = [
+    [{...valid}, {productId:"desconocido",qty:1,price:1}],
+    [{...valid}, {productId:"p2",qty:-1,price:10}],
+    [{...valid}, {productId:"p2",qty:1,price:NaN}],
+    [{...valid}, {productId:"p2",qty:1,price:null}],
+  ];
+  for (const cart of cases) {
+    const before = snapshot();
+    assert.ok(store.posCheckout(cart, {date:"2026-10-12",warehouseId:wid}).error);
+    assert.equal(snapshot(), before, 'ninguna línea debe mutar el estado ante un error');
+  }
+  let before = snapshot();
+  assert.match(store.posCheckout([valid], {date:"2026-10-12",warehouseId:"no-existe"}).error, /almacén/i);
+  assert.equal(snapshot(), before);
+  store.state.session.role = "AUDITOR";
+  before = snapshot();
+  assert.match(store.posCheckout([valid], {date:"2026-10-12",warehouseId:wid}).error, /rol/i);
+  assert.equal(snapshot(), before);
+  store.state.session.role = "ADMINISTRADOR";
+});
+
 test("no se borra un cliente con deuda ni un fiado con abonos", () => {
   const c = store.activeCustomers()[0];
   assert.match(store.deleteCustomer(c.id).error, /debe/);

@@ -62,7 +62,7 @@ export function highlightStep(id, step, root = document) {
 export function clearCoach(reset = false) {
   stopHighlight();
   if (reset) { savedSession = { role: null, route: null, open: false, query: '', lesson: null }; pendingGuide = null; }
-  if (host) { window.speechSynthesis?.cancel(); if (resizeHandler) window.removeEventListener('resize', resizeHandler); resizeHandler = null; host.remove(); host = null; }
+  if (host) { window.speechSynthesis?.cancel(); if (resizeHandler) window.removeEventListener?.('resize', resizeHandler); resizeHandler = null; host.remove(); host = null; }
 }
 export function mountCoach(role, navigate, currentRoute = null) {
   clearCoach();
@@ -119,7 +119,7 @@ export function mountCoach(role, navigate, currentRoute = null) {
   summary.addEventListener('pointerup', endDrag);
   summary.addEventListener('pointercancel', () => { drag = null; suppressClick = false; });
   summary.addEventListener('click', e => { if (suppressClick) { e.preventDefault(); suppressClick = false; } });
-  resizeHandler = place; window.addEventListener('resize', resizeHandler);
+  resizeHandler = place; window.addEventListener?.('resize', resizeHandler);
   const intro = document.createElement('p');
   intro.textContent = `Guías disponibles para ${role}. Selecciona una tarea: Nova no ejecuta operaciones ni usa micrófono. No escribas contraseñas ni datos sensibles.`;
   const heading = document.createElement('h2'); heading.textContent = 'Hola, soy Nova';

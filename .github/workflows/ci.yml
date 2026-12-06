@@ -87,6 +87,7 @@ jobs:
           bash tools/ci_paso.sh node tools/test_estado_compactado.mjs
           bash tools/ci_paso.sh node tools/test_etiquetas_precio_w26.mjs
           bash tools/ci_paso.sh node tools/test_limpieza_cliente.mjs
+          bash tools/ci_paso.sh node tools/test_cola_concurrente.mjs
           bash tools/ci_paso.sh node tools/test_margenes_movil_a25.mjs
           bash tools/ci_paso.sh node tools/test_pinar_municipios.mjs
           bash tools/ci_paso.sh node tools/test_rate_chart.mjs

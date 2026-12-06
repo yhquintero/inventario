@@ -218,6 +218,8 @@ Aprobación, fecha y próxima revisión:
 
 ## 10. Documentos relacionados
 
+- `COMPARATIVA_INTERNACIONAL_Y_PLAN_TOP.md`: matriz de referentes internacionales, paquetes ejecutables y criterios para medir la aspiración de liderazgo.
+
 - `VACIADO_Y_PENDIENTES.md`, `CENTRO_OPERACIONES.md`: procedimiento y límites operativos.
 - `ENTREGA_MEJORAS_MAYOR_VALOR.md`, `INFORME_ENDURECIMIENTO_LOCAL.md`, `INFORME_SEGURIDAD_Y_MEJORA_CONTINUA.md`: antecedentes, Keygen y seguridad.
 - `PLAN_COMPARATIVO_TOP1_2026-11-20.md`, `PLAN_MAESTRO_EJECUCION.md`, `MEJORA_CONTINUA.md`: otros inventarios y propuestas; reconciliar IDs al ejecutar, no contar dos veces el mismo trabajo.
@@ -253,3 +255,7 @@ Estas ideas están pendientes de análisis y no reemplazan los criterios de la s
 | EXTRA-10 | Simulador de corte de red para las pruebas de venta y colas. | Base ficticia, verificación de idempotencia y restauración. |
 | EXTRA-11 | Ensayo de accesibilidad del tutor con lector y dispositivos táctiles. | Usuarios voluntarios, consentimiento y reporte verificable. |
 | EXTRA-12 | Alertas de caducidad de certificados y copias. | Política de notificación y destinatarios acordados; evitar exponer datos privados. |
+
+### Avance registrado · cola y carrito (DATA-03 / POS-01)
+
+Corrección parcial: se conserva el estado local más reciente ante cambios durante el envío, se informa de respuesta incierta o almacenamiento bloqueado y se valida el carrito completo antes de modificar movimientos. Pruebas de regresión aisladas añadidas a CI. Pendientes: idempotencia de extremo a extremo, dos dispositivos, pruebas con navegador y proceso real, y recuperación en el equipo del negocio. No se cierran DATA-03 ni POS-01.
