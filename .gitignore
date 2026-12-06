@@ -37,3 +37,6 @@ web/dist/
 # No versionar libros Excel privados o datos operativos externos
 /xlsx/
 
+
+# Generated visual CI reports and screenshots
+/artifacts/

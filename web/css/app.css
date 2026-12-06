@@ -1332,3 +1332,14 @@ body:has(.modal-back) .ng-coach { display: none; }
 /* Highlight only: the tutor never clicks or submits the target. */
 .coach-target { outline:3px solid var(--primary) !important; outline-offset:5px; box-shadow:0 0 0 8px color-mix(in srgb, var(--primary) 16%, transparent); scroll-margin:100px; }
 @media (forced-colors:active) { .coach-target { outline-color:Highlight !important; } }
+
+.ng-coach summary { display:flex; align-items:center; gap:10px; list-style:none; padding:10px 16px 10px 10px; }
+.ng-coach summary::-webkit-details-marker { display:none; }
+.ng-coach summary small { display:block; font-size:11px; font-weight:500; color:var(--muted); margin-top:3px; }
+.ng-coach summary::after { content:'+'; margin-left:8px; font-size:20px; color:var(--primary); }
+.ng-coach[open] summary::after { content:'−'; }
+.ng-coach summary img { flex:none; border-radius:15px; box-shadow:0 4px 18px #22d3ee30; }
+.province-directory { display:grid; gap:10px; margin-top:14px; }
+.province-group { border:1px solid var(--line); border-radius:12px; background:var(--surface); }
+.province-group summary { cursor:pointer; padding:13px 16px; font-weight:700; }
+.province-group .chips { padding:0 16px 16px; }

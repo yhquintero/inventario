@@ -1,3 +1,12 @@
+## Sin publicar · Catálogo, provincias y controles de operación
+
+- Diagnóstico explícito de desfase Web/servidor al abrir un vaciado; no se borra nada ante un 404.
+- Agrupación provincial plegable al importar, encabezados provinciales en Almacenes y orden alfabético; avatar vectorial local para el tutor.
+- Vaciado y restauración requieren aprobación vigente de otro Administrador, ligada a los datos y de un solo uso.
+- Lista de preparación, historial de alertas de salud, herramientas de manifiestos ECDSA y procedimiento de actualización/rollback.
+- Matriz visual en CI con datos ficticios, temas y tamaños; ejecución local pendiente por falta de Chromium.
+- Véase `docs/ACTUALIZACION_SEGURA_Y_CATALOGO.md` para compatibilidad, despliegue y límites.
+
 ## NovaGest · revisión 2026-11-20 · Reposición sugerida en modal
 
 - Se quitó la tabla de reposición sugerida del final del Panel. El botón 🔔 fijo en la barra superior abre ahora un modal con la lista completa para el almacén activo, incluyendo vendidos, ritmo, existencia, cobertura y cantidad sugerida.

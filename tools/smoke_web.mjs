@@ -31,7 +31,7 @@ const makeEl = (id = "") => {
     classList: { add() {}, remove() {} },
     addEventListener(t, fn) { listeners.set(id + ":" + t, fn); },
     dispatch(t, ev) { const fn = listeners.get(id + ":" + t); if (fn) fn(ev); return !!fn; },
-    appendChild() {}, remove() {}, focus() {}, setAttribute() {}, removeAttribute() {}, scrollIntoView() {},
+    appendChild() {}, append() {}, replaceChildren() {}, remove() {}, focus() {}, setAttribute() {}, removeAttribute() {}, scrollIntoView() {},
     querySelector: () => null, querySelectorAll: () => [], closest: () => null,
     getBoundingClientRect: () => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }),
   };
@@ -40,7 +40,7 @@ const makeEl = (id = "") => {
     get: () => html,
     set: (value) => {
       html = String(value ?? "");
-      if (id === "app") sidebarNav = html.includes('<aside class="rail') ? makeEl("sidebar-nav") : null;
+      if (id === "app") sidebarNav =  /<aside[^>]*class="rail/.test(html) ? makeEl("sidebar-nav") : null;
     },
   });
   return el;
@@ -84,8 +84,10 @@ globalThis.localStorage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), se
 localStorage.setItem("novagest.tour", "1");
 const fetchCalls = [];
 let forceUnauthorized = false;
+let resetPreviewUnavailable = false;
 globalThis.fetch = async (url, opts = {}) => {
   const u = String(url);
+  if (resetPreviewUnavailable && u === "/api/project/reset-preview") return {status:404,ok:false,json:async()=>({error:"No encontrado"})};
   let sent = undefined;
   try { if (opts.body) sent = JSON.parse(opts.body); } catch { sent = opts.body; }
   fetchCalls.push({ url: u, method: (opts.method || "GET").toUpperCase(), body: sent });
@@ -230,6 +232,18 @@ const clickMatching = (attribute, dataset, tagName = "BUTTON") => app.dispatch("
 });
 
 console.log("\nWeb · Almacenes e Importar valores (DOM simulado)\n");
+
+await atest("un servidor sin vista previa de vaciado informa desfase sin borrar datos", async () => {
+  const before = JSON.stringify(store.state.products);
+  const priorSync = store.sync, priorDirty = store.dirty;
+  resetPreviewUnavailable = true; store.sync = "ok"; store.dirty = false;
+  try {
+    go("inventory"); clickMatching("act", {act:"project-reset"}); await flush();
+    assert.match(app.innerHTML, /La Web y el servidor no están actualizados juntos/);
+    assert.equal(JSON.stringify(store.state.products), before);
+    clickMatching("act", {act:"close-modal"});
+  } finally { resetPreviewUnavailable = false; store.sync = priorSync; store.dirty = priorDirty; }
+});
 
 await atest("consultar Divisa muestra revisión y no altera MXN antes o después de confirmar", async () => {
   const original = structuredClone(store.state.rates);
@@ -943,6 +957,9 @@ test("Importar valores: destino, orígenes y plantilla", () => {
   // elegir otro almacén destino
   app.dispatch("click", { target: { closest: () => ({ dataset: { ivWh: "w2" }, tagName: "BUTTON" }), tagName: "BUTTON" }, preventDefault() {} });
   assert.match(app.innerHTML, /TIENDA PINAR/);
+  assert.match(app.innerHTML, /class="province-group"/);
+  assert.match(app.innerHTML, /<summary>Pinar del Río/);
+  assert.match(app.innerHTML, /Destino seleccionado/);
 });
 
 test("Importar valores: escribir en la tabla crea filas editables", () => {
@@ -1762,7 +1779,7 @@ test("W-03 · las alertas de reposición dicen cuándo se agota y se pueden sile
     assert.match(app.innerHTML, /Reposición sugerida/, "se abre el detalle");
     assert.match(app.innerHTML, /No avisar más hoy/, "se puede silenciar el aviso del día");
     clickMatching("act", { act: "alerts-silence" });
-    assert.ok(localStorage.getItem("novagest.alerts.visto"), "la marca del día queda guardada");
+    assert.ok(localStorage.getItem(`novagest.alerts.visto.${store.state.session?.id}`), "la marca del día queda guardada");
 
     // Desactivar avisos oculta la tarjeta preventiva, pero la reposición sigue accesible desde su campana.
     store.state.settings = { ...store.state.settings, lowStockAlerts: false };
@@ -1771,7 +1788,7 @@ test("W-03 · las alertas de reposición dicen cuándo se agota y se pueden sile
     assert.match(sinAvisos, /data-act="reorder-open"/);
   } finally {
     store.state = original;
-    localStorage.removeItem("novagest.alerts.visto");
+    localStorage.removeItem(`novagest.alerts.visto.${store.state.session?.id}`);
     go("home");
   }
 });

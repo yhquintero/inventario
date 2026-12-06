@@ -1,0 +1,82 @@
+/** Real Web UI with fictional API fixtures. Screenshots + geometry gates, contrast report. */
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import { resolve, extname, sep } from 'node:path';
+import { chromium } from 'playwright';
+import { ROLE_ORDER, can } from '../web/js/calc.js';
+
+const root = resolve('web'), output = resolve('artifacts/visual');
+await mkdir(output, {recursive:true});
+const mime = {'.html':'text/html', '.js':'text/javascript', '.css':'text/css', '.svg':'image/svg+xml', '.png':'image/png', '.jpg':'image/jpeg', '.woff2':'font/woff2'};
+const server = createServer(async(req,res) => {
+  const path = resolve(root, '.' + new URL(req.url,'http://test').pathname.replace(/^\/$/,'/index.html'));
+  if (!path.startsWith(root + sep)) {res.writeHead(403); res.end(); return;}
+  try {res.setHeader('Content-Type',mime[extname(path)] || 'application/octet-stream'); res.end(await readFile(path));}
+  catch {res.writeHead(404); res.end();}
+});
+await new Promise(r => server.listen(0,'127.0.0.1',r));
+let browser;
+const reports = [];
+try {
+  browser = await chromium.launch({headless:true});
+  for (const role of ROLE_ORDER) for (const theme of ['light','dark']) for (const width of [1440,390]) {
+    const context = await browser.newContext({viewport:{width,height:900}, serviceWorkers:'block', reducedMotion:'reduce'});
+    await context.addInitScript(() => localStorage.setItem('novagest.tour','1'));
+    const page = await context.newPage();
+    const errors = []; page.on('pageerror', e => errors.push(e.message));
+    const state = {
+      products:[{id:'fixture',name:'ARTÍCULO FICTICIO PARA PRUEBAS',category:'General',stockInicial:12,stockActual:12,stocks:{w_principal:12},stocksInicial:{w_principal:12},precioVentaUsd:10,precioCostoUsd:5,minStock:1,comisionCup:0,observaciones:'Datos ficticios',createdAt:1}], movements:[], cuadres:[], rates:[], priceHistory:[], audit:[], customers:[], credits:[], fichas:[], ipvControls:[], surveys:[], warehouseEntries:[], weekly:{},
+      warehouses:[{id:'w_principal',name:'ALMACÉN PRINCIPAL',code:'PRI',active:true,isDefault:true}, {id:'pinar',name:'PINAR DEL RÍO',location:'PINAR DEL RÍO, Pinar del Río',active:true}, {id:'artemisa',name:'ARTEMISA',location:'ARTEMISA, Artemisa',active:true}],
+      settings:{businessName:'NEGOCIO FICTICIO · Prueba visual',theme,lowStockAlerts:false,sessionMinutes:60}
+    };
+    await page.route('**/api/**', async route => {
+      const path = new URL(route.request().url()).pathname;
+      const body = path === '/api/license/status' ? {valid:true,hasLicense:true,clientName:'Prueba visual',type:'FULL',expiresAt:0,daysLeft:-1,features:['*']} :
+        path === '/api/me' ? {user:{id:1,username:'visual',displayName:'Usuario ficticio',role,totpEnabled:true}} :
+        path === '/api/state' ? {version:1,state,full:true,closedDays:[]} :
+        path === '/api/health' ? {ok:true,instanceId:'visual',version:'test',salud:{uptimeSegundos:100}} : {ok:true};
+      await route.fulfill({json:body});
+    });
+    const routes = ['home', ...(can(role,'INVENTORY_VIEW') ? ['inventory'] : []), ...(can(role,'VALUES_IMPORT') ? ['importValues'] : [])];
+    for (const section of routes) {
+      await page.goto(`http://127.0.0.1:${server.address().port}/#${section}`);
+      await page.locator('.shell').waitFor();
+      await page.locator('.ng-coach summary img').waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      const tag = `${role}-${theme}-${width}-${section}`;
+      const geometry = await page.evaluate(() => {
+        const coach = document.querySelector('.ng-coach').getBoundingClientRect();
+        return {width:innerWidth,overflow:document.documentElement.scrollWidth-innerWidth,coach:{left:coach.left,right:coach.right,bottom:coach.bottom},height:innerHeight};
+      });
+      assert.ok(geometry.overflow <= 2, `${tag}: page overflow ${geometry.overflow}`);
+      assert.ok(geometry.coach.left >= 0 && geometry.coach.right <= width + 1 && geometry.coach.bottom <= 901, `${tag}: tutor clipped`);
+      await page.screenshot({path:resolve(output,tag+'.png')});
+      if (section === 'inventory') {
+        await page.locator('[data-act="reorder-open"]').click();
+        const box = await page.locator('.reorder-modal').boundingBox();
+        assert.ok(box.x >= 0 && box.y >= 0 && box.x+box.width <= width+1 && box.y+box.height <= 901, `${tag}: modal clipped`);
+        await page.screenshot({path:resolve(output,tag+'-modal.png')});
+        await page.locator('.reorder-modal [data-act="close-modal"]').first().click();
+      }
+      if (width > 860) {
+        await page.locator('[data-act="drawer"]').click();
+        assert.equal(await page.locator('#primaryRail').isVisible(),false);
+        await page.locator('[data-act="drawer"]').click();
+      }
+      await page.addScriptTag({path:resolve('tools/node_modules/axe-core/axe.min.js')});
+      const contrast = await page.evaluate(async () => {
+        const result = await window.axe.run(document, {runOnly:{type:'rule',values:['color-contrast']}});
+        return result.violations.map(v => ({id:v.id,impact:v.impact,targets:v.nodes.map(n=>n.target)}));
+      });
+      reports.push({tag,geometry,contrast,errors:[...errors]});
+      assert.deepEqual(errors,[],`${tag}: JS errors`);
+    }
+    await context.close();
+  }
+  console.log(`OK — ${reports.length} role/theme/viewport views captured and geometry checked.`);
+} finally {
+  await writeFile(resolve(output,'report.json'),JSON.stringify(reports,null,2));
+  await browser?.close();
+  await new Promise(r => server.close(r));
+}

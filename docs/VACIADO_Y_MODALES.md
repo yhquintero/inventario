@@ -12,7 +12,7 @@ de contenido desplazable, conservando sus nodos de formulario y sus barras de t�
 
 Solo el rol **ADMINISTRADOR** puede acceder al botón en Inventario o ejecutar
 `POST /api/project/reset`. Se exige sincronización, versión vigente y escribir
-**VACIAR PROYECTO**. No se ejecuta ninguna limpieza al instalar esta actualización.
+**VACIAR PROYECTO**, contraseña, TOTP y aprobación vigente de otro Administrador. No se ejecuta ninguna limpieza al instalar esta actualización.
 
 La operación:
 

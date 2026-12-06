@@ -47,7 +47,10 @@ export function mountCoach(role, navigate, currentRoute = null) {
   host = document.createElement('details');
   host.className = 'ng-coach';
   const summary = document.createElement('summary');
-  summary.textContent = '✦ Tutor · Ayuda por rol';
+  const avatar = document.createElement('img'); avatar.src = './public/tutor-orbit.svg'; avatar.alt = ''; avatar.width = 44; avatar.height = 44;
+  const caption = document.createElement('span'); caption.textContent = 'Nova · Tutor guiado';
+  const subtitle = document.createElement('small'); subtitle.textContent = 'Ayuda según tus permisos'; caption.append(subtitle);
+  summary.append(avatar, caption);
   host.append(summary);
   const panel = document.createElement('section');
   panel.setAttribute('aria-label', 'Tutor guiado');

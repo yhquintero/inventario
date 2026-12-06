@@ -56,7 +56,9 @@ with tempfile.TemporaryDirectory(prefix='ng-operations-') as tmp:
     assert not s.maintenance_blocks('PUT','/api/state',user)
     # Exercise the same extracted restore path on this disposable DB, not production.
     s.q('UPDATE app_state SET data=? WHERE id=1', (json.dumps({'products':[]}),))
-    restore = H('POST','/api/backups/' + backup,{},'ADMINISTRADOR')
+    s.q("INSERT INTO users(username,display_name,role,active) VALUES('approver-test','Second admin','ADMINISTRADOR',1)")
+    s.q("INSERT INTO critical_requests(id,kind,target,label,requester,approver,expires) VALUES(?,?,?,?,?,?,?)", ('restore-test','restore',s.backup_digest(s.read_backup(backup)),backup,admin['username'],'approver-test',s.now()+1800))
+    restore = H('POST','/api/backups/' + backup,{'approvalId':'restore-test'},'ADMINISTRADOR')
     s.ROUTES[('POST','/api/backups/:id')](restore,backup)
     assert restore.status == 200, restore.result
     assert json.loads(s.q('SELECT data FROM app_state WHERE id=1',one=True)['data']) == state
