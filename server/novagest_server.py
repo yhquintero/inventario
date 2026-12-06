@@ -2669,13 +2669,35 @@ def state_get(h, u, _):
     h.send_json(200, {**base, "full": True, "unchanged": False, "state": visible, "deleted": {}, "changed": None, "removed": 0})
 
 
+_EXCHANGE_STATUS_LOCK = threading.Lock()
+_EXCHANGE_STATUS = {}
+
+
+def exchange_status_record(source, result=None, error=None):
+    with _EXCHANGE_STATUS_LOCK:
+        status = _EXCHANGE_STATUS.setdefault(source, {})
+        status.update(checkedAt=now(), error=error, available=error is None)
+        if result is not None:
+            status.update(lastSuccessAt=now(), publishedAt=result.get("publishedAt"), source=result.get("source"))
+
+
+@route("GET", "/api/exchange/status", roles=ADMINS | {"ECONOMICO", "CONTADOR", "SUPERVISOR"})
+def exchange_status(h, u, _):
+    with _EXCHANGE_STATUS_LOCK:
+        sources = {name: dict(_EXCHANGE_STATUS.get(name, {})) for name in ("elTOQUE", "Divisa")}
+    sources["elTOQUE"]["retryAfterSeconds"] = eltoque.retry_after_seconds()
+    h.send_json(200, {"ok": True, "sources": sources, "observedAt": now(), "scope": "Estado de este proceso; se reinicia con el servidor."})
+
+
 @route("GET", "/api/exchange/eltoque", roles=ADMINS | {"ECONOMICO", "CONTADOR", "SUPERVISOR"})
 def exchange_eltoque(h, u, _):
     """Devuelve una referencia validada; no escribe en la base de datos."""
     try:
         result = eltoque.fetch_rates()
     except eltoque.RateError as exc:
+        exchange_status_record("elTOQUE", error=str(exc))
         return h.err(502, str(exc))
+    exchange_status_record("elTOQUE", result=result)
     h.send_json(200, {"ok": True, **result})
 
 
@@ -2685,7 +2707,9 @@ def exchange_divisa(h, u, _):
     try:
         result = divisa.fetch_rates()
     except divisa.RateError as exc:
+        exchange_status_record("Divisa", error=str(exc))
         return h.err(502, str(exc))
+    exchange_status_record("Divisa", result=result)
     h.send_json(200, {"ok": True, **result})
 
 
@@ -2737,6 +2761,27 @@ def state_put(h, u, _):
     h.send_json(200, {"ok": True, "version": v})
 
 
+RESET_TABLES = {"closedDays": "closed_days", "finEntries": "fin_asientos", "finLines": "fin_lineas",
+                "finMetrics": "fin_metricas", "finRecurring": "fin_recurrentes", "finBudgets": "fin_presupuestos"}
+
+
+def reset_preview():
+    with _lock:
+        row = q("SELECT version,data FROM app_state WHERE id=1", one=True)
+        state = json.loads(row["data"]) if row["data"] else {}
+        tables = {k: [dict(r) for r in q("SELECT * FROM " + t)] for k, t in RESET_TABLES.items()}
+        counts = {k: len(state.get(k) or []) for k in ("products", "movements", "cuadres", "rates", "priceHistory",
+                  "warehouses", "warehouseEntries", "customers", "credits", "fichas", "ipvControls", "surveys", "weekly", "audit")}
+        counts.update({k: len(v) for k, v in tables.items()})
+        fingerprint = hashlib.sha256(json.dumps([row["version"], state, tables], sort_keys=True).encode()).hexdigest()
+        return {"version": row["version"], "previewId": fingerprint, "counts": counts}
+
+
+@route("GET", "/api/project/reset-preview", roles={"ADMINISTRADOR"})
+def project_reset_preview(h, u, _):
+    h.send_json(200, {"ok": True, **reset_preview()})
+
+
 @route("POST", "/api/project/reset", roles={"ADMINISTRADOR"})
 def reset_project(h, u, _):
     """Borrado operativo explícito con copia verificada y barrera anti-fusión offline."""
@@ -2745,10 +2790,32 @@ def reset_project(h, u, _):
     b = h.body()
     if not isinstance(b, dict) or b.get("confirmation") != "VACIAR PROYECTO" or type(b.get("version")) is not int:
         return h.err(400, "Confirme VACIAR PROYECTO y la versión revisada.")
-    expected = b["version"]
-    tables = {"closedDays": "closed_days", "finEntries": "fin_asientos", "finLines": "fin_lineas",
-              "finMetrics": "fin_metricas", "finRecurring": "fin_recurrentes", "finBudgets": "fin_presupuestos"}
+    # Reautenticación independiente, limitada por cuenta y con TOTP de un solo uso.
     with _lock:
+        usr = q("SELECT * FROM users WHERE username=?", (u["username"],), one=True)
+        key = "reset:" + u["username"]
+        failed = q("SELECT * FROM fails WHERE k=?", (key,), one=True)
+        if failed and failed["until"] > now():
+            return h.err(429, "Demasiados intentos de vaciado. Espere cinco minutos.")
+        step = None
+        if usr and usr["active"] and usr["role"] == "ADMINISTRADOR" and check_pw(str(b.get("password", "")), usr["pw_hash"]):
+            if not usr["totp_enabled"]:
+                return h.err(403, "Active la verificación en dos pasos en Ajustes antes de vaciar el proyecto.")
+            step = totp_verify(usr["totp_secret"], b.get("code"), usr["totp_last"])
+        if not step:
+            attempts = (failed["n"] if failed else 0) + 1
+            q("INSERT OR REPLACE INTO fails(k,n,until) VALUES(?,?,?)", (key, 0 if attempts >= 5 else attempts, now() + 300 if attempts >= 5 else 0))
+            return h.err(403, "Contraseña o código de verificación incorrecto o ya utilizado.")
+        preview = reset_preview()
+        if b.get("previewId") != preview["previewId"] or b["version"] != preview["version"]:
+            return h.err(409, "La vista previa cambió. Ábrala de nuevo antes de confirmar.")
+        q("UPDATE users SET totp_last=? WHERE id=?", (step, usr["id"]))
+        q("DELETE FROM fails WHERE k=?", (key,))
+    expected = b["version"]
+    tables = RESET_TABLES
+    with _lock:
+        if reset_preview()["previewId"] != b["previewId"]:
+            return h.err(409, "La vista previa cambió después de verificar la identidad. Revísela de nuevo.")
         row = q("SELECT version,data FROM app_state WHERE id=1", one=True)
         if not row or row["version"] != expected:
             return h.err(409, "Los datos cambiaron. Recargue antes de vaciar.")

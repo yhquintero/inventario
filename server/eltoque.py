@@ -141,3 +141,8 @@ def fetch_rates():
             raise
         _cached, _last_error, _until = result, None, current + 300
         return json.loads(json.dumps(result))
+
+
+def retry_after_seconds():
+    # Lectura no bloqueante: la consulta de estado no espera a una llamada de red.
+    return max(0, math.ceil(_until - time.monotonic()))

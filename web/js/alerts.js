@@ -53,7 +53,7 @@ export function stockAlerts(products, movements, opts = {}) {
   const today = opts.today || "";
   const cover = Number.isFinite(Number(opts.cover)) ? Math.max(1, Number(opts.cover)) : 14;
   const filas = reorderSuggestions(products, movements, {
-    days: opts.days, cover, today: today || undefined, warehouseId: opts.warehouseId, limit: opts.limit,
+    includeNoDemand: opts.includeNoDemand, days: opts.days, cover, today: today || undefined, warehouseId: opts.warehouseId, limit: opts.limit,
   });
   return filas.map((f) => {
     const stock = Number(f.product.stockActual) || 0;
