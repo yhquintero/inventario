@@ -105,7 +105,7 @@ let ui = {
   route: "home", q: "", filter: "TODOS", cat: "TODAS", period: "semanal", reportDate: "", reportFrom: "", reportTo: "", reportWarehouse: null, modal: null, toast: null,
   dashboardRange: "7d", dashboardMetric: "sales", dashboardType: "line",
   dashboardCompare: (() => { try { return localStorage.getItem("novagest.dashboardCompare") === "1"; } catch { return false; } })(),
-  drawer: false, recover: false, question: null, cuadreDate: null, weekDate: null, movDate: "", sort: "name",
+  railHidden: false, drawer: false, recover: false, question: null, cuadreDate: null, weekDate: null, movDate: "", sort: "name",
   /** Filas de Movimientos pintadas en pantalla; el resto se añaden con «Mostrar más». */
   movLimit: 250,
   histTab: "precios", rateChartRange: "all", rateChartSource: "all", rateChartMode: "daily", rateChartCurrencies: ["USD", "EUR", "MLC"],
@@ -355,8 +355,8 @@ function shell(body) {
   const r = routes[ui.route];
   const pendingReq = ui.license.counts?.pendiente || 0;
   return `
-    <div class="shell">
-      <aside class="rail ${ui.drawer ? "open" : ""}">
+    <div class="shell ${ui.railHidden ? "rail-hidden" : ""}">
+      <aside id="primaryRail" class="rail glass-rail ${ui.drawer ? "open" : ""}">
         <div class="logo">
           <img src="./public/icon-app.png" alt="" />
           <div><strong>NovaGest</strong><span class="hint">${esc(store.state.settings.businessName)}</span></div>
@@ -374,7 +374,7 @@ function shell(body) {
       ${ui.drawer ? `<div class="scrim" data-act="drawer"></div>` : ""}
       <section class="main">
         <div class="topbar">
-          <button class="btn ghost small menu-btn" data-act="drawer" aria-label="Abrir o cerrar el menú">☰</button>
+          <button class="btn ghost small menu-btn" data-act="drawer" aria-label="Abrir o cerrar el menú" aria-controls="primaryRail" aria-expanded="${innerWidth > 860 ? !ui.railHidden : ui.drawer}">☰</button>
           <div class="tb-title"><h2 class="dashboard-page-title">${r?.title || ""}</h2><span class="hint">${formatDate(todayISO())} · 1 USD = ${store.rateOn("USD")} CUP ${ui.license.status?.valid ? `· 🔐 ${esc(ui.license.status.type)} ${ui.license.status.daysLeft === -1 ? "· Permanente" : `· ${ui.license.status.daysLeft}d`}` : ""}</span></div>
           ${r?.search ? `<div class="search-box"><span>⌕</span><input class="search" id="globalSearch" placeholder="Buscar en ${r.title.toLowerCase()}…" value="${esc(ui.q)}" autocomplete="off" aria-label="Buscar en ${r.title.toLowerCase()}" />${ui.q ? `<button class="x" data-act="clear-q" aria-label="Borrar búsqueda">✕</button>` : ""}</div>` : `<div class="flex1"></div>`}
           ${whPicker()}
@@ -626,7 +626,7 @@ function licenseLicensesTab() {
       </tr>`).join("")}</tbody></table></div>`
       : `<p class="hint">Aún no hay licencias creadas. Use «Generar clave» para crear la primera.</p>`}
     <div class="card-h mt16"><span class="k">Equipos activados${acts.length ? ` · ${acts.length}` : ""}</span></div>
-    ${acts.length ? `<div class="table-wrap"><table><thead><tr><th>Dispositivo</th><th>Info</th><th>IP</th><th>Activado</th><th>Última vez</th><th>Estado</th></tr></thead>
+    ${acts.length ? `<div class="table-wrap"><table><thead><tr><th>Dispositivo</th><th>Info</th><th>IP</th><th>Activado</th><th>Última vez</th><th>Estado / demanda</th></tr></thead>
       <tbody>${acts.map((a) => `<tr>
         <td class="mono hint">${esc(a.device_id || "")}</td>
         <td class="hint">${esc(String(a.device_info || "").slice(0, 90))}</td>
@@ -1129,7 +1129,7 @@ function alertasReposicion() {
     today: todayISO(),
     days: 30,
     cover: diasDeCobertura(),
-    warehouseId: store.activeWarehouseId(),
+    warehouseId: store.activeWarehouseId(), includeNoDemand: store.state.settings.restockNoDemand !== false,
   });
   alertasReposicion._clave = clave;
   alertasReposicion._lista = sortAlerts(lista);
@@ -1310,7 +1310,7 @@ function sugerenciasReposicion() {
   sugerenciasReposicion._productos = store.state.products;
   sugerenciasReposicion._movimientos = store.state.movements;
   sugerenciasReposicion._lista = reorderSuggestions(productos, movimientos, {
-    days: 30, cover: diasDeCobertura(), warehouseId: store.activeWarehouseId(),
+    days: 30, cover: diasDeCobertura(), warehouseId: store.activeWarehouseId(), includeNoDemand: store.state.settings.restockNoDemand !== false, includeNoDemand: store.state.settings.restockNoDemand !== false,
   });
   return sugerenciasReposicion._lista;
 }
@@ -1325,11 +1325,11 @@ function reorderModalMarkup() {
       <div class="modal-h"><div class="h2" id="reorderModalTitle">🔔 Reposición sugerida</div><button type="button" class="icon-btn" data-act="close-modal" aria-label="Cerrar">✕</button></div>
       <p class="hint reorder-summary">${esc(resumenFijo)} · ${esc(almacen.toLocaleUpperCase("es"))} · ventas de los últimos 30 días. La sugerencia busca cubrir ${diasDeCobertura()} días.</p>
     </header>
-    <div class="table-wrap reorder-scroll" tabindex="0" aria-label="Lista de productos sugeridos para reponer"><table><thead><tr><th>Producto</th><th class="r">Vendidos</th><th class="r">Por día</th><th class="r">Quedan</th><th>Alcanza</th><th class="r">Sugerido</th><th>Estado</th></tr></thead>
+    <div class="table-wrap reorder-scroll" tabindex="0" aria-label="Lista de productos sugeridos para reponer"><table><thead><tr><th>Producto</th><th class="r">Vendidos</th><th class="r">Por día</th><th class="r">Quedan</th><th>Alcanza</th><th class="r">Sugerido</th><th>Estado / demanda</th></tr></thead>
       <tbody>${lista.map((f) => {
         const [tono, texto] = etiqueta[f.level] || ["ok", "Planificar"];
         const alcanza = f.daysLeft === 0 ? "Agotado" : Number.isFinite(f.daysLeft) ? `${f.daysLeft} días` : "Sin ventas recientes";
-        return `<tr><td><strong>${esc(f.product.name)}</strong></td><td class="mono r">${qty(f.sold)}</td><td class="mono r">${f.perDay}</td><td class="mono r">${qty(f.product.stockActual)}</td><td>${esc(alcanza)}</td><td class="mono r"><b>${qty(f.suggested)}</b></td><td><span class="tag ${tono}">${texto}</span></td></tr>`;
+        return `<tr><td><strong>${esc(f.product.name)}</strong></td><td class="mono r">${qty(f.sold)}</td><td class="mono r">${f.perDay}</td><td class="mono r">${qty(f.product.stockActual)}</td><td>${esc(alcanza)}</td><td class="mono r"><b>${qty(f.suggested)}</b></td><td><span class="tag ${tono}">${texto}</span>${f.sold === 0 ? `<small class="hint"> · Sin ventas recientes</small>` : ""}</td></tr>`;
       }).join("") || `<tr><td colspan="7" class="empty">No hay productos que reponer dentro de la cobertura configurada.</td></tr>`}</tbody>
     </table></div>
     <footer class="row reorder-actions"><button class="btn" data-act="reorder-go">Ir al inventario</button><button class="btn ghost" data-act="close-modal">Cerrar</button></footer>
@@ -1738,7 +1738,7 @@ function compareCard(cmp, nowSum) {
           const pct = variation(f.now, f.before);
           const tono = pct == null ? "mov" : pct > 0 ? "entrada" : pct < 0 ? "salida" : "mov";
           const texto = pct == null ? "sin base anterior" : pct === 0 ? "igual" : `${pct > 0 ? "▲" : "▼"} ${Math.abs(pct)}%`;
-          return `<tr><td>${f.label}</td><td class="mono r">${f.fmt(f.now)}</td><td class="mono r">${f.fmt(f.before)}</td><td class="r"><span class="tag ${tono}">${texto}</span></td></tr>`;
+          return `<tr><td>${f.label}</td><td class="mono r">${f.fmt(f.now)}</td><td class="mono r">${f.fmt(f.before)}</td><td class="r"><span class="tag ${tono}">${texto}</span>${f.sold === 0 ? `<small class="hint"> · Sin ventas recientes</small>` : ""}</td></tr>`;
         }).join("")}</tbody>
       </table></div>
       ${cmp.empty ? `<p class="hint pad">En el período anterior no hay movimientos registrados: las variaciones se mostrarán en cuanto exista esa base.</p>` : ""}
@@ -1860,7 +1860,7 @@ function reportsView() {
   const cuadreSection = savedCuadres.length ? `
     <div class="card table-wrap flush mt14">
       <div class="card-h pad"><span class="k">Cuadres diarios guardados · ${savedCuadres.length}</span><span class="row"><span class="hint">Diferencia final en USD</span>${allowed("REPORTS_EXPORT") ? `<button class="btn ghost small" data-act="export-xlsx" data-xlsx="cuadres">⬇ Excel</button>` : ""}</span></div>
-      <table><thead><tr><th>Fecha</th><th class="r">Ventas</th><th class="r">Gastos</th><th class="r">Salidas</th><th class="r">Capital y cobros</th><th class="r">Diferencia</th><th>Estado</th></tr></thead>
+      <table><thead><tr><th>Fecha</th><th class="r">Ventas</th><th class="r">Gastos</th><th class="r">Salidas</th><th class="r">Capital y cobros</th><th class="r">Diferencia</th><th>Estado / demanda</th></tr></thead>
         <tbody>${savedCuadres.map((cuadre) => {
           const dayMovements = store.activeMovements().filter((movement) => movement.date === cuadre.date && (!warehouseId || store.warehouseOf(movement) === warehouseId));
           const total = cuadreCalc(cuadre, dayMovements);
@@ -2021,6 +2021,15 @@ function ratesChart() {
     <details class="chart-data"><summary>Ver datos del gráfico en tabla</summary><div class="table-wrap"><table><thead><tr><th>Fecha efectiva</th><th>Registrada / actualizada (hora local)</th><th>Moneda</th><th class="r">CUP</th><th>Fuente según nota</th><th>Detalle</th></tr></thead><tbody>${tableRows || `<tr><td colspan="6" class="empty">Sin observaciones.</td></tr>`}</tbody></table></div></details></section>`;
 }
 
+function exchangeStatusMarkup() {
+  const data = ui.exchangeStatus;
+  const stamp = value => value ? new Date(value * 1000).toLocaleString("es") : "Sin consultas registradas";
+  return `<section class="card"><div class="card-h"><h2>Centro de estado de tasas</h2><button class="btn ghost" data-act="exchange-status">Actualizar estado</button></div>
+    <p class="hint">${esc(data?.scope || "Consulta el estado de las fuentes sin solicitar tasas nuevas.")}</p>
+    ${data ? `<p class="hint">Observado: ${esc(stamp(data.observedAt))}. Los plazos se muestran a esa hora; pulsa Actualizar para revisarlos.</p><div class="table-wrap"><table><thead><tr><th>Fuente</th><th>Estado</th><th>Última consulta</th><th>Última consulta válida</th><th>Fecha publicada</th><th>Próxima consulta al proveedor</th></tr></thead><tbody>${Object.entries(data.sources).map(([name, item]) => `<tr><td>${esc(name)}</td><td>${esc(item.error || (item.available ? "Disponible en la última consulta" : "Sin comprobar"))}</td><td>${esc(stamp(item.checkedAt))}</td><td>${esc(stamp(item.lastSuccessAt))}</td><td>${esc(item.publishedAt || "No disponible")}</td><td>${item.retryAfterSeconds > 0 ? `A partir de ${esc(stamp(data.observedAt + item.retryAfterSeconds))}; antes se utiliza caché o espera` : "Sin espera registrada"}</td></tr>`).join("")}</tbody></table></div>` : ""}
+    <p class="hint">Consulta válida no significa tasas aplicadas. Los valores guardados se muestran abajo con su fecha y fuente; no se garantiza disponibilidad futura.</p></section>`;
+}
+
 function financeView() {
   const canEdit = allowed("EXCHANGE_EDIT");
   const rates = [...store.state.rates].sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
@@ -2038,6 +2047,7 @@ function financeView() {
     <p class="hint">Las cifras mostradas son las últimas guardadas; <b>no se garantiza que sean actuales</b>. Para revisarlas, pulsa «Consultar Divisa gratis» y confirma solo tras comprobar fecha y fuente. Son referencias del mercado informal, no tasas oficiales. Si una moneda no aparece, se conserva la tasa anterior. La consulta necesita Internet desde el servidor.</p>
     <p class="hint">Otras fuentes gratuitas para comparar: <a href="https://cubadivisas.com/" target="_blank" rel="noopener noreferrer">Divisa</a> · <a href="https://www.directoriocubano.info/cadeca/" target="_blank" rel="noopener noreferrer">Directorio Cubano</a> · <a href="https://www.bc.gob.cu/tasas-de-cambio" target="_blank" rel="noopener noreferrer">Banco Central de Cuba (tasas oficiales)</a>.</p>
     ${ui.divisaNotice ? `<div class="banner info">${esc(ui.divisaNotice)}</div>` : ""}
+    ${exchangeStatusMarkup()}
     ${ratesChart()}
     <div class="rate-history-heading mt16"><div><h2>Registro de tasas</h2><p class="hint">${trackedChanges} ${trackedChanges === 1 ? "cambio guardado" : "cambios guardados"} en los registros actuales desde esta versión (moneda, valor, fecha o nota; las altas no son cambios). Los cambios anteriores y los registros eliminados no se pueden recuperar aquí.</p></div><span class="rate-history-count">${rates.length} registros</span></div>
     <div class="card table-wrap flush">
@@ -2571,6 +2581,7 @@ function settingsView() {
       <label>Tema<select name="theme">${["system", "light", "dark"].map((t) => `<option value="${t}" ${(s.theme || "system") === t ? "selected" : ""}>${esc(themeLabel(t))}</option>`).join("")}</select></label>
       <label>Tamaño del texto<select id="textoSize">${textSizeOptions().map((o) => `<option value="${o.value}" ${(ui.textSize || readTextSize(safeStorage())) === o.value ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</select></label>
       <label>Cobertura de reposición <small>días</small><input name="restockCover" ${dis} type="number" min="1" max="365" value="${diasDeCobertura()}"></label>
+      <label>Reposición sin ventas recientes<select name="restockNoDemand" ${dis}><option value="true" ${store.state.settings.restockNoDemand !== false ? "selected" : ""}>Incluir agotados sin demanda</option><option value="false" ${store.state.settings.restockNoDemand === false ? "selected" : ""}>Solo productos con ventas recientes</option></select></label>
       <label>Plazo del proveedor <small>días que tarda en servir</small><input name="leadTimeDays" ${dis} type="number" min="0" max="180" value="${plazoPrevision()}"></label>
       <label>Margen objetivo <small>% sobre la venta</small><input name="margenObjetivo" ${dis} type="number" min="1" max="95" step="1" value="${objetivoDeMargen()}"></label>
       <label>Alertas stock bajo<select name="lowStockAlerts" ${dis}><option value="true" ${s.lowStockAlerts ? "selected" : ""}>Sí</option><option value="false" ${!s.lowStockAlerts ? "selected" : ""}>No</option></select></label>
@@ -4699,6 +4710,7 @@ function bindLogin() {
 }
 
 function bindApp() {
+  $("#resetProjectForm")?.addEventListener("submit", e => e.preventDefault());
   ensureClicks();
   const contentScroller = $("#contenido");
   const scrollTopBtn = $("#scrollTopBtn");
@@ -4867,7 +4879,7 @@ function bindApp() {
     if (!allowed("SETTINGS_EDIT")) { store.saveSettings({ theme: fd.get("theme") }); return toast("Tema guardado", "ok"); }
     const soloG = fd.get("comisionSoloGestor") === "true";
     const changed = soloG !== !!store.state.settings.comisionSoloGestor;
-    store.saveSettings({ businessName: fd.get("businessName"), defaultCupUsd: Number(fd.get("defaultCupUsd")), theme: fd.get("theme"), lowStockAlerts: fd.get("lowStockAlerts") === "true", restockCover: Math.min(365, Math.max(1, Number(fd.get("restockCover")) || 14)), leadTimeDays: Math.min(180, Math.max(0, Number(fd.get("leadTimeDays")) || 0)), margenObjetivo: objetivoMargen(fd.get("margenObjetivo")), comisionSoloGestor: soloG, goalDaily: Number(fd.get("goalDaily")) || 0, goalWeekly: Number(fd.get("goalWeekly")) || 0, sessionMinutes: Math.max(1, Number(fd.get("sessionMinutes")) || 20) });
+    store.saveSettings({ restockNoDemand: fd.get("restockNoDemand") !== "false", businessName: fd.get("businessName"), defaultCupUsd: Number(fd.get("defaultCupUsd")), theme: fd.get("theme"), lowStockAlerts: fd.get("lowStockAlerts") === "true", restockCover: Math.min(365, Math.max(1, Number(fd.get("restockCover")) || 14)), leadTimeDays: Math.min(180, Math.max(0, Number(fd.get("leadTimeDays")) || 0)), margenObjetivo: objetivoMargen(fd.get("margenObjetivo")), comisionSoloGestor: soloG, goalDaily: Number(fd.get("goalDaily")) || 0, goalWeekly: Number(fd.get("goalWeekly")) || 0, sessionMinutes: Math.max(1, Number(fd.get("sessionMinutes")) || 20) });
     if (changed) { store.state.products.forEach((p) => store.recalcProduct(p.id)); store.emit(); }
     toast("Ajustes guardados", "ok");
   });
@@ -5603,7 +5615,7 @@ function onClick(e) {
     else if (sc) sc.scrollTop = 0;
     window.scrollTo?.({ top: 0, behavior: "smooth" });
   }
-  else if (act === "drawer") { ui.drawer = !ui.drawer; render(); }
+  else if (act === "drawer") { if (innerWidth > 860) ui.railHidden = !ui.railHidden; else ui.drawer = !ui.drawer; render(); }
   else if (act === "clear-q") { ui.q = ""; ui.movLimit = 250; render(); $("#globalSearch")?.focus(); }
   else if (act === "clear-date") { ui.movDate = ""; ui.movLimit = 250; render(); }
   else if (act === "mov-more") { ui.movLimit = (Number(ui.movLimit) || 250) + 250; render(); }
@@ -5634,6 +5646,12 @@ function onClick(e) {
       });
     }).catch(() => toast("No se pudo consultar Divisa.", "err")).finally(() => { ui.loadingDivisa = false; render(); });
   }
+  else if (act === "exchange-status") {
+    api("/exchange/status").then(data => {
+      if (!data.ok) return toast(data.error || "No se pudo consultar el estado.", "err");
+      ui.exchangeStatus = data; render();
+    }).catch(() => toast("No se pudo consultar el estado.", "err"));
+  }
   else if (act === "eltoque-update") {
     if (!allowed("EXCHANGE_EDIT") || ui.loadingEltoque) return;
     ui.loadingEltoque = true;
@@ -5650,13 +5668,21 @@ function onClick(e) {
   }
   else if (act === "project-reset") {
     if (!allowed("WAREHOUSE_CLEAR")) return;
-    modal("Vaciar datos del proyecto", `<p>Se eliminarán productos, almacenes, movimientos, clientes, créditos, tasas, historiales, cuadres, fichas y operaciones financieras. Se conservan usuarios, licencias, configuración, catálogo contable y auditoría de seguridad. Se crea una copia previa verificada y se cierran todas las sesiones.</p><p>Los dispositivos con cambios offline deberán revisarlos: no se fusionarán automáticamente.</p><label>Escribe VACIAR PROYECTO<input id="resetConfirmation" autocomplete="off"></label><div class="row mt14"><button type="button" class="btn danger" data-act="project-reset-confirm">Crear copia y vaciar</button><button type="button" class="btn ghost" data-act="close-modal">Cancelar</button></div>`, "resetProjectForm"); render();
+    if (store.dirty || store.saving || store.sync !== "ok") return toast("Espera a que todos los cambios estén guardados antes de revisar el vaciado.", "err");
+    api("/project/reset-preview").then(preview => {
+      if (!preview.ok) return toast(preview.error || "No se pudo revisar el proyecto.", "err");
+      ui.resetPreview = { version: preview.version, previewId: preview.previewId };
+      const resetLabels = { products:"Productos", movements:"Movimientos", cuadres:"Cuadres", rates:"Tasas", priceHistory:"Historial de precios", warehouses:"Almacenes", warehouseEntries:"Entradas", customers:"Clientes", credits:"Créditos", fichas:"Fichas", ipvControls:"Controles IPV", surveys:"Encuestas", weekly:"Resúmenes semanales", audit:"Historial operativo", closedDays:"Cierres", finEntries:"Asientos", finLines:"Líneas contables", finMetrics:"Métricas", finRecurring:"Gastos recurrentes", finBudgets:"Presupuestos" };
+    modal("Vaciar datos del proyecto", `<p>Se eliminarán productos, almacenes, movimientos, clientes, créditos, tasas, historiales, cuadres, fichas y operaciones financieras. Se conservan usuarios, licencias, configuración, catálogo contable y auditoría de seguridad. Se crea una copia previa verificada y se cierran todas las sesiones.</p><p>Los dispositivos con cambios offline deberán revisarlos: no se fusionarán automáticamente.</p><div class="table-wrap"><table><thead><tr><th>Datos que se vaciarán</th><th>Cantidad</th></tr></thead><tbody>${Object.entries(preview.counts).map(([key, count]) => `<tr><td>${esc(resetLabels[key] || key)}</td><td>${esc(count)}</td></tr>`).join("")}</tbody></table></div><label>Contraseña actual<input id="resetPassword" type="password" autocomplete="current-password" required></label><label>Código 2FA de seis dígitos<input id="resetCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label><p class="hint">Es obligatorio tener 2FA activado. Si acabas de entrar con un código, espera al siguiente.</p><label>Escribe VACIAR PROYECTO<input id="resetConfirmation" autocomplete="off"></label><div class="row mt14"><button type="button" class="btn danger" data-act="project-reset-confirm">Crear copia y vaciar</button><button type="button" class="btn ghost" data-act="close-modal">Cancelar</button></div>`, "resetProjectForm"); render();
+    }).catch(() => toast("No se pudo obtener la vista previa.", "err"));
   }
   else if (act === "project-reset-confirm") {
     if (!allowed("WAREHOUSE_CLEAR") || ui.resetBusy) return;
     if ($("#resetConfirmation")?.value !== "VACIAR PROYECTO") return toast("Escribe exactamente VACIAR PROYECTO.", "err");
     ui.resetBusy = true; t.disabled = true;
-    store.resetProject().then(r => {
+    const credentials = { password: $("#resetPassword")?.value || "", code: $("#resetCode")?.value || "" };
+    $("#resetPassword").value = ""; $("#resetCode").value = "";
+    store.resetProject({ ...ui.resetPreview, ...credentials }).then(r => {
       if (r.error) toast(r.error, "err");
       else { ui.modal = null; toast(`Proyecto vaciado. Copia: ${r.backup}. Vuelve a iniciar sesión.`, "ok"); }
     }).catch(() => toast("No se recibió confirmación. Recarga y verifica antes de reintentar.", "err")).finally(() => { ui.resetBusy = false; render(); });

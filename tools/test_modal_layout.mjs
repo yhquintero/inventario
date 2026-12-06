@@ -18,3 +18,15 @@ const app = readFileSync(new URL('../web/js/app.js', import.meta.url), 'utf8');
 assert.match(app, /function alertsModalMarkup\(lista\) \{ return reorderModalMarkup\(\); \}/);
 assert.match(app, /if \(!ui.modal\) mountCoach/);
 console.log('OK — fixed modal bars, form preservation, unified restock dialog and reset barrier.');
+
+const { reorderSuggestions } = await import('../web/js/calc.js');
+const products = [{ id:'no-demand', name:'Sin ventas', stockActual:0 }, { id:'demand', name:'Con ventas', stockActual:0 }];
+const movements = [{type:'VENTA', productId:'demand', date:'2026-12-04', quantity:3}];
+assert.equal(reorderSuggestions(products, movements, {today:'2026-12-04'}).length, 2);
+assert.deepEqual(reorderSuggestions(products, movements, {today:'2026-12-04', includeNoDemand:false}).map(x => x.product.id), ['demand']);
+assert.match(app, /innerWidth > 860\) ui.railHidden = !ui.railHidden/);
+assert.match(app, /aria-controls="primaryRail"/);
+const css = readFileSync(new URL('../web/css/app.css', import.meta.url), 'utf8');
+assert.match(css, /\.shell\.rail-hidden > \.rail \{ display:none/);
+assert.match(css, /prefers-reduced-transparency/);
+console.log('OK — reposición con demanda y contrato de menú desktop/móvil.');

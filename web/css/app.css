@@ -1310,3 +1310,21 @@ body:has(.modal-back) .ng-coach { display: none; }
 @media (max-width:600px) {
   .modal-fixed-head, .modal-fixed-foot, .modal-scroll-body { padding:12px; }
 }
+
+/* Cristal con base opaca de respaldo y contraste heredado de cada tema. */
+.glass-rail { background:var(--surface); border-right:1px solid var(--line); box-shadow:8px 0 32px #18294a12; }
+@supports (backdrop-filter: blur(18px)) {
+  .glass-rail { background:color-mix(in srgb, var(--surface) 88%, transparent); backdrop-filter:blur(18px) saturate(125%); }
+}
+.glass-rail nav a { border:1px solid transparent; }
+.glass-rail nav a:hover { border-color:var(--line); background:var(--surface-2); }
+.glass-rail nav a.active { box-shadow:inset 3px 0 var(--primary); }
+@media (min-width:861px) {
+  .shell.rail-hidden { grid-template-columns:1fr; }
+  .shell.rail-hidden > .rail { display:none; }
+  .menu-btn { display:inline-flex; }
+  .scrim { display:none; }
+}
+@media (prefers-reduced-transparency:reduce), (forced-colors:active) {
+  .glass-rail { backdrop-filter:none; background:var(--surface); }
+}

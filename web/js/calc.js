@@ -359,6 +359,7 @@ export function reorderSuggestions(products, movements, opts = {}) {
   for (const product of products || []) {
     if (!product || product.deletedAt) continue;
     const acc = sold.get(product.id) || sold.get(normName(product.name || "")) || { unidades: 0, importe: 0 };
+    if (opts.includeNoDemand === false && acc.unidades <= 0) continue;
     const perDay = round2(acc.unidades / days);
     const stock = Number(product.stockActual) || 0;
     const daysLeft = stock <= 0 ? 0 : perDay > 0 ? round2(stock / perDay) : Infinity;
