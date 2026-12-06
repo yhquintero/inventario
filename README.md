@@ -544,3 +544,7 @@ Las mejoras y correcciones de cada versión están en [CHANGELOG.md](CHANGELOG.m
 <sub><b>NovaGest</b> · Gestiona. Crece. Avanza. · © 2026 yhquintero · <a href="#novagest" title="Volver arriba" aria-label="Volver arriba">↑</a></sub>
 
 </div>
+
+### Aprobación y continuidad operativa
+
+Consulta la [guía de doble aprobación, actualización firmada, monitor externo y validación](docs/APROBACION_Y_CONTINUIDAD.md). Incluye requisitos de despliegue y límites de las pruebas; no activa cambios de producción automáticamente.

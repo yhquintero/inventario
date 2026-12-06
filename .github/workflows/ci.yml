@@ -72,6 +72,7 @@ jobs:
           bash tools/ci_paso.sh npm --prefix tools exec -- playwright install --with-deps chromium
           bash tools/ci_paso.sh node tools/test_boot_loop_e2e.mjs
           bash tools/ci_paso.sh node tools/test_visual_matrix.mjs
+          bash tools/ci_paso.sh node tools/test_visual_reference.mjs
           bash tools/ci_paso.sh node tools/test_axe.mjs
           bash tools/ci_paso.sh node tools/test_generador_ui.mjs
           bash tools/ci_paso.sh node tools/test_almacenes.mjs
@@ -111,6 +112,9 @@ jobs:
           bash tools/ci_paso.sh python3 tools/test_safety_controls.py
           bash tools/ci_paso.sh python3 tools/test_runtime_diagnosis.py
           bash tools/ci_paso.sh python3 tools/test_user_admin_boundary.py
+          bash tools/ci_paso.sh python3 tools/test_managed_update.py
+          bash tools/ci_paso.sh python3 tools/test_monitor_external.py
+          bash tools/ci_paso.sh python3 tools/test_operational_readiness.py
           bash tools/ci_paso.sh python3 tools/test_finanzas_ncif_niif.py
           bash tools/ci_paso.sh python3 tools/test_sitio.py
           bash tools/ci_paso.sh python3 tools/test_guia_mostrador.py
@@ -145,6 +149,14 @@ jobs:
           bash tools/ci_paso.sh python3 tools/test_limpieza_almacen.py
           bash tools/ci_paso.sh python3 tools/test_limpieza_municipios.py
           bash tools/ci_paso.sh python3 tools/test_migracion_pinar.py
+      - name: Informe de carga y copia sintética
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: operational-readiness
+          path: artifacts/readiness/
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Inventario de pendientes no inventados (informativo)
         run: python3 tools/verificar_pendientes.py
         # No bloquea: lista [COMPLETAR], firmas y casillas que solo puede

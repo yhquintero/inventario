@@ -1,3 +1,12 @@
+## Sin publicar · Continuidad, aprobación guiada e imagen profesional
+
+- Guía dentro del vaciado, comprobación de aprobación sin credenciales y errores específicos de caducidad, cambios y uso previo; ayuda para contraseña/TOTP.
+- Gestor offline de ZIP firmados: extracción protegida, prueba aislada, activación atómica y reversión de código compatible con comprobación de salud al arrancar.
+- Monitor programable HTTPS/webhook con deduplicación, recuperación y lectura opcional de alertas locales.
+- Referencias visuales optativas con comparación de píxeles; teclado del modal y nombres accesibles; prueba sintética de carga/copia con reporte.
+- SVG editorial con capturas reales de pruebas y datos ficticios; corrección de la fixture HTTPS del Keygen a ECDSA (17/17).
+- Operación, configuración, alcance y pendientes humanos: `docs/APROBACION_Y_CONTINUIDAD.md`.
+
 ## Sin publicar · Seguridad administrativa y diagnóstico de instancia
 
 - Se impide que JEFE cree, promueva o modifique cuentas Administrador; validación de contraseña previa a cambios y revocación de sesiones/secretos pendientes al reiniciar 2FA.
