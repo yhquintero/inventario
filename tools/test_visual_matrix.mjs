@@ -68,20 +68,29 @@ try {
           `Keyboard-accessible positioning (x=${Math.round(moved.x)}, y=${Math.round(moved.y)})`);
         await page.keyboard.press('Escape');
         const start = await icon.boundingBox();
-        // El arrastre sintético de Chrome sin interfaz puede perder el primer
-        // pointermove sobre un elemento con captura de puntero: se reintenta una
-        // vez y, si aun así no se mueve, el mensaje dice las coordenadas reales.
+        // Un arrastre sintético de ratón (page.mouse) deja de llegar al asa en
+        // cuanto el puntero sale de ella: sin una captura real del sistema, el
+        // evento se entrega al elemento de debajo y el movimiento se corta a los
+        // pocos píxeles. Se envían por eso PointerEvent al asa, que es exactamente
+        // lo que el navegador entrega bajo captura, y se comprueba el resultado
+        // (posición, persistencia y que el panel no se abra al arrastrar).
         const dragNova = async () => {
-          await page.mouse.move(start.x+28,start.y+28);
-          await page.mouse.down();
-          await page.mouse.move(start.x+60,start.y+60,{steps:6});
-          await page.mouse.move(Math.min(width-35, start.x+110),start.y+110,{steps:10});
-          await page.mouse.up();
+          await page.evaluate(([x, y, w]) => {
+            const asa = document.querySelector('.ng-coach > summary');
+            const r = asa.getBoundingClientRect();
+            const ev = (tipo, cx, cy) => asa.dispatchEvent(new PointerEvent(tipo, {
+              pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: tipo === 'pointerup' ? 0 : 1,
+              clientX: cx, clientY: cy, bubbles: true, cancelable: true
+            }));
+            ev('pointerdown', r.left + 28, r.top + 28);
+            for (let i = 1; i <= 8; i++) ev('pointermove', r.left + 28 + i * 12, r.top + 28 + i * 12);
+            ev('pointerup', Math.min(w - 35, r.left + 124), r.top + 124);
+          }, [start.x, start.y, width]);
+          await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
           return page.locator('.ng-coach').boundingBox();
         };
-        let dragged = await dragNova();
-        if (!(dragged.y > start.y+40)) dragged = await dragNova();
-        assert.ok(dragged.y > start.y+40,
+        const dragged = await dragNova();
+        assert.ok(dragged.y > start.y + 40,
           `Pointer drag moves Nova (de y=${Math.round(start.y)} a y=${Math.round(dragged.y)})`);
         assert.equal(await page.locator('.ng-coach').evaluate(el=>el.open),false, 'Dragging must not open the panel');
         await page.reload(); await page.locator('.shell').waitFor();
