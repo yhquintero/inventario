@@ -103,7 +103,7 @@ try {
     const page = await context.newPage();
     await page.route('**/api/**', route => {
       const path = new URL(route.request().url()).pathname;
-      const body = path === '/api/maintenance/status' ? {ok:true,enabled:maintenance} : path === '/api/license/status' ? {valid:true,hasLicense:true,clientName:'Prueba',type:'FULL',daysLeft:-1,features:['*']} : path === '/api/me' ? {user:null} : {ok:true};
+      const body = path === '/api/maintenance/status' ? {ok:true,enabled:maintenance} : path === '/api/license/status' ? {valid:true,hasLicense:true,clientName:'Prueba',type:'FULL',daysLeft:-1,features:['*']} : path === '/api/me' ? {user:null} : path === '/api/login' ? {need2fa:true} : {ok:true};
       return route.fulfill({json:body});
     });
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
@@ -117,6 +117,21 @@ try {
     await page.locator('[data-act="license-close"]').click();
     await page.locator('#loginForm').waitFor();
     await page.screenshot({path:resolve(output,`${maintenance?'maintenance-login':'normal-login'}-${width}.png`)});
+    const account = 'usuario<prueba>&'; // Escaping regression, fictional API fixture only.
+    await page.locator('#loginForm [name="username"]').fill(account);
+    await page.locator('#loginForm [name="password"]').fill('Fictional-password-2026!');
+    await page.locator('#loginForm button[type="submit"], #loginForm button.btn:not([type])').first().click();
+    await page.locator('#code2fa').waitFor();
+    assert.equal(await page.locator('#twoFactorAccount bdi').innerText(),account);
+    assert.equal(await page.locator('#twoFactorAccount prueba').count(),0);
+    assert.equal(await page.locator('#code2fa').getAttribute('aria-describedby'),'twoFactorAccount');
+    assert.equal(await page.locator('.shell').count(),0,'2FA pending is not an authenticated session');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+2),'2FA overflow');
+    await page.screenshot({path:resolve(output,`two-factor-${maintenance}-${width}.png`)});
+    await page.locator('[data-act="back-login"]').click();
+    await page.locator('#loginForm [name="username"]').waitFor();
+    assert.equal(await page.locator('#twoFactorAccount').count(),0,'Cancel must clear pending identity');
+
     await context.close();
   }
   console.log(`OK — ${reports.length} role/theme/viewport views captured and geometry checked.`);

@@ -1361,3 +1361,7 @@ body:has(.modal-back) .ng-coach { display: none; }
 .maintenance-gate { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--bg); }
 .maintenance-gate .login-card { width: min(100%, 580px); }
 .maintenance-gate .btn { margin: 8px 8px 0 0; }
+
+/* Identify the pending account without implying that authentication is complete. */
+.two-factor-account { padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); color: var(--ink); overflow-wrap: anywhere; }
+.two-factor-account > .hint { display: block; margin-top: 5px; }
