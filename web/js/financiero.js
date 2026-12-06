@@ -57,6 +57,7 @@ const TABS = [
   ["planificacion", "🎯 Presupuestos & Caja 13s"],
   ["diario", "📒 Libro Diario"],
   ["catalogo", "🗂️ Cuentas & Cobro QR ECC"],
+  ["transfermovil", "🏦 Cuentas Transfermóvil"],
 ];
 
 const fmtMoney = (v, cur = "USD") => {
@@ -1430,8 +1431,7 @@ function renderLibroDiario() {
   `;
 }
 
-function renderCatalogoYQr() {
-  const cfg = st.qr || {};
+function renderTransfermovil() {
   const ownAccounts = st.bankRefs?.own_accounts || [];
   const beneficiaries = st.bankRefs?.beneficiaries || [];
   const accountRow = (x, own, rowNo) => {
@@ -1476,6 +1476,11 @@ function renderCatalogoYQr() {
       </table></div>
       ${st.invoiceCopyFallback && st.revealedBankRefs?.[st.invoiceCopyFallback.id] ? `<pre class="fin-copy-fallback" role="status">${esc(st.invoiceCopyFallback.text)}</pre>` : ""}
     </section>`;
+  return bankDirectory;
+}
+
+function renderCatalogoYQr() {
+  const cfg = st.qr || {};
   return `
     <div class="fin-grid-2">
       <section class="fin-glass-card">
@@ -1544,7 +1549,6 @@ function renderCatalogoYQr() {
           <label>Concepto del cobro<input type="text" name="concepto" class="fin-input" placeholder="Ej. Pedido #402" /></label>
           <div class="fin-hero-actions"><button type="submit" class="fin-btn emerald">🔐 Emitir QR Firmado ECC</button></div>
         </form>
-        ${bankDirectory}
 
         ${st.qrPago ? `
           <div class="fin-ecc-footer fin-mt-sm">
@@ -1683,7 +1687,9 @@ function pintarVista() {
   else if (st.tab === "ratios") contenidoTab = renderRatiosYEquilibrio();
   else if (st.tab === "planificacion") contenidoTab = renderPlanificacionYCaja();
   else if (st.tab === "diario") contenidoTab = renderLibroDiario();
-  else contenidoTab = renderCatalogoYQr();
+  else if (st.tab === "transfermovil") contenidoTab = renderTransfermovil();
+  else if (st.tab === "catalogo") contenidoTab = renderCatalogoYQr();
+  else contenidoTab = renderCockpitEjecutivo();
 
   const html = `
     <section class="fin-cockpit ${st.boardroom ? "boardroom-mode" : ""}">
