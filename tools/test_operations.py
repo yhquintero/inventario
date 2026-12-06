@@ -80,6 +80,7 @@ with tempfile.TemporaryDirectory(prefix='ng-operations-') as tmp:
     assert snapshot() == before
     assert call('POST','/api/backups/rehearse', {'name':backup}, 'JEFE').status == 403
     assert call('POST','/api/operations/maintenance', {'enabled':False,'reason':'finished'}).status == 200
+    assert s.q("SELECT 1 FROM audit WHERE action='MAINTENANCE_PREFLIGHT'",one=True), 'Reopening must record server-side preflight'
     assert not s.maintenance_blocks('PUT','/api/state',user)
     # Exercise the same extracted restore path on this disposable DB, not production.
     s.q('UPDATE app_state SET data=? WHERE id=1', (json.dumps({'products':[]}),))

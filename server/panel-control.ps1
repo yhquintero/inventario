@@ -1648,6 +1648,9 @@ function New-VentanaPanel {
     $script:btnRecuperarWeb = New-Boton -Texto 'Recuperar caché Web (herramienta)' -X 18 -Y ($y + 64) -Ancho 250
     $script:btnCopiarErrores = New-Boton -Texto 'Copiar errores recientes del servidor' -X 278 -Y ($y + 64) -Ancho 260
 
+    $script:btnDiagnosticarAcceso = New-Boton -Texto 'Diagnosticar acceso' -X 550 -Y ($y + 64) -Ancho 226
+    $form.Controls.Add($script:btnDiagnosticarAcceso)
+
     foreach ($control in @($lblAcciones, $script:btnIniciarTodo, $script:btnDetenerTodo, $script:btnReiniciarTodo, $script:btnAbrirWeb, $script:btnAbrirGen, $script:btnRecuperarWeb, $script:btnCopiarErrores)) {
         $form.Controls.Add($control)
     }
@@ -2234,6 +2237,12 @@ $script:btnReiniciarTodo.Add_Click({ Ejecutar-Todos 'reiniciar' })
 $script:btnAbrirWeb.Add_Click({ Abrir-Servicio (Get-ServicioPorId 'servidor') })
 $script:btnAbrirGen.Add_Click({ Abrir-Servicio (Get-ServicioPorId 'generador') })
 $script:btnRecuperarWeb.Add_Click({ Abrir-RecuperacionWeb })
+$script:btnDiagnosticarAcceso.Add_Click({
+    $srv = Get-ServicioPorId 'servidor'
+    if ($null -ne $srv) {
+        [void](Send-Comando @{ Tipo = 'abrir'; Url = "https://localhost:$($srv.Puerto)/access-diagnostics.html" })
+    }
+})
 $script:btnCopiarErrores.Add_Click({ Copiar-ErroresServicio (Get-ServicioPorId 'servidor') })
 $script:btnRegistros.Add_Click({ Abrir-CarpetaRegistros })
 $script:btnOcultar.Add_Click({ Ocultar-Panel; Avisar-Bandeja 'NovaGest' 'El panel sigue disponible en el icono de la bandeja (clic: abrir · clic derecho: menú).' 'Info' })

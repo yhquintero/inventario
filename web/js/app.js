@@ -739,7 +739,7 @@ function licenseView() {
       ${temaPreAcceso()}
       <div class="login-hero">
         <div class="eyebrow">🔐 Licencia de Uso · NovaGest v${APP_VERSION}</div>
-        <h1>Acceso protegido<br>por licencia</h1>
+        <h1>Acceso protegido<br>por licencia</h1><p><a href="/access-diagnostics.html" target="_blank" rel="noopener">Diagnosticar acceso / exportar informe sin claves</a></p>
         <p>Licencia: ${st?.valid ? "válida" : st?.unavailable ? "sin verificar por conexión" : "requiere verificación"}. Sesión: ${store.state.session ? "identificada" : "sin iniciar"}. Mantenimiento: se consulta por separado; renovar no reabre operaciones.</p>
         <p>Para garantizar el uso legítimo de <strong>NovaGest</strong>, el acceso a todas las Apps se verifica <b>siempre primero</b> por la licencia de uso. Sin una licencia válida no se puede entrar al sistema.</p>
         <div class="license-features">
@@ -4724,7 +4724,7 @@ function bindLicense() {
       ui.license.status = await LicenseManager.fetchStatus();
       ui.license.key = "";
       ui.license.error = null;
-      toast(`Licencia activada · ${r.clientName} · ${r.type}`, "ok");
+      toast(r.alreadyActive ? "El servidor confirma una licencia activa válida. Puedes iniciar sesión; el mantenimiento continúa." : `Licencia activada · ${r.clientName} · ${r.type}`, "ok");
       // Si ya había sesión, recarga datos
       if (store.state.session) {
         await store.reload();

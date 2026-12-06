@@ -2704,7 +2704,7 @@ def acknowledge_maintenance(h, u, _):
 
 @route("GET", "/api/operations/maintenance-history", roles={"ADMINISTRADOR"})
 def maintenance_history(h, u, _):
-    events = q("SELECT ts,user,action,details FROM audit WHERE action IN ('MAINTENANCE','MAINTENANCE_PLAN') ORDER BY id DESC LIMIT 50")
+    events = q("SELECT ts,user,action,details FROM audit WHERE action IN ('MAINTENANCE','MAINTENANCE_PLAN','MAINTENANCE_PREFLIGHT') ORDER BY id DESC LIMIT 50")
     plan = public_maintenance_plan()
     acknowledgements = q("SELECT username,ack_at FROM maintenance_ack WHERE notice_id=? ORDER BY ack_at DESC", (plan["noticeId"],)) if plan else []
     h.send_json(200, {"ok": True, "events":[dict(row) for row in events], "acknowledgements":[dict(row) for row in acknowledgements]})
@@ -2723,6 +2723,11 @@ def maintenance_set(h, u, _):
     if type(b.get("enabled")) is not bool or not isinstance(b.get("reason"), str) or not b["reason"].strip():
         return h.err(400, "Indique estado y motivo del mantenimiento.")
     reason = b["reason"].strip()[:300]
+    if not b["enabled"]:
+        # Every client, including local recovery, must run the same preflight.
+        # Failure stops reopening; incomplete checks are recorded, not hidden.
+        checklist = preparation_checklist()
+        audit(u["username"], "MAINTENANCE_PREFLIGHT", json.dumps({"checklist": checklist, "reason": reason}, ensure_ascii=False), h.ip())
     q("UPDATE operation_control SET enabled=?,reason=?,updated_by=?,updated_at=? WHERE id=1", (int(b["enabled"]), reason, u["username"], now()))
     audit(u["username"], "MAINTENANCE", ("Activado: " if b["enabled"] else "Finalizado: ") + reason, h.ip())
     operations_status(h, u, _)
