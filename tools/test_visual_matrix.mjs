@@ -76,6 +76,10 @@ try {
           });
           await page.getByRole('button',{name:nombre}).click();
           await page.reload(); await page.locator('.shell').waitFor();
+          // Recargar varias veces seguidas activa el aviso de «cargas repetidas»
+          // (protección real de la app). Aquí se descarta para poder medir.
+          const aviso = page.locator('#novagest-boot-diagnostic [data-boot-action="close"]');
+          if (await aviso.count()) { await aviso.click({ force: true }); }
           const caja = await page.locator('.ng-coach').boundingBox();
           assert.ok(esperar(caja), `${nombre}: Nova quedó en x=${Math.round(caja.x)}, y=${Math.round(caja.y)}`);
         };
