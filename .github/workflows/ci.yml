@@ -71,6 +71,7 @@ jobs:
           bash tools/ci_paso.sh npm --prefix tools audit --audit-level=high
           bash tools/ci_paso.sh npm --prefix tools exec -- playwright install --with-deps chromium
           bash tools/ci_paso.sh node tools/test_boot_loop_e2e.mjs
+          bash tools/ci_paso.sh node tools/test_access_browser.mjs
           bash tools/ci_paso.sh node tools/test_visual_matrix.mjs
           bash tools/ci_paso.sh node tools/test_visual_reference.mjs
           bash tools/ci_paso.sh node tools/test_axe.mjs

@@ -43,6 +43,8 @@ with tempfile.TemporaryDirectory(prefix='ng-operations-') as tmp:
     assert call('POST','/api/license/verify', {'key':valid}).result['valid'] is True
     assert call('POST','/api/license/activate', {'key':valid}).status == 200
     assert s.get_active_license_info()['valid']
+    public_license=call('GET','/api/license/status').result
+    assert 'formattedKey' not in public_license and valid not in json.dumps(public_license), 'Public status leaked activation token'
     assert s.maintenance_enabled(), 'License activation must not reopen the business'
     assert call('PUT','/api/state', {'version':3,'state':state}).status == 423
     assert call('PUT','/api/state', {'version':3,'state':state}, 'VENDEDOR').status == 423
