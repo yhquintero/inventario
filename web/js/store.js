@@ -301,6 +301,8 @@ function uid(prefix = "id") {
 function emptyState() {
   return {
     products: [],
+    services: [],
+    serviceJobs: [],
     movements: [],
     cuadres: [],
     audit: [],
@@ -335,7 +337,7 @@ function emptyState() {
     users: [],
   };
 }
-const SHARED = ["resetEpoch", "products", "movements", "cuadres", "audit", "rates", "priceHistory", "weekly", "settings", "warehouses", "warehouseEntries", "customers", "credits", "fichas", "ipvControls", "surveys"];
+const SHARED = ["resetEpoch", "products", "services", "serviceJobs", "movements", "cuadres", "audit", "rates", "priceHistory", "weekly", "settings", "warehouses", "warehouseEntries", "customers", "credits", "fichas", "ipvControls", "surveys"];
 
 /* ------------------------------------------------------------------
  * Tamaño del estado que viaja al servidor.
@@ -1608,6 +1610,103 @@ class Store {
     if (!control) return { error: "Control no encontrado." };
     control.deletedAt = null;
     this.audit("IPV_CONTROL_RESTORE", "ipvControl", control.code, id);
+    this.emit();
+    return { ok: true };
+  }
+
+  saveService(input) {
+    if (!can(this.state.session?.role, "INVENTORY_EDIT")) return { error: "Tu rol no puede administrar el catálogo de servicios." };
+    if (!input || typeof input !== "object") return { error: "Datos del servicio inválidos." };
+    const name = String(input.name || "").replace(/\s+/g, " ").trim();
+    const category = String(input.category || "Otros servicios informáticos").trim().slice(0, 80);
+    const description = String(input.description || "").trim();
+    const included = String(input.included || "").trim();
+    const duration = String(input.duration || "").trim();
+    const currency = String(input.currency || "USD").toUpperCase();
+    const price = input.price === "" || input.price == null ? null : Number(input.price);
+    const status = input.status === "ACTIVE" ? "ACTIVE" : "DRAFT";
+    if (name.length < 2 || name.length > 120) return { error: "El nombre debe tener entre 2 y 120 caracteres." };
+    if (!category || category.length > 80) return { error: "La categoría del servicio no es válida." };
+    if (description.length > 1200 || included.length > 1600 || duration.length > 100) return { error: "Uno de los campos supera el límite permitido." };
+    if (!/^(USD|CUP|MLC|EUR)$/.test(currency)) return { error: "Moneda no admitida. Elige USD, CUP, MLC o EUR." };
+    if (price !== null && (!Number.isFinite(price) || price < 0 || price > 1e12)) return { error: "La tarifa debe ser un número no negativo y válido." };
+    const duplicate = (this.state.services || []).find((item) => !item.deletedAt && item.id !== input.id
+      && normName(item.name) === normName(name) && normName(item.category) === normName(category));
+    if (duplicate) return { error: `Ya existe «${duplicate.name}» en ${duplicate.category}.` };
+
+    const now = Date.now();
+    const who = this.state.session?.displayName || "sistema";
+    if (!input.id) {
+      if ((this.state.services || []).length >= 5000) return { error: "El catálogo llegó a su límite de 5 000 registros." };
+      const service = { id: uid("srv"), name, category, description, included, duration, currency, price,
+        status, createdAt: now, updatedAt: now, createdBy: who, deletedAt: null };
+      (this.state.services ||= []).unshift(service);
+      this.audit("SERVICE_CREATE", "service", `${name} · ${category}`, service.id);
+      this.emit();
+      return { ok: true, id: service.id };
+    }
+    const service = (this.state.services || []).find((item) => item.id === input.id && !item.deletedAt);
+    if (!service) return { error: "Servicio no encontrado." };
+    Object.assign(service, { name, category, description, included, duration, currency, price, status, updatedAt: now, updatedBy: who });
+    this.audit("SERVICE_UPDATE", "service", `${name} · ${category}`, service.id);
+    this.emit();
+    return { ok: true, id: service.id };
+  }
+
+  deleteService(id) {
+    if (!can(this.state.session?.role, "INVENTORY_EDIT")) return { error: "Tu rol no puede administrar el catálogo de servicios." };
+    const service = (this.state.services || []).find((item) => item.id === id && !item.deletedAt);
+    if (!service) return { error: "Servicio no encontrado." };
+    service.deletedAt = Date.now();
+    service.deletedBy = this.state.session?.displayName || "sistema";
+    this.audit("SERVICE_ARCHIVE", "service", `${service.name} · ${service.category}`, service.id);
+    this.emit();
+    return { ok: true };
+  }
+
+  saveServiceJob(input) {
+    if (!can(this.state.session?.role, "INVENTORY_EDIT")) return { error: "Tu rol no puede gestionar trabajos de servicios." };
+    if (!input || typeof input !== "object") return { error: "Datos del trabajo inválidos." };
+    const service = (this.state.services || []).find((item) => item.id === input.serviceId && !item.deletedAt);
+    if (!service) return { error: "Servicio no encontrado o archivado." };
+    const customer = (this.state.customers || []).find((item) => item.id === input.customerId && !item.deletedAt);
+    if (!customer) return { error: "Selecciona un cliente activo." };
+    const hours = Number(input.hours);
+    const quoteAmount = input.quoteAmount === "" || input.quoteAmount == null ? null : Number(input.quoteAmount);
+    const deliverables = String(input.deliverables || "").trim();
+    const status = ["PLANNED", "IN_PROGRESS", "COMPLETED"].includes(input.status) ? input.status : "PLANNED";
+    if (!Number.isFinite(hours) || hours < 0 || hours > 100000) return { error: "Las horas deben ser un número entre 0 y 100 000." };
+    if (deliverables.length < 2 || deliverables.length > 2000) return { error: "Describe los entregables (2–2 000 caracteres)." };
+    if (quoteAmount !== null && (!Number.isFinite(quoteAmount) || quoteAmount < 0 || quoteAmount > 1e12)) return { error: "El importe de cotización no es válido." };
+    const currency = String(input.currency || service.currency || "USD").toUpperCase();
+    if (!/^(USD|CUP|MLC|EUR)$/.test(currency)) return { error: "Moneda no admitida." };
+    const now = Date.now();
+    const actor = this.state.session?.displayName || "sistema";
+    if (!input.id) {
+      if ((this.state.serviceJobs || []).length >= 10000) return { error: "Se alcanzó el límite de 10 000 trabajos." };
+      const job = { id: uid("sj"), serviceId: service.id, customerId: customer.id, hours, deliverables,
+        quoteAmount, currency, status, createdAt: now, updatedAt: now, createdBy: actor, deletedAt: null };
+      (this.state.serviceJobs ||= []).unshift(job);
+      this.audit("SERVICE_JOB_CREATE", "serviceJob", service.name, job.id);
+      this.emit();
+      return { ok: true, id: job.id };
+    }
+    const job = (this.state.serviceJobs || []).find((item) => item.id === input.id && !item.deletedAt);
+    if (!job) return { error: "Trabajo no encontrado." };
+    Object.assign(job, { serviceId: service.id, customerId: customer.id, hours, deliverables, quoteAmount, currency, status,
+      updatedAt: now, updatedBy: actor });
+    this.audit("SERVICE_JOB_UPDATE", "serviceJob", service.name, job.id);
+    this.emit();
+    return { ok: true, id: job.id };
+  }
+
+  deleteServiceJob(id) {
+    if (!can(this.state.session?.role, "INVENTORY_EDIT")) return { error: "Tu rol no puede gestionar trabajos de servicios." };
+    const job = (this.state.serviceJobs || []).find((item) => item.id === id && !item.deletedAt);
+    if (!job) return { error: "Trabajo no encontrado." };
+    job.deletedAt = Date.now();
+    job.deletedBy = this.state.session?.displayName || "sistema";
+    this.audit("SERVICE_JOB_ARCHIVE", "serviceJob", job.id, job.id);
     this.emit();
     return { ok: true };
   }

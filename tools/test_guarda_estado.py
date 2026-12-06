@@ -100,6 +100,13 @@ print("\nGuarda de integridad · unitarias")
 informe = acepta(estado_base(), "un estado coherente se acepta y no repara nada")
 ok("sin reparaciones", informe["repaired"] == 0, informe)
 
+estado_servicios = estado_base()
+estado_servicios["services"] = [{"id": "srv-1", "name": "Diagnóstico", "category": "Informática", "status": "ACTIVE"}]
+estado_servicios["serviceJobs"] = [{"id": "sj-1", "serviceId": "srv-1", "customerId": "c1", "hours": 2.5,
+                                    "deliverables": "Equipo configurado", "status": "PLANNED"}]
+ok("colecciones de servicios y trabajos vinculados aceptadas",
+   acepta(estado_servicios, "services/serviceJobs válidos") is not None)
+
 # Existencias: 5 - 2 = 3 (el libro manda, no el número enviado)
 base = estado_base()
 base["products"][0]["stockActual"] = 99

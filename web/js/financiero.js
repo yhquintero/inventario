@@ -120,6 +120,8 @@ const st = {
   qr: null,
   qrPago: null,
   bankRefs: { own_accounts: [], beneficiaries: [] },
+  revealedBankRefs: {},
+  invoiceReference: "",
   transferPreview: null,
   // Estado interactivo del usuario
   smartSelected: "venta_contado",
@@ -533,6 +535,7 @@ async function recargarDatos() {
     st.balanza = balRes && !balRes.error ? balRes : null;
     st.qr = qrRes?.config || qrRes || {};
     st.bankRefs = { own_accounts: bankRes?.own_accounts || [], beneficiaries: bankRes?.beneficiaries || [] };
+    st.revealedBankRefs = {}; // los números completos no sobreviven a una recarga de la vista
     st.metricas = metRes?.metricas || [];
     st.indicadores = indRes?.indicadores || [];
     if (st.dossier?.perfil?.tasa_operativa) {
@@ -1430,10 +1433,16 @@ function renderCatalogoYQr() {
   const cfg = st.qr || {};
   const ownAccounts = st.bankRefs?.own_accounts || [];
   const beneficiaries = st.bankRefs?.beneficiaries || [];
-  const maskAccount = (value) => `•••• ${String(value || "").slice(-4)}`;
+  const accountRow = (x, own) => {
+    const revealed = st.revealedBankRefs?.[x.id]?.account_number;
+    const title = own ? (x.alias || "Cuenta propia") : (x.display_name || "Beneficiario");
+    const number = revealed || x.masked_account || `•••• ${x.last4 || "????"}`;
+    return `<li class="fin-bank-row"><div><b>${esc(title)}</b> · <span class="fin-mono">${esc(number)}</span>${own ? ` · ${esc(x.currency || "moneda sin indicar")}` : ""}</div>
+      ${st.canEdit ? `<div class="fin-hero-actions"><button type="button" class="fin-btn-mini" data-fin-act="${revealed ? "tm-hide" : "tm-reveal"}" data-bank-id="${esc(x.id)}">${revealed ? "Ocultar" : "Mostrar número"}</button>${own ? `<button type="button" class="fin-btn-mini" data-fin-act="tm-invoice" data-bank-id="${esc(x.id)}">Copiar bloque para factura</button>` : ""}</div>` : ""}</li>`;
+  };
   const refsRows = [
-    ...ownAccounts.map((x) => `<li><b>${esc(x.alias || "Cuenta propia")}</b> · ${esc(maskAccount(x.account_number))} · ${esc(x.currency || "moneda sin indicar")}</li>`),
-    ...beneficiaries.map((x) => `<li><b>${esc(x.display_name || "Beneficiario")}</b> · ${esc(maskAccount(x.account_number))}</li>`),
+    ...ownAccounts.map((x) => accountRow(x, true)),
+    ...beneficiaries.map((x) => accountRow(x, false)),
   ].join("");
   const preview = st.transferPreview;
   return `
@@ -1521,12 +1530,13 @@ function renderCatalogoYQr() {
         <div><h3 class="fin-card-title">🏦 Cuentas Transfermóvil · Importar / Exportar</h3>
           <span class="fin-card-sub">${ownAccounts.length} cuenta(s) propia(s) · ${beneficiaries.length} beneficiario(s). Números ocultos; solo se muestran los últimos 4 dígitos.</span></div>
       </div>
-      <p class="fin-card-sub" role="note">El archivo se procesa en este navegador y no se envía hasta confirmar. Se importan solo cuentas y beneficiarios reconocidos; no SMS/historial, PIN, claves ni códigos. Al confirmar, NovaGest cifra los registros en el servidor configurado. La exportación JSON contiene números completos: guárdala de forma privada.</p>
+      <p class="fin-card-sub" role="note">Los números completos permanecen ocultos hasta pedirlos. Cada revelado y exportación queda auditado; no se registran los números. No se importan SMS, PIN, claves ni códigos. NovaGest cifra los registros en el servidor configurado.</p>
       ${st.canEdit ? `<div class="fin-hero-actions">
         <input id="finTransferFile" type="file" accept=".trm,.txt,.json,application/json,text/plain" hidden />
         <button type="button" class="fin-btn" data-fin-act="tm-select">⬆ Seleccionar respaldo .TRM / JSON</button>
         <button type="button" class="fin-btn ghost" data-fin-act="tm-export">⬇ Exportar JSON privado</button>
       </div>` : `<p class="fin-card-sub">Directorio oculto para este rol; solicita acceso a Administrador / Económico / Contador.</p>`}
+      ${st.canEdit && ownAccounts.length ? `<label class="fin-inline-field">Referencia de factura (opcional)<input class="fin-input" id="finInvoiceRef" maxlength="80" value="${esc(st.invoiceReference || "")}" placeholder="Ej. Factura 104" /></label><p class="fin-card-sub">En cada cuenta propia, «Copiar bloque para factura» revela esa cuenta puntualmente, audita el acceso y copia los datos listos para pegar. No crea ni certifica una factura fiscal.</p>` : ""}
       ${preview ? `<div class="banner info mt12" role="status">
         <b>Vista previa — sin guardar</b><br>${preview.own_accounts.length} cuenta(s) propia(s), ${preview.beneficiaries.length} beneficiario(s); ${preview.unreadable || 0} fila(s) omitida(s).<br>
         Se combinarán con los datos actuales; los duplicados se conservarán sin sobrescribir. ¿Importar ahora?
@@ -1825,7 +1835,37 @@ function enlazarDelegacion(root) {
 
     const act = btn.dataset.finAct;
     if (!act) return;
-    if (act === "tm-select") {
+    if (act === "tm-hide") {
+      delete st.revealedBankRefs[btn.dataset.bankId];
+      pintarVista();
+    } else if (act === "tm-reveal" || act === "tm-invoice") {
+      const id = btn.dataset.bankId;
+      const account = (st.bankRefs?.own_accounts || []).find((x) => x.id === id);
+      const beneficiary = (st.bankRefs?.beneficiaries || []).find((x) => x.id === id);
+      if (!account && !beneficiary) return aviso("Cuenta o beneficiario no encontrado.", "err");
+      const revealed = await api(`/fin/bank-references/${encodeURIComponent(id)}/reveal`);
+      if (revealed.error) return aviso(revealed.error, "err");
+      st.revealedBankRefs[id] = revealed;
+      if (act === "tm-invoice") {
+        const ref = String(root.querySelector("#finInvoiceRef")?.value || "").replace(/[\r\n\t]+/g, " ").trim().slice(0, 80);
+        const details = [
+          "Datos para pago por transferencia",
+          `Titular: ${account.alias || "Cuenta propia"}`,
+          `Cuenta: ${revealed.account_number}`,
+          `Moneda: ${account.currency || "No indicada"}`,
+          account.branch ? `Sucursal: ${account.branch}` : "",
+          ref ? `Referencia: ${ref}` : "",
+        ].filter(Boolean).join("\\n");
+        try {
+          if (!navigator.clipboard?.writeText) throw new Error("clipboard unavailable");
+          await navigator.clipboard.writeText(details);
+          aviso("Bloque de pago copiado. Incluye el número bancario completo; pégalo solo en la factura prevista.", "ok");
+        } catch {
+          aviso("Número revelado de forma auditada. El portapapeles no está disponible; puedes seleccionar la cuenta mostrada y copiarla manualmente.", "");
+        }
+      } else aviso("Número completo revelado. Ocúltalo al terminar.", "ok");
+      pintarVista();
+    } else if (act === "tm-select") {
       root.querySelector("#finTransferFile")?.click();
     } else if (act === "tm-import-cancel") {
       st.transferPreview = null;
@@ -1842,7 +1882,7 @@ function enlazarDelegacion(root) {
       await recargarDatos();
     } else if (act === "tm-export") {
       if (!window.confirm("Se descargará un JSON con números completos de cuentas y beneficiarios. Guárdalo en un lugar privado y elimínalo de descargas cuando termine. ¿Continuar?")) return;
-      const r = await api("/fin/bank-references");
+      const r = await api("/fin/bank-references/export");
       if (r.error) return aviso(r.error, "err");
       const document = { schema: "novagest.transfermovil-import.v1", source: "NovaGest", own_accounts: (r.own_accounts || []).map(({ alias, account_number, currency, branch, notification_mobile }) => ({ alias, account_number, currency, branch, notification_mobile })), beneficiaries: (r.beneficiaries || []).map(({ display_name, account_number, mobile }) => ({ display_name, account_number, mobile })) };
       descargarLocal(`novagest-transfermovil-${todayISO()}.json`, JSON.stringify(document, null, 2));
@@ -1901,6 +1941,8 @@ function enlazarDelegacion(root) {
       if (row) row[t.dataset.lnKey] = t.value;
     } else if (t.id === "finCmdInput") {
       st.cmdText = t.value;
+    } else if (t.id === "finInvoiceRef") {
+      st.invoiceReference = t.value.slice(0, 80);
     }
   });
 
@@ -2013,6 +2055,10 @@ function enlazarDelegacion(root) {
       pintarVista();
     }
   });
+}
+
+export function ocultarNumerosBancarios() {
+  st.revealedBankRefs = {};
 }
 
 export async function montarFinanzas(rootEl) {

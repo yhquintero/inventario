@@ -21,18 +21,18 @@ check(len(server.ROLES) == 8 and {"SUPERVISOR", "CONTADOR", "AUDITOR", "VENDEDOR
       "el servidor reconoce los ocho perfiles")
 
 estado = {
-    "products": [], "movements": [], "cuadres": [], "audit": [], "rates": [], "priceHistory": [],
+    "products": [], "services": [], "serviceJobs": [], "movements": [], "cuadres": [], "audit": [], "rates": [], "priceHistory": [],
     "weekly": [], "settings": {}, "warehouses": [], "warehouseEntries": [],
     "customers": [], "credits": [], "fichas": [], "ipvControls": [], "surveys": [],
 }
 auditor = server.state_for_role(estado, "AUDITOR")
-check("products" in auditor and "fichas" in auditor and "audit" in auditor,
-      "AUDITOR recibe inventario, fichas e información de auditoría")
-check("customers" not in auditor and "settings" not in auditor and "rates" not in auditor,
+check("products" in auditor and "services" in auditor and "fichas" in auditor and "audit" in auditor,
+      "AUDITOR recibe inventario, catálogo de servicios, fichas e información de auditoría")
+check("customers" not in auditor and "serviceJobs" not in auditor and "settings" not in auditor and "rates" not in auditor,
       "AUDITOR no recibe clientes, ajustes ni tasas")
 check(set(server.readable_state_sections(None, "ADMINISTRADOR")) == set(server.WRITE),
       "un servidor vacío informa al Administrador de todas las secciones para inicializar el estado")
-check(set(server.readable_state_sections(None, "AUDITOR")) == {"products", "movements", "cuadres", "audit", "priceHistory", "weekly", "warehouses", "warehouseEntries", "fichas", "ipvControls", "surveys"},
+check(set(server.readable_state_sections(None, "AUDITOR")) == {"products", "services", "movements", "cuadres", "audit", "priceHistory", "weekly", "warehouses", "warehouseEntries", "fichas", "ipvControls", "surveys"},
       "antes del seed, la lista de secciones visibles ya respeta READ para AUDITOR")
 vendedor = server.state_for_role(estado, "VENDEDOR")
 check("customers" in vendedor and "movements" in vendedor and "cuadres" not in vendedor,
@@ -45,6 +45,22 @@ con_venta = copy.deepcopy(base)
 con_venta["movements"] = [venta]
 check(server.validate_change(base, con_venta, "VENDEDOR", set()) is None,
       "VENDEDOR puede registrar una venta nueva")
+
+con_servicio = copy.deepcopy(base)
+con_servicio["services"] = [{"id": "srv-1", "name": "Diagnóstico", "status": "DRAFT"}]
+check(server.validate_change(base, con_servicio, "ADMINISTRADOR", set()) is None,
+      "ADMINISTRADOR puede guardar un catálogo de servicios separado del stock")
+check(server.validate_change(base, con_servicio, "VENDEDOR", set())[0] == 403,
+      "VENDEDOR no puede agregar servicios por API directa")
+check(server.validate_change(base, con_servicio, "ALMACENERO", set()) is None,
+      "ALMACENERO conserva el permiso de edición de inventario para servicios")
+
+con_job = copy.deepcopy(base)
+con_job["serviceJobs"] = [{"id": "sj-1", "serviceId": "srv-1", "customerId": "cust-1", "hours": 2.5, "status": "PLANNED"}]
+check(server.validate_change(base, con_job, "ADMINISTRADOR", set()) is None,
+      "ADMINISTRADOR puede guardar trabajos enlazados a clientes")
+check(server.validate_change(base, con_job, "VENDEDOR", set())[0] == 403,
+      "VENDEDOR no puede modificar el registro de trabajos de servicios")
 
 previo = copy.deepcopy(con_venta)
 editado = copy.deepcopy(previo)

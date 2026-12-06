@@ -170,6 +170,8 @@ const state = {
     { id: "p1", name: "PANEL SOLAR 500W", category: "Solar / Energía", stockInicial: 15, stockActual: 15, stocks: { w1: 12, w2: 3 }, stocksInicial: { w1: 15, w2: 0 }, precioVentaUsd: 100, precioVenta2Usd: 0, precioCostoUsd: 60, comisionCup: 5, minStock: 1, observaciones: "", barcode: "7501234567890", deletedAt: null, createdAt: 1 },
     { id: "p2", name: "NEVERA 11 PIES", category: "Refrigeración", stockInicial: 4, stockActual: 3, stocks: { w1: 3, w2: 0 }, stocksInicial: { w1: 4, w2: 0 }, precioVentaUsd: 900, precioVenta2Usd: 0, precioCostoUsd: 700, comisionCup: 20, minStock: 1, observaciones: "", deletedAt: null, createdAt: 2 },
   ],
+  services: [],
+  serviceJobs: [],
   movements: [
     { id: "m1", date: "2026-09-20", productId: "p1", productName: "PANEL SOLAR 500W", type: "VENTA", quantity: 1, unitPriceUsd: 100, importeUsd: 100, center: "TIENDA", comisionCup: 5, warehouseId: "w1", stockInicial: 13, stockFinal: 12, deletedAt: null, createdAt: 3 },
   ],
@@ -599,6 +601,58 @@ test("Inventario muestra el almacén en uso y el botón de importar", () => {
   assert.match(html, /PANEL SOLAR 500W/);
   assert.match(html, /sticky-data-wrap inventory-table-scroll/);
   assert.match(html, /data-act="print"/);
+});
+
+test("Servicios informáticos: explorar y agregar sin mezclar servicios con stock", () => {
+  const originalServices = store.state.services;
+  const originalServiceJobs = store.state.serviceJobs;
+  const originalRole = store.state.session.role;
+  const stock = store.state.products[0].stockActual;
+  try {
+    store.state.services = [];
+    const html = go("inventory");
+    assert.match(html, /＋ Nuevo servicio/);
+    assert.match(html, /Ver \d+ ideas de servicios y agregarlas al catálogo/);
+    assert.match(html, /Revisión y diagnóstico/);
+    assert.match(html, /Arquitectura y puesta en marcha/);
+    assert.match(html, /cracks, activadores no autorizados ni elusión de licencias/);
+    assert.match(html, /data-service-add="revision-puesto"/);
+    assert.match(html, /id="savedServiceSearch"/);
+    assert.match(html, /id="serviceStatusFilter"/);
+
+    const template = { name: "Revisión inicial de computadora o portátil", category: "Revisión y diagnóstico", description: "Inspección de equipo" };
+    const created = store.saveService({ ...template, status: "DRAFT", currency: "USD", price: null });
+    assert.equal(created.error, undefined);
+    assert.equal(store.state.services[0].name, "Revisión inicial de computadora o portátil");
+    assert.equal(store.state.services[0].status, "DRAFT");
+    assert.equal(store.state.products[0].stockActual, stock, "guardar servicios no altera existencias de productos");
+    assert.match(store.saveService({ name: store.state.services[0].name, category: store.state.services[0].category }).error, /Ya existe/);
+    // Regresión del sink de precio: el atributo del modal debe escaparse.
+    assert.ok(readFileSync(join(root, "web/js/app.js"), "utf8").includes('value="${esc(source.price ?? "")}"'));
+    const job = store.saveServiceJob({ serviceId: created.id, customerId: "c1", hours: 2.5,
+      deliverables: "Equipo configurado y prueba de aceptación", quoteAmount: 150, currency: "USD", status: "PLANNED" });
+    assert.equal(job.error, undefined);
+    const jobHtml = go("inventory");
+    assert.match(jobHtml, /María Pérez/);
+    assert.match(jobHtml, /Imprimir cotización/);
+    assert.match(jobHtml, /data-service-status="DRAFT"/);
+    const serviceUi = readFileSync(join(root, "web/js/app.js"), "utf8");
+    assert.match(serviceUi, /function serviceJobModal\(/);
+    assert.match(serviceUi, /function printServiceQuote\(/);
+    assert.match(serviceUi, /no es factura fiscal/i);
+    assert.equal(store.deleteServiceJob(job.id).ok, true);
+    assert.equal(store.deleteService(created.id).ok, true);
+    assert.ok(store.state.services[0].deletedAt, "archivar conserva el registro con marca de borrado lógico");
+
+    store.state.session.role = "VENDEDOR";
+    assert.doesNotMatch(go("inventory"), /＋ Nuevo servicio|data-service-add=/, "los roles sin permiso no reciben controles de edición");
+    assert.match(store.saveService({ name: "Servicio bloqueado", category: "Otro" }).error, /no puede administrar/);
+  } finally {
+    store.state.services = originalServices;
+    store.state.serviceJobs = originalServiceJobs;
+    store.state.session.role = originalRole;
+    go("inventory");
+  }
 });
 
 test("Catálogo completo: no muestra productos eliminados y el stock cero es neutral", () => {
