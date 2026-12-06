@@ -36,6 +36,10 @@
   5) Opciones útiles: «Abrir la Web al iniciar los servicios», «Reiniciar
      automáticamente si un servicio se cae» (máximo 3 intentos seguidos) y
      «Al salir, detener los servicios».
+  6) Apariencia: selecciona una de las paletas Nebula, Quantum, Aurora,
+     Obsidian o Crystal y el modo Automático, Claro u Oscuro. La selección se
+     conserva en data\panel-control-apariencia.json; el alto contraste de Windows
+     siempre tiene prioridad.
 
 .PARAMETER Puerto
   Puerto del servidor principal (Web + API). Por defecto 8443.
@@ -1053,29 +1057,95 @@ $script:contexto     = $null
 $script:reiniciosTrabajador = 0
 $script:avisoBandejaMostrado = $false
 
-$script:colores = @{
-    Fondo      = [System.Drawing.Color]::FromArgb(8, 15, 32)
-    Encabezado = [System.Drawing.Color]::FromArgb(12, 23, 46)
-    Texto      = [System.Drawing.Color]::FromArgb(235, 241, 255)
-    TextoSuave = [System.Drawing.Color]::FromArgb(164, 184, 213)
-    Tarjeta    = [System.Drawing.Color]::FromArgb(17, 30, 51)
-    Verde      = [System.Drawing.Color]::FromArgb(123, 234, 194)
-    VerdeFondo = [System.Drawing.Color]::FromArgb(15, 57, 49)
-    Ambar      = [System.Drawing.Color]::FromArgb(255, 213, 128)
-    AmbarFondo = [System.Drawing.Color]::FromArgb(63, 46, 18)
-    Rojo       = [System.Drawing.Color]::FromArgb(255, 173, 181)
-    RojoFondo  = [System.Drawing.Color]::FromArgb(66, 27, 40)
-    Azul       = [System.Drawing.Color]::FromArgb(143, 220, 255)
-    AzulFondo  = [System.Drawing.Color]::FromArgb(22, 52, 78)
-    Gris       = [System.Drawing.Color]::FromArgb(184, 199, 224)
-    GrisFondo  = [System.Drawing.Color]::FromArgb(31, 44, 66)
+$script:archivoApariencia = Join-Path $script:carpetaDatos 'panel-control-apariencia.json'
+$script:altoContraste = [bool][System.Windows.Forms.SystemInformation]::HighContrast
+$script:apariencia = @{ Paleta = 'nebula'; Modo = 'system' }
+try {
+    if (Test-Path -LiteralPath $script:archivoApariencia) {
+        $guardada = Get-Content -LiteralPath $script:archivoApariencia -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        if ([string]$guardada.Paleta -in @('nebula','quantum','aurora','obsidian','crystal')) { $script:apariencia.Paleta = [string]$guardada.Paleta }
+        if ([string]$guardada.Modo -in @('system','light','dark')) { $script:apariencia.Modo = [string]$guardada.Modo }
+    }
+} catch { Escribir-Registro "No se pudo leer la apariencia guardada; se usarán los valores predeterminados. $($_.Exception.Message)" -Tipo 'Aviso' }
+
+function Get-ModoAparienciaResuelto {
+    if ($script:altoContraste) { return 'system' }
+    if ($script:apariencia.Modo -eq 'light') { return 'light' }
+    if ($script:apariencia.Modo -eq 'dark') { return 'dark' }
+    try {
+        $personalizar = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name AppsUseLightTheme -ErrorAction Stop
+        if ([int]$personalizar.AppsUseLightTheme -eq 0) { return 'dark' }
+        return 'light'
+    } catch { return 'dark' }
 }
 
-# Respetar el modo de alto contraste de Windows, también en indicadores de estado.
-if ([System.Windows.Forms.SystemInformation]::HighContrast) {
-    foreach ($name in @('Fondo','Encabezado','Tarjeta','VerdeFondo','AmbarFondo','RojoFondo','AzulFondo','GrisFondo')) { $script:colores[$name] = [System.Drawing.SystemColors]::Window }
-    foreach ($name in @('Texto','TextoSuave','Verde','Ambar','Rojo','Azul','Gris')) { $script:colores[$name] = [System.Drawing.SystemColors]::WindowText }
+function ConvertTo-PanelColor {
+    param([string]$Hex)
+    $valor = $Hex.TrimStart('#')
+    return [System.Drawing.Color]::FromArgb(
+        [Convert]::ToInt32($valor.Substring(0, 2), 16),
+        [Convert]::ToInt32($valor.Substring(2, 2), 16),
+        [Convert]::ToInt32($valor.Substring(4, 2), 16)
+    )
 }
+
+function Get-ColoresApariencia {
+    $perfiles = @{
+        nebula = @{ FondoClaro='#F4F6FF'; FondoOscuro='#070A1A'; HeaderClaro='#5145CD'; HeaderOscuro='#171D3B'; TarjetaOscuro='#0E1330'; AcentoClaro='#574BE0'; AcentoOscuro='#A5A0FF'; AcentoFondoClaro='#E7E5FF'; AcentoFondoOscuro='#272254' }
+        quantum = @{ FondoClaro='#F1FBFF'; FondoOscuro='#04121F'; HeaderClaro='#08748A'; HeaderOscuro='#062738'; TarjetaOscuro='#0A1C2B'; AcentoClaro='#0E7490'; AcentoOscuro='#22D3EE'; AcentoFondoClaro='#CFFAFE'; AcentoFondoOscuro='#123846' }
+        aurora = @{ FondoClaro='#F4FFF9'; FondoOscuro='#07160F'; HeaderClaro='#0D766B'; HeaderOscuro='#102D27'; TarjetaOscuro='#0E211B'; AcentoClaro='#0F766E'; AcentoOscuro='#5EEAD4'; AcentoFondoClaro='#CCFBF1'; AcentoFondoOscuro='#103C35' }
+        obsidian = @{ FondoClaro='#FAF7F1'; FondoOscuro='#0D0D10'; HeaderClaro='#80530D'; HeaderOscuro='#292116'; TarjetaOscuro='#1B1915'; AcentoClaro='#A16207'; AcentoOscuro='#FBBF24'; AcentoFondoClaro='#FEF3C7'; AcentoFondoOscuro='#3F3218' }
+        crystal = @{ FondoClaro='#F3F7FF'; FondoOscuro='#0B1220'; HeaderClaro='#2563EB'; HeaderOscuro='#152C51'; TarjetaOscuro='#111D32'; AcentoClaro='#1D4ED8'; AcentoOscuro='#60A5FA'; AcentoFondoClaro='#DBEAFE'; AcentoFondoOscuro='#1B3152' }
+    }
+    $paleta = [string]$script:apariencia.Paleta
+    if (-not $perfiles.ContainsKey($paleta)) { $paleta = 'nebula' }
+    $perfil = $perfiles[$paleta]
+    $modo = Get-ModoAparienciaResuelto
+    $oscuro = $modo -eq 'dark'
+    if ($script:altoContraste) {
+        $c = @{
+            Fondo=[System.Drawing.SystemColors]::Window; Encabezado=[System.Drawing.SystemColors]::Window; EncabezadoTexto=[System.Drawing.SystemColors]::WindowText
+            Texto=[System.Drawing.SystemColors]::WindowText; TextoSuave=[System.Drawing.SystemColors]::WindowText; Tarjeta=[System.Drawing.SystemColors]::Window
+            Verde=[System.Drawing.SystemColors]::WindowText; VerdeFondo=[System.Drawing.SystemColors]::Window; Ambar=[System.Drawing.SystemColors]::WindowText; AmbarFondo=[System.Drawing.SystemColors]::Window
+            Rojo=[System.Drawing.SystemColors]::WindowText; RojoFondo=[System.Drawing.SystemColors]::Window; Azul=[System.Drawing.SystemColors]::WindowText; AzulFondo=[System.Drawing.SystemColors]::Window
+            Gris=[System.Drawing.SystemColors]::WindowText; GrisFondo=[System.Drawing.SystemColors]::Window
+        }
+        return $c
+    }
+    $fondo = if ($oscuro) { $perfil.FondoOscuro } else { $perfil.FondoClaro }
+    $encabezado = if ($oscuro) { $perfil.HeaderOscuro } else { $perfil.HeaderClaro }
+    $tarjeta = if ($oscuro) { $perfil.TarjetaOscuro } else { '#FFFFFF' }
+    $acento = if ($oscuro) { $perfil.AcentoOscuro } else { $perfil.AcentoClaro }
+    $acentoFondo = if ($oscuro) { $perfil.AcentoFondoOscuro } else { $perfil.AcentoFondoClaro }
+    $texto = if ($oscuro) { '#EBF1FF' } else { '#172033' }
+    $suave = if ($oscuro) { '#A4B8D5' } else { '#53627A' }
+    $c = @{
+        Fondo=(ConvertTo-PanelColor $fondo); Encabezado=(ConvertTo-PanelColor $encabezado); EncabezadoTexto=(ConvertTo-PanelColor '#FFFFFF')
+        Texto=(ConvertTo-PanelColor $texto); TextoSuave=(ConvertTo-PanelColor $suave); Tarjeta=(ConvertTo-PanelColor $tarjeta)
+        Verde=(ConvertTo-PanelColor $(if ($oscuro) {'#7BEAC2'} else {'#047857'})); VerdeFondo=(ConvertTo-PanelColor $(if ($oscuro) {'#0F3931'} else {'#DCFCE7'}))
+        Ambar=(ConvertTo-PanelColor $(if ($oscuro) {'#FFD580'} else {'#92400E'})); AmbarFondo=(ConvertTo-PanelColor $(if ($oscuro) {'#3F2E12'} else {'#FEF3C7'}))
+        Rojo=(ConvertTo-PanelColor $(if ($oscuro) {'#FFADB5'} else {'#B4233D'})); RojoFondo=(ConvertTo-PanelColor $(if ($oscuro) {'#421B28'} else {'#FEE2E2'}))
+        Azul=(ConvertTo-PanelColor $acento); AzulFondo=(ConvertTo-PanelColor $acentoFondo)
+        Gris=(ConvertTo-PanelColor $(if ($oscuro) {'#B8C7E0'} else {'#475569'})); GrisFondo=(ConvertTo-PanelColor $(if ($oscuro) {'#1F2C42'} else {'#E2E8F0'}))
+    }
+    return $c
+}
+
+function Guardar-AparienciaPanel {
+    try {
+        if (-not (Test-Path -LiteralPath $script:carpetaDatos)) { [void](New-Item -ItemType Directory -Path $script:carpetaDatos -Force) }
+        $json = $script:apariencia | ConvertTo-Json -Depth 3
+        Set-Content -LiteralPath $script:archivoApariencia -Value $json -Encoding UTF8 -ErrorAction Stop
+        return $true
+    } catch {
+        Escribir-Registro "No se pudo guardar la apariencia del panel: $($_.Exception.Message)" -Tipo 'Error'
+        return $false
+    }
+}
+
+$script:colores = Get-ColoresApariencia
+$script:modoAparienciaAplicado = Get-ModoAparienciaResuelto
+$script:proximaRevisionApariencia = (Get-Date).AddSeconds(3)
 
 # -------------------------------- servicios ---------------------------------
 function New-Servicio {
@@ -1507,6 +1577,7 @@ function New-TarjetaServicio {
     $tarjeta.Size = New-Object System.Drawing.Size -ArgumentList 808, 120
     $tarjeta.BackColor = $script:colores.Tarjeta
     $tarjeta.BorderStyle = 'FixedSingle'
+    $tarjeta.Tag = 'tarjeta'
     $tarjeta.Anchor = 'Top,Left,Right'
 
     $nombre = New-Object System.Windows.Forms.Label
@@ -1580,6 +1651,7 @@ function New-VentanaPanel {
     $form.Font = New-Object System.Drawing.Font -ArgumentList 'Segoe UI', 9
     $form.BackColor = $script:colores.Fondo
     $form.ForeColor = $script:colores.Texto
+    $form.Tag = 'fondo'
     $form.Icon = $script:icono
 
     # El tamaño final se fija ANTES de añadir los controles: los anclados abajo
@@ -1599,19 +1671,21 @@ function New-VentanaPanel {
     $cabecera.Size = New-Object System.Drawing.Size -ArgumentList 840, 100
     $cabecera.BackColor = $script:colores.Encabezado
     $cabecera.Anchor = 'Top,Left,Right'
+    $cabecera.Tag = 'encabezado'
 
     $titulo = New-Object System.Windows.Forms.Label
     $titulo.Text = 'NovaGest  ·  Centro de control'
     $titulo.Font = New-Object System.Drawing.Font -ArgumentList 'Segoe UI', 14, ([System.Drawing.FontStyle]::Bold)
-    $titulo.ForeColor = $script:colores.Texto
+    $titulo.ForeColor = $script:colores.EncabezadoTexto
     $titulo.AutoSize = $true
     $titulo.Location = New-Object System.Drawing.Point -ArgumentList 18, 10
 
     $script:lblCabecera = New-Object System.Windows.Forms.Label
     $script:lblCabecera.Text = 'Estado: comprobando…'
     $script:lblCabecera.Font = New-Object System.Drawing.Font -ArgumentList 'Segoe UI', 10, ([System.Drawing.FontStyle]::Bold)
-    $script:lblCabecera.ForeColor = [System.Drawing.Color]::FromArgb(203, 213, 225)
+    $script:lblCabecera.ForeColor = $script:colores.EncabezadoTexto
     $script:lblCabecera.AutoSize = $true
+    $script:lblCabecera.MaximumSize = New-Object System.Drawing.Size -ArgumentList 420, 24
     $script:lblCabecera.Location = New-Object System.Drawing.Point -ArgumentList 20, 46
 
     $subtitulo = New-Object System.Windows.Forms.Label
@@ -1620,9 +1694,63 @@ function New-VentanaPanel {
     $subtitulo.AutoSize = $true
     $subtitulo.Location = New-Object System.Drawing.Point -ArgumentList 20, 74
 
+    $lblApariencia = New-Object System.Windows.Forms.Label
+    $lblApariencia.Text = 'APARIENCIA'
+    $lblApariencia.Font = New-Object System.Drawing.Font -ArgumentList 'Segoe UI', 8, ([System.Drawing.FontStyle]::Bold)
+    $lblApariencia.ForeColor = $script:colores.EncabezadoTexto
+    $lblApariencia.AutoSize = $true
+    $lblApariencia.Location = New-Object System.Drawing.Point -ArgumentList 474, 9
+
+    $lblPaleta = New-Object System.Windows.Forms.Label
+    $lblPaleta.Text = 'Paleta'
+    $lblPaleta.ForeColor = $script:colores.EncabezadoTexto
+    $lblPaleta.AutoSize = $true
+    $lblPaleta.Location = New-Object System.Drawing.Point -ArgumentList 474, 42
+    $script:cmbPaleta = New-Object System.Windows.Forms.ComboBox
+    $script:cmbPaleta.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+    $script:cmbPaleta.Location = New-Object System.Drawing.Point -ArgumentList 520, 38
+    $script:cmbPaleta.Size = New-Object System.Drawing.Size -ArgumentList 124, 25
+    $script:cmbPaleta.AccessibleName = 'Paleta de apariencia'
+    $script:opcionesPaleta = @(
+        @{ Valor = 'nebula'; Texto = 'Nebula' }, @{ Valor = 'quantum'; Texto = 'Quantum' },
+        @{ Valor = 'aurora'; Texto = 'Aurora' }, @{ Valor = 'obsidian'; Texto = 'Obsidian' },
+        @{ Valor = 'crystal'; Texto = 'Crystal' }
+    )
+    foreach ($opcion in $script:opcionesPaleta) { [void]$script:cmbPaleta.Items.Add($opcion.Texto) }
+    $script:cmbPaleta.SelectedIndex = [array]::IndexOf([string[]]@($script:opcionesPaleta | ForEach-Object { $_.Valor }), [string]$script:apariencia.Paleta)
+    if ($script:cmbPaleta.SelectedIndex -lt 0) { $script:cmbPaleta.SelectedIndex = 0 }
+
+    $lblModo = New-Object System.Windows.Forms.Label
+    $lblModo.Text = 'Modo'
+    $lblModo.ForeColor = $script:colores.EncabezadoTexto
+    $lblModo.AutoSize = $true
+    $lblModo.Location = New-Object System.Drawing.Point -ArgumentList 650, 42
+    $script:cmbModo = New-Object System.Windows.Forms.ComboBox
+    $script:cmbModo.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+    $script:cmbModo.Location = New-Object System.Drawing.Point -ArgumentList 692, 38
+    $script:cmbModo.Size = New-Object System.Drawing.Size -ArgumentList 132, 25
+    $script:cmbModo.AccessibleName = 'Modo de apariencia'
+    $script:opcionesModo = @(
+        @{ Valor = 'system'; Texto = 'Automático' }, @{ Valor = 'light'; Texto = 'Claro' }, @{ Valor = 'dark'; Texto = 'Oscuro' }
+    )
+    foreach ($opcion in $script:opcionesModo) { [void]$script:cmbModo.Items.Add($opcion.Texto) }
+    $script:cmbModo.SelectedIndex = [array]::IndexOf([string[]]@($script:opcionesModo | ForEach-Object { $_.Valor }), [string]$script:apariencia.Modo)
+    if ($script:cmbModo.SelectedIndex -lt 0) { $script:cmbModo.SelectedIndex = 0 }
+    if ($script:altoContraste) {
+        $script:cmbPaleta.Enabled = $false
+        $script:cmbModo.Enabled = $false
+        $script:cmbPaleta.AccessibleDescription = 'Desactivado mientras Windows utiliza alto contraste.'
+        $script:cmbModo.AccessibleDescription = 'Desactivado mientras Windows utiliza alto contraste.'
+    }
+
     $cabecera.Controls.Add($titulo)
     $cabecera.Controls.Add($script:lblCabecera)
     $cabecera.Controls.Add($subtitulo)
+    $cabecera.Controls.Add($lblApariencia)
+    $cabecera.Controls.Add($lblPaleta)
+    $cabecera.Controls.Add($script:cmbPaleta)
+    $cabecera.Controls.Add($lblModo)
+    $cabecera.Controls.Add($script:cmbModo)
     $form.Controls.Add($cabecera)
 
     # --------------------------------- servicios ---------------------------------
@@ -1713,7 +1841,7 @@ function New-VentanaPanel {
     $barra = New-Object System.Windows.Forms.StatusStrip
     $barra.SizingGrip = $false
     $barra.BackColor = $script:colores.Encabezado
-    $barra.ForeColor = $script:colores.Texto
+    $barra.ForeColor = $script:colores.EncabezadoTexto
     $script:lblBarraEstado = New-Object System.Windows.Forms.ToolStripStatusLabel
     $script:lblBarraEstado.Text = 'Estado: comprobando…'
     $script:lblBarraUrls = New-Object System.Windows.Forms.ToolStripStatusLabel
@@ -1732,6 +1860,93 @@ function New-VentanaPanel {
     } catch { }
 
     return $form
+}
+
+function Set-ColoresControl {
+    param([System.Windows.Forms.Control]$Control)
+    if ($Control -is [System.Windows.Forms.Form]) {
+        $Control.BackColor = $script:colores.Fondo
+        $Control.ForeColor = $script:colores.Texto
+    } elseif ($Control -is [System.Windows.Forms.Panel]) {
+        if ($Control.Tag -eq 'encabezado') {
+            $Control.BackColor = $script:colores.Encabezado
+        } else {
+            $Control.BackColor = $script:colores.Tarjeta
+        }
+    } elseif ($Control -is [System.Windows.Forms.Button]) {
+        $Control.BackColor = $script:colores.Tarjeta
+        $Control.ForeColor = $script:colores.Texto
+        if ($Control.Text -match 'Iniciar|Abrir') {
+            $Control.BackColor = $script:colores.AzulFondo
+            $Control.ForeColor = $script:colores.Azul
+        } elseif ($Control.Text -match 'Detener|Salir') {
+            $Control.BackColor = $script:colores.RojoFondo
+            $Control.ForeColor = $script:colores.Rojo
+        } elseif ($Control.Text -match 'Reiniciar') {
+            $Control.BackColor = $script:colores.AmbarFondo
+            $Control.ForeColor = $script:colores.Ambar
+        }
+        $Control.FlatAppearance.BorderColor = $script:colores.Gris
+    } elseif ($Control -is [System.Windows.Forms.TextBox]) {
+        $Control.BackColor = $script:colores.Tarjeta
+        $Control.ForeColor = $script:colores.Texto
+    } elseif ($Control -is [System.Windows.Forms.ComboBox]) {
+        $Control.BackColor = $script:colores.Tarjeta
+        $Control.ForeColor = $script:colores.Texto
+    } elseif ($Control -is [System.Windows.Forms.CheckBox]) {
+        $Control.BackColor = $script:colores.Fondo
+        $Control.ForeColor = $script:colores.Texto
+    } elseif ($Control -is [System.Windows.Forms.Label]) {
+        if ($Control.Parent -and $Control.Parent.Tag -eq 'encabezado') {
+            $Control.ForeColor = $script:colores.EncabezadoTexto
+        } else {
+            $Control.ForeColor = $script:colores.Texto
+        }
+    } elseif ($Control -is [System.Windows.Forms.StatusStrip]) {
+        $Control.BackColor = $script:colores.Encabezado
+        $Control.ForeColor = $script:colores.EncabezadoTexto
+        foreach ($item in $Control.Items) { $item.ForeColor = $script:colores.EncabezadoTexto }
+    }
+    foreach ($hijo in $Control.Controls) { Set-ColoresControl -Control $hijo }
+}
+
+function Aplicar-AparienciaPanel {
+    if (-not $script:form) { return }
+    $script:colores = Get-ColoresApariencia
+    $script:modoAparienciaAplicado = Get-ModoAparienciaResuelto
+    $script:proximaRevisionApariencia = (Get-Date).AddSeconds(3)
+    Set-ColoresControl -Control $script:form
+    foreach ($srv in $script:servicios) {
+        if ($srv.Ui) {
+            $script:previoUi.Remove("$($srv.Id)|fondo")
+            $script:previoUi.Remove("$($srv.Id)|texto")
+        }
+    }
+    $script:previoUi.Remove('cabecera.color')
+    Actualizar-Vista
+}
+
+function Guardar-AplicarApariencia {
+    param([string]$Paleta, [string]$Modo)
+    if ($Paleta -in @('nebula','quantum','aurora','obsidian','crystal')) { $script:apariencia.Paleta = $Paleta }
+    if ($Modo -in @('system','light','dark')) { $script:apariencia.Modo = $Modo }
+    [void](Guardar-AparienciaPanel)
+    Aplicar-AparienciaPanel
+}
+
+function Revisar-AparienciaSistema {
+    if ((Get-Date) -lt $script:proximaRevisionApariencia) { return }
+    $script:proximaRevisionApariencia = (Get-Date).AddSeconds(3)
+    $altoContrasteActual = [bool][System.Windows.Forms.SystemInformation]::HighContrast
+    $cambio = $altoContrasteActual -ne $script:altoContraste
+    if ($cambio) {
+        $script:altoContraste = $altoContrasteActual
+        if ($script:cmbPaleta) { $script:cmbPaleta.Enabled = -not $altoContrasteActual }
+        if ($script:cmbModo) { $script:cmbModo.Enabled = -not $altoContrasteActual }
+    }
+    $modoActual = Get-ModoAparienciaResuelto
+    if ($modoActual -ne $script:modoAparienciaAplicado) { $cambio = $true }
+    if ($cambio) { Aplicar-AparienciaPanel }
 }
 
 function Mostrar-RegistroServicio {
@@ -2104,6 +2319,19 @@ if ($script:ipsLocales.Count -gt 0) {
 })
 
 $script:form = New-VentanaPanel
+$script:cmbPaleta.Add_SelectedIndexChanged({
+    $indice = $script:cmbPaleta.SelectedIndex
+    if ($indice -ge 0 -and $indice -lt $script:opcionesPaleta.Count) {
+        Guardar-AplicarApariencia -Paleta $script:opcionesPaleta[$indice].Valor -Modo $script:apariencia.Modo
+    }
+})
+$script:cmbModo.Add_SelectedIndexChanged({
+    $indice = $script:cmbModo.SelectedIndex
+    if ($indice -ge 0 -and $indice -lt $script:opcionesModo.Count) {
+        Guardar-AplicarApariencia -Paleta $script:apariencia.Paleta -Modo $script:opcionesModo[$indice].Valor
+    }
+})
+Aplicar-AparienciaPanel
 
 # Ventana auxiliar invisible: consume el «primer ShowWindow» de Windows, que
 # hereda el modo oculto con que el lanzador abrió este proceso (-WindowStyle
@@ -2275,6 +2503,7 @@ $script:temporizador.Add_Tick({
     try {
         Leer-MensajesTrabajador
         Test-Trabajador
+        Revisar-AparienciaSistema
         Actualizar-Vista
         if ($script:esperaSalida) {
             $terminado = ([int]$script:compartido.UltimoTerminado -ge [int]$script:esperaSalida.Seq)
