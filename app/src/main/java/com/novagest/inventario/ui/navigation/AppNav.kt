@@ -275,12 +275,13 @@ fun AppShell(
                                                 Icon(Icons.Outlined.Check, "Elegida")
                                             }
                                         },
-                                        onClick = {
-                                            onPickPalette(opcion.id)
-                                            paletteMenu = false
-                                        }
+                                        onClick = { onPickPalette(opcion.id) }
                                     )
                                 }
+                                DropdownMenuItem(
+                                    text = { Text("✕ Cerrar selector") },
+                                    onClick = { paletteMenu = false }
+                                )
                             }
                         }
                     }
@@ -333,7 +334,11 @@ fun AppShell(
                     startDestination = Dest.Home.route,
                     modifier = Modifier.weight(1f)
                 ) {
-                    composable(Dest.Home.route) { HomeScreen(user) }
+                    composable(Dest.Home.route) {
+                        HomeScreen(user, palette, themeMode, onOpenFinance = {
+                            nav.navigate(Dest.Finance.route) { launchSingleTop = true }
+                        })
+                    }
                     composable(Dest.Inventory.route) { InventoryScreen(user) }
                     composable(Dest.Movements.route) { MovementsScreen(user) }
                     composable(Dest.Reports.route) { ReportsScreen(user) }

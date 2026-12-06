@@ -1,5 +1,9 @@
 package com.novagest.inventario.ui.finance
 
+import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,6 +32,7 @@ import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.PointOfSale
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -39,6 +44,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -46,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,12 +64,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.novagest.inventario.data.backup.TransfermovilImport
 import com.novagest.inventario.data.repository.CuadreRepository
 import com.novagest.inventario.data.repository.ExchangeRepository
 import com.novagest.inventario.data.repository.MovementRepository
@@ -83,8 +92,11 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import javax.inject.Inject
 import kotlin.math.abs
@@ -102,6 +114,15 @@ data class FinPaletteSpec(
     val rose: Color,
     val textPrimary: Color,
     val textSecondary: Color
+)
+
+data class BankReferenceLine(val title: String, val maskedAccount: String, val detail: String)
+
+data class BankReferencesSnapshot(
+    val ownAccounts: List<BankReferenceLine> = emptyList(),
+    val beneficiaries: List<BankReferenceLine> = emptyList(),
+    val feedback: String? = null,
+    val loading: Boolean = false
 )
 
 data class RemoteFinSnapshot(
@@ -129,6 +150,23 @@ data class RemoteFinSnapshot(
     val feedback: String? = null
 )
 
+private fun readBoundedTransferFile(context: Context, uri: Uri): ByteArray {
+    val stream = context.contentResolver.openInputStream(uri) ?: throw IllegalArgumentException("No se pudo abrir el archivo seleccionado.")
+    stream.use { input ->
+        val output = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            total += count
+            require(total <= 5 * 1024 * 1024) { "El archivo supera el límite de 5 MB." }
+            output.write(buffer, 0, count)
+        }
+        return output.toByteArray()
+    }
+}
+
 @HiltViewModel
 class FinanceViewModel @Inject constructor(
     movements: MovementRepository,
@@ -142,6 +180,92 @@ class FinanceViewModel @Inject constructor(
 
     private val _remote = MutableStateFlow(RemoteFinSnapshot())
     val remote: StateFlow<RemoteFinSnapshot> = _remote
+    private val _bankReferences = MutableStateFlow(BankReferencesSnapshot())
+    val bankReferences: StateFlow<BankReferencesSnapshot> = _bankReferences
+
+    fun bankDirectoryConnected(): Boolean = sync.isConnected()
+
+    fun refreshBankReferences(successMessage: String? = null) {
+        if (!sync.isConnected()) {
+            _bankReferences.value = BankReferencesSnapshot(feedback = "Conéctate al servidor NovaGest para importar o exportar datos.")
+            return
+        }
+        viewModelScope.launch {
+            _bankReferences.value = _bankReferences.value.copy(loading = true, feedback = null)
+            val response = sync.apiCall("/fin/bank-references")
+            if (!response.ok) {
+                _bankReferences.value = _bankReferences.value.copy(loading = false, feedback = response.error)
+                return@launch
+            }
+            fun lines(key: String, own: Boolean): List<BankReferenceLine> {
+                val array = response.body.optJSONArray(key) ?: JSONArray()
+                return (0 until array.length()).mapNotNull { i ->
+                    val row = array.optJSONObject(i) ?: return@mapNotNull null
+                    val account = row.optString("account_number")
+                    BankReferenceLine(
+                        title = row.optString(if (own) "alias" else "display_name").ifBlank { if (own) "Cuenta propia" else "Beneficiario" },
+                        maskedAccount = "•••• " + account.takeLast(4),
+                        detail = if (own) row.optString("currency").ifBlank { "Moneda no indicada" } else "Beneficiario"
+                    )
+                }
+            }
+            _bankReferences.value = BankReferencesSnapshot(
+                ownAccounts = lines("own_accounts", true),
+                beneficiaries = lines("beneficiaries", false),
+                feedback = successMessage,
+                loading = false
+            )
+        }
+    }
+
+    fun importTransfermovil(data: TransfermovilImport) {
+        if (!sync.isConnected()) {
+            _bankReferences.value = _bankReferences.value.copy(feedback = "Conéctate al servidor NovaGest para guardar la importación.")
+            return
+        }
+        viewModelScope.launch {
+            _bankReferences.value = _bankReferences.value.copy(loading = true, feedback = null)
+            val response = sync.apiCall("/fin/bank-references/import", "POST", data.toJson())
+            if (!response.ok) {
+                _bankReferences.value = _bankReferences.value.copy(loading = false, feedback = response.error)
+                return@launch
+            }
+            val inserted = response.body.optJSONObject("inserted") ?: JSONObject()
+            val duplicates = response.body.optJSONObject("duplicates") ?: JSONObject()
+            val newCount = inserted.optInt("own_card") + inserted.optInt("beneficiary")
+            val duplicateCount = duplicates.optInt("own_card") + duplicates.optInt("beneficiary")
+            refreshBankReferences("Importación: $newCount nuevo(s), $duplicateCount duplicado(s), ${response.body.optInt("unreadable")} fila(s) ilegible(s).")
+        }
+    }
+
+    suspend fun exportBankReferences(): String? {
+        if (!sync.isConnected()) {
+            _bankReferences.value = _bankReferences.value.copy(feedback = "Conéctate al servidor NovaGest para exportar.")
+            return null
+        }
+        val response = sync.apiCall("/fin/bank-references")
+        if (!response.ok) {
+            _bankReferences.value = _bankReferences.value.copy(feedback = response.error)
+            return null
+        }
+        val ownIn = response.body.optJSONArray("own_accounts") ?: JSONArray()
+        val beneficiariesIn = response.body.optJSONArray("beneficiaries") ?: JSONArray()
+        val own = JSONArray()
+        for (i in 0 until ownIn.length()) {
+            val row = ownIn.optJSONObject(i) ?: continue
+            own.put(JSONObject().put("alias", row.optString("alias")).put("account_number", row.optString("account_number"))
+                .put("currency", row.optString("currency")).put("branch", row.optString("branch"))
+                .put("notification_mobile", row.optString("notification_mobile")))
+        }
+        val beneficiaries = JSONArray()
+        for (i in 0 until beneficiariesIn.length()) {
+            val row = beneficiariesIn.optJSONObject(i) ?: continue
+            beneficiaries.put(JSONObject().put("display_name", row.optString("display_name"))
+                .put("account_number", row.optString("account_number")).put("mobile", row.optString("mobile")))
+        }
+        return JSONObject().put("schema", "novagest.transfermovil-import.v1").put("source", "NovaGest")
+            .put("own_accounts", own).put("beneficiaries", beneficiaries).toString(2)
+    }
 
     fun refreshRemoteDossier() {
         if (!sync.isConnected()) return
@@ -223,8 +347,12 @@ fun FinanceScreen(user: UserAccount, paletteId: String, vm: FinanceViewModel = h
     val rates by vm.rates.collectAsState()
     val cuadres by vm.cuadres.collectAsState()
     val remote by vm.remote.collectAsState()
+    val bank by vm.bankReferences.collectAsState()
 
-    LaunchedEffect(Unit) { vm.refreshRemoteDossier() }
+    LaunchedEffect(Unit) {
+        vm.refreshRemoteDossier()
+        if (RolePermissions.can(user.role, Permission.FINANCE_EDIT)) vm.refreshBankReferences()
+    }
 
     val canFinanceEdit = RolePermissions.can(user.role, Permission.FINANCE_EDIT)
     val canRateEdit = RolePermissions.can(user.role, Permission.EXCHANGE_EDIT)
@@ -243,6 +371,38 @@ fun FinanceScreen(user: UserAccount, paletteId: String, vm: FinanceViewModel = h
         textSecondary = colors.onSurfaceVariant
     )
     var activeTab by remember { mutableStateOf("cockpit") }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var transferPreview by remember { mutableStateOf<TransfermovilImport?>(null) }
+    var transferError by remember { mutableStateOf<String?>(null) }
+    var showExportWarning by remember { mutableStateOf(false) }
+    var pendingExport by remember { mutableStateOf<String?>(null) }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                transferPreview = withContext(Dispatchers.IO) {
+                    TransfermovilImport.parse(readBoundedTransferFile(context, uri))
+                }
+                transferError = null
+            } catch (error: Exception) {
+                transferError = error.message?.take(180) ?: "No se pudo leer el respaldo."
+                transferPreview = null
+            }
+        }
+    }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val payload = pendingExport
+        pendingExport = null
+        if (uri != null && payload != null) scope.launch {
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                    ?: throw IllegalStateException("No se pudo crear el archivo de exportación.")
+                transferError = "JSON exportado. Contiene números bancarios completos; guárdalo en privado."
+            } catch (error: Exception) {
+                transferError = error.message?.take(180) ?: "No se pudo escribir el archivo."
+            }
+        }
+    }
 
     // Cálculos locales en tiempo real cuando está sin conexión
     val ventasLocales = movs.filter { it.type == MovementType.VENTA }
@@ -269,6 +429,50 @@ fun FinanceScreen(user: UserAccount, paletteId: String, vm: FinanceViewModel = h
     var smartChannel by remember { mutableStateOf("banco") }
     var smartAmount by remember { mutableStateOf("") }
     var smartDesc by remember { mutableStateOf("") }
+
+    if (showExportWarning) {
+        AlertDialog(
+            onDismissRequest = { showExportWarning = false },
+            title = { Text("Exportar datos financieros") },
+            text = { Text("El archivo incluirá números completos de cuentas y beneficiarios. Se guardará donde elijas; mantenlo privado y no lo envíes a terceros. ¿Continuar?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showExportWarning = false
+                    scope.launch {
+                        val payload = vm.exportBankReferences()
+                        if (payload != null) {
+                            pendingExport = payload
+                            exportLauncher.launch("novagest-transfermovil-export.json")
+                        }
+                    }
+                }) { Text("Continuar") }
+            },
+            dismissButton = { TextButton(onClick = { showExportWarning = false }) { Text("Cancelar") } }
+        )
+    }
+
+    transferPreview?.let { data ->
+        AlertDialog(
+            onDismissRequest = { transferPreview = null },
+            title = { Text("Revisar importación Transfermóvil") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("${data.ownAccounts.size} cuenta(s) propia(s) · ${data.beneficiaries.size} beneficiario(s) · ${data.unreadable} fila(s) ilegible(s).")
+                    Text("No se muestran números completos en la vista previa. Solo se guardarán los campos admitidos; SMS, PIN, OTP y otros secretos se descartan.")
+                    data.ownAccounts.take(3).forEach { Text("Cuenta: ${it.alias.ifBlank { "Cuenta propia" }} · •••• ${it.accountNumber.takeLast(4)} · ${it.currency}") }
+                    data.beneficiaries.take(3).forEach { Text("Beneficiario: ${it.displayName.ifBlank { "Sin nombre" }} · •••• ${it.accountNumber.takeLast(4)}") }
+                    if (data.ownAccounts.size + data.beneficiaries.size > 6) Text("Vista previa limitada; se procesarán todos los registros válidos.")
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !bank.loading, onClick = {
+                    transferPreview = null
+                    vm.importTransfermovil(data)
+                }) { Text("Confirmar importación") }
+            },
+            dismissButton = { TextButton(onClick = { transferPreview = null }) { Text("Cancelar") } }
+        )
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -349,6 +553,34 @@ fun FinanceScreen(user: UserAccount, paletteId: String, vm: FinanceViewModel = h
                         onClick = { activeTab = id },
                         label = { Text(label) }
                     )
+                }
+            }
+        }
+
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = pal.surface)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("🏦 Cuentas Transfermóvil · Importar / Exportar", color = pal.textPrimary, fontWeight = FontWeight.Bold)
+                    if (canFinanceEdit) {
+                        Text("${bank.ownAccounts.size} cuenta(s) propia(s) · ${bank.beneficiaries.size} beneficiario(s). Cifrado en servidor; la App solo muestra alias y últimos 4 dígitos.", color = pal.textSecondary, style = MaterialTheme.typography.bodySmall)
+                        Text("Se procesa localmente el archivo. No se importan SMS, PIN, OTP ni claves. La importación se combina sin sobrescribir duplicados.", color = pal.textSecondary, style = MaterialTheme.typography.bodySmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(enabled = vm.bankDirectoryConnected() && !bank.loading, onClick = { importLauncher.launch(arrayOf("*/*")) }) {
+                                Text("Importar .TRM / JSON")
+                            }
+                            OutlinedButton(enabled = vm.bankDirectoryConnected() && !bank.loading, onClick = { showExportWarning = true }) {
+                                Text("Exportar JSON")
+                            }
+                            if (bank.loading) Text("Procesando…", color = pal.textSecondary, modifier = Modifier.align(Alignment.CenterVertically))
+                        }
+                        if (!vm.bankDirectoryConnected()) Text("Conecta la App al servidor NovaGest para habilitar la importación y exportación.", color = pal.amber, style = MaterialTheme.typography.bodySmall)
+                        bank.feedback?.let { Text(it, color = if (bank.loading) pal.textSecondary else pal.cyan, style = MaterialTheme.typography.bodySmall) }
+                        if (transferError != null) Text(transferError!!, color = pal.amber, style = MaterialTheme.typography.bodySmall)
+                        bank.ownAccounts.forEach { Text("${it.title} · ${it.maskedAccount} · ${it.detail}", color = pal.textPrimary, style = MaterialTheme.typography.bodySmall) }
+                        bank.beneficiaries.forEach { Text("${it.title} · ${it.maskedAccount}", color = pal.textPrimary, style = MaterialTheme.typography.bodySmall) }
+                    } else {
+                        Text("Este módulo está disponible en Finanzas. Para importar o exportar, solicita el permiso de edición financiera al Administrador.", color = pal.textSecondary, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         }

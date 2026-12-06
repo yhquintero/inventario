@@ -486,6 +486,9 @@ test("el Panel muestra las tarjetas nuevas del Dashboard", () => {
   assert.match(html, /Mejor día de la semana/, "falta el mejor día de la semana");
   assert.match(html, /Mejor franja/, "falta la mejor franja horaria");
   assert.match(html, /Venta por vendedor \(30 días\)/, "falta el desglose por vendedor");
+  assert.match(html, /Cuentas Transfermóvil/, "falta el acceso directo al módulo de importación");
+  assert.match(html, /data-nav="finanzas"/, "el acceso debe llevar a Económico y financiero");
+  assert.match(html, /dashboard-appearance-chip/, "el Panel debe indicar paleta y modo activos");
 });
 
 test("el Panel muestra totales por categoría y por almacén", () => {

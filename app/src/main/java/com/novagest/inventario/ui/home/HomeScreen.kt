@@ -28,7 +28,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,12 +53,15 @@ import com.novagest.inventario.data.repository.CuadreRepository
 import com.novagest.inventario.data.repository.MovementRepository
 import com.novagest.inventario.data.repository.ProductRepository
 import com.novagest.inventario.domain.model.MovementType
+import com.novagest.inventario.domain.model.Permission
+import com.novagest.inventario.domain.model.RolePermissions
 import com.novagest.inventario.domain.model.UserAccount
 import com.novagest.inventario.domain.usecase.CuadreCalculator
 import com.novagest.inventario.ui.components.GradientLinearProgress
 import com.novagest.inventario.ui.components.KpiCard
 import com.novagest.inventario.ui.components.SalesLineChart
 import com.novagest.inventario.ui.components.ScrollToTopFab
+import com.novagest.inventario.ui.theme.NovaPalette
 import com.novagest.inventario.ui.components.SectionTitle
 import com.novagest.inventario.util.Dates
 import com.novagest.inventario.util.Money
@@ -108,7 +113,13 @@ class HomeViewModel @Inject constructor(
 }
 
 @Composable
-fun HomeScreen(user: UserAccount, vm: HomeViewModel = hiltViewModel()) {
+fun HomeScreen(
+    user: UserAccount,
+    paletteId: String = "nebula",
+    themeMode: String = "system",
+    onOpenFinance: () -> Unit = {},
+    vm: HomeViewModel = hiltViewModel()
+) {
     val products by vm.products.collectAsState()
     val low by vm.low.collectAsState()
     val movs by vm.movements.collectAsState()
@@ -169,7 +180,7 @@ fun HomeScreen(user: UserAccount, vm: HomeViewModel = hiltViewModel()) {
                 ) {
                     Column {
                         Text(
-                            "NOVAGEST · NEBULA",
+                            "NOVAGEST · ${NovaPalette.from(paletteId).icon} ${NovaPalette.from(paletteId).label}",
                             color = MaterialTheme.colorScheme.secondary,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold
@@ -178,10 +189,35 @@ fun HomeScreen(user: UserAccount, vm: HomeViewModel = hiltViewModel()) {
                         Text("$saludo, ${user.displayName.split(" ").first()}", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                         Text("Hoy es ${Dates.formatLong(today)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(4.dp))
-                        Text("Inventario · Venta · Caja · Análisis", color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            "Paleta ${NovaPalette.from(paletteId).label} · Modo ${when (themeMode) { "light" -> "Claro"; "dark" -> "Oscuro"; else -> "Automático" }}",
+                            color = MaterialTheme.colorScheme.tertiary,
+                            style = MaterialTheme.typography.labelLarge
+                        )
                     }
                 }
             }
+        if (RolePermissions.can(user.role, Permission.REPORTS_FINANCIAL)) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Text("🏦 Importador Transfermóvil", color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            "En Finanzas encontrarás «Cuentas Transfermóvil · Importar / Exportar». Requiere permiso de edición financiera y conexión al servidor.",
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Button(
+                            onClick = onOpenFinance,
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)
+                        ) { Text("Abrir Finanzas") }
+                    }
+                }
+            }
+        }
         item {
             OverviewKpis(ventas, unidades, valorInventario, products.size, todayMovs.size, low.size)
         }

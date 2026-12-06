@@ -180,7 +180,33 @@ def main() -> None:
     st_rev, rev = call("POST", f"/api/fin/asientos/{aid_to_rev}/reversar", {"motivo": "Ajuste de cierre"}, role="CONTADOR", ident=str(aid_to_rev))
     assert st_rev in (200, 201), rev
 
-    # 7. QR autenticado con ECDSA P-256 + verificación pública anti-phishing
+    # 7. Importación bancaria: solo roles FINANCE_EDIT; cifrado en reposo; merge idempotente.
+    intercambio = {
+        "schema": "novagest.transfermovil-import.v1",
+        "own_accounts": [{"type": "own_card", "alias": "Cuenta fixture", "account_number": "1234567890123456",
+                          "currency": "CUP", "branch": "01", "notification_mobile": "5551111"}],
+        "beneficiaries": [{"type": "beneficiary", "display_name": "Proveedor fixture",
+                            "account_number": "987654321098", "mobile": "5552222"}],
+        "unreadable": 0,
+    }
+    for role in ("AUDITOR", "SUPERVISOR", "VENDEDOR"):
+        denied, _ = call("GET", "/api/fin/bank-references", role=role)
+        assert denied == 403, (role, denied)
+    imported_status, imported = call("POST", "/api/fin/bank-references/import", intercambio, role="ECONOMICO")
+    assert imported_status == 200 and imported["inserted"] == {"own_card": 1, "beneficiary": 1}, imported
+    encrypted_rows = server.q("SELECT payload FROM fin_bank_refs")
+    assert len(encrypted_rows) == 2
+    assert all(b"1234567890123456" not in bytes(r["payload"]) and b"987654321098" not in bytes(r["payload"]) for r in encrypted_rows)
+    repeated_status, repeated = call("POST", "/api/fin/bank-references/import", intercambio, role="CONTADOR")
+    assert repeated_status == 200 and sum(repeated["duplicates"].values()) == 2 and sum(repeated["inserted"].values()) == 0
+    exported_status, exported = call("GET", "/api/fin/bank-references", role="ECONOMICO")
+    assert exported_status == 200 and exported["own_accounts"][0]["account_number"] == "1234567890123456"
+    assert exported["beneficiaries"][0]["account_number"] == "987654321098"
+    bad_payload = {**intercambio, "own_accounts": [{"account_number": "not-an-account"}]}
+    bad_status, _ = call("POST", "/api/fin/bank-references/import", bad_payload, role="ECONOMICO")
+    assert bad_status == 400 and server.q("SELECT COUNT(*) AS n FROM fin_bank_refs", one=True)["n"] == 2
+
+    # 8. QR autenticado con ECDSA P-256 + verificación pública anti-phishing
     call("PUT", "/api/fin/qr", {
         "titular": "NovaGest MiPYME SURL",
         "banco": "BPA",
@@ -214,6 +240,7 @@ def main() -> None:
             server.route, server.q, server.audit, server.now,
             server.ROLES_FIN_READ, server.financial_transaction,
             roles_write=server.ROLES_FIN_WRITE, data_dir=server.DATA,
+            encrypt_bank_data=server.cifrar_dato_bancario, decrypt_bank_data=server.descifrar_dato_bancario,
         )
         st_no_signer, no_signer = call("GET", "/api/fin/qr/pago?monto=1500&concepto=Factura104", role="ECONOMICO")
         assert st_no_signer == 503 and "token" not in no_signer and "cuenta" not in no_signer, no_signer
@@ -223,6 +250,7 @@ def main() -> None:
             server.route, server.q, server.audit, server.now,
             server.ROLES_FIN_READ, server.financial_transaction,
             roles_write=server.ROLES_FIN_WRITE, data_dir=server.DATA,
+            encrypt_bank_data=server.cifrar_dato_bancario, decrypt_bank_data=server.descifrar_dato_bancario,
         )
 
     ui_fin = (ROOT / "web" / "js" / "financiero.js").read_text(encoding="utf-8")
@@ -235,8 +263,10 @@ def main() -> None:
     server.q("INSERT INTO critical_requests(id,kind,target,label,requester,approver,expires) VALUES(?,?,?,?,?,?,?)", ('dual-restore','restore',server.backup_digest(server.read_backup(bak_name)),bak_name,'administrador','dual-approver',server.now()+1800))
     st_rest, rest = call("POST", f"/api/backups/{bak_name}", {"approvalId":"dual-restore"}, role="ADMINISTRADOR", ident=bak_name)
     assert st_rest == 200 and rest["ok"] is True
+    restored_refs, restored_data = call("GET", "/api/fin/bank-references", role="ECONOMICO")
+    assert restored_refs == 200 and len(restored_data["own_accounts"]) == 1 and len(restored_data["beneficiaries"]) == 1
 
-    print("OK — Suite Dual NCIF Cuba (ONAT Ley 113 + BCC) + NIIF/IFRS + Smart Cards + QR ECDSA P-256 + RBAC")
+    print("OK — Suite Dual NCIF Cuba + NIIF/IFRS + QR ECDSA + Transfermóvil cifrado/merge/backup + RBAC")
 
 
 if __name__ == "__main__":
