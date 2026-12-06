@@ -24,7 +24,7 @@ Para desarrollar modelos oficiales hacen falta: actor y régimen tributario conc
 
 ## Transfermóvil / ENZONA y fichero adjunto
 
-El QR existente firma datos emitidos por NovaGest con ECDSA P-256; la firma **no es una pasarela**, no crea una orden dentro del banco, no demuestra que el titular recibió fondos y no está conectada a Transfermóvil ni ENZONA. La interfaz ahora lo dice explícitamente y recomienda confirmar el abono en el canal bancario oficial. No se solicita ni se almacena aquí PIN, contraseña, OTP, clave privada o código de recuperación del banco.
+El QR existente firma datos emitidos por NovaGest con ECDSA P-256; la firma **no es una pasarela**, no crea una orden dentro del banco, no demuestra que el titular recibió fondos y no está conectada a Transfermóvil ni ENZONA. Si el firmador privado ECC no está disponible, el servidor ahora falla cerrado con 503 y no genera un QR alternativo sin firma ni pone la cuenta en una URL. La interfaz lo dice explícitamente y recomienda confirmar el abono en el canal bancario oficial. No se solicita ni se almacena aquí PIN, contraseña, OTP, clave privada o código de recuperación del banco.
 
 El fichero adjunto `Transfermovil-20261206_132234.trm.txt` no está en texto legible: es un payload de una sola línea con aspecto Base64 y contenido binario al decodificarlo. No tiene una estructura JSON/CSV/ZIP reconocible para extraer de forma fiable cuentas, beneficiarios o gestiones. No se pudo determinar un esquema de exportación autorizado ni una clave/formato de descifrado, por lo que no se importaron ni copiaron datos a este repositorio. El adjunto tampoco se añadió al control de versiones.
 

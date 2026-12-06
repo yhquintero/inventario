@@ -190,6 +190,9 @@ def main() -> None:
     }, role="ADMINISTRADOR")
     st_qr, qr = call("GET", "/api/fin/qr/pago?monto=1500&concepto=Factura104", role="ECONOMICO")
     assert st_qr == 200 and qr["token"] and qr["publicKeyJwk"]["crv"] == "P-256", qr
+    for query in ("monto=-1", "monto=0", "monto=NaN", "monto=10.999", "moneda=XYZ"):
+        st_invalid, invalid = call("GET", f"/api/fin/qr/pago?{query}", role="ECONOMICO")
+        assert st_invalid == 400 and "token" not in invalid, (query, invalid)
 
     st_vqr, vqr = call("GET", f"/api/fin/qr/verificar?{urlencode({'t': qr['token']})}", role="VENDEDOR")
     assert st_vqr == 200 and vqr["verificado"] is True and vqr["datos"]["monto"] == "1500", vqr
@@ -199,6 +202,32 @@ def main() -> None:
     bad_tok = f"{partes[0]}.{'A' if partes[1][0] != 'A' else 'B'}{partes[1][1:]}"
     st_bad, vbad = call("GET", f"/api/fin/qr/verificar?{urlencode({'t': bad_tok})}", role="VENDEDOR")
     assert st_bad == 200 and vbad["verificado"] is False, vbad
+
+    # Sin clave privada, el servidor debe fallar cerrado: nunca emitir QR sin firma
+    # ni devolver cuenta/datos sensibles como parámetros de una URL.
+    financial = server.financiero
+    sign_loader = financial.ensure_ecc_signing_keypair
+    _, verify_key = sign_loader(server.DATA, prefix="novagest-fin-ecc")
+    try:
+        financial.ensure_ecc_signing_keypair = lambda *_args, **_kwargs: (None, verify_key)
+        financial.registrar(
+            server.route, server.q, server.audit, server.now,
+            server.ROLES_FIN_READ, server.financial_transaction,
+            roles_write=server.ROLES_FIN_WRITE, data_dir=server.DATA,
+        )
+        st_no_signer, no_signer = call("GET", "/api/fin/qr/pago?monto=1500&concepto=Factura104", role="ECONOMICO")
+        assert st_no_signer == 503 and "token" not in no_signer and "cuenta" not in no_signer, no_signer
+    finally:
+        financial.ensure_ecc_signing_keypair = sign_loader
+        financial.registrar(
+            server.route, server.q, server.audit, server.now,
+            server.ROLES_FIN_READ, server.financial_transaction,
+            roles_write=server.ROLES_FIN_WRITE, data_dir=server.DATA,
+        )
+
+    ui_fin = (ROOT / "web" / "js" / "financiero.js").read_text(encoding="utf-8")
+    assert "Pasarela Digital (Transfermóvil" not in ui_fin
+    assert "registro manual; NovaGest no inicia ni confirma el pago" in ui_fin
 
     # 8. Respaldo y restauración completa incluyendo `fin_perfil` y columnas NCIF/NIIF
     bak_name = server.make_backup("test-fin", "admin")

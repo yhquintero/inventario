@@ -13,6 +13,7 @@ from __future__ import annotations
 import calendar
 import datetime as dt
 from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 import math
@@ -1976,10 +1977,21 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
         if not cfg:
             return h.err(404, "Configura primero los datos de cobro")
         p = _qp(h)
-        monto = str(p.get("monto", "")).strip()[:24]
+        monto = str(p.get("monto", "")).strip()
         concepto = str(p.get("concepto", "")).strip()[:120]
         ref = str(p.get("ref", cfg["referencia"])).strip()[:80]
         moneda = str(p.get("moneda", cfg["moneda"] or "USD")).strip().upper()[:8]
+        if moneda not in {"CUP", "USD", "EUR", "MLC"}:
+            return h.err(400, "Moneda no admitida para la solicitud QR.")
+        if monto:
+            if not re.fullmatch(r"(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,2})?", monto):
+                return h.err(400, "El monto debe ser positivo y tener hasta dos decimales, sin separadores de miles.")
+            try:
+                amount = Decimal(monto)
+            except InvalidOperation:
+                return h.err(400, "Monto inválido para la solicitud QR.")
+            if not amount.is_finite() or amount <= 0:
+                return h.err(400, "El monto debe ser mayor que cero.")
         origin = _construir_origen_seguro(h)
         ts = now()
         datos_firmados = {
@@ -1994,14 +2006,19 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
             "iat": ts,
             "exp": ts + 86400 * 7,
         }
-        token = ecdsa_sign_token(datos_firmados, ecc_priv, domain="NOVAGEST-QR-PAY-V2") if ecc_priv else ""
-        if token:
-            url = f"{origin}/fin-pago.html?" + urlencode({"t": token})
-        else:
-            url = f"{origin}/fin-pago.html?" + urlencode({
-                "titular": cfg["titular"], "banco": cfg["banco"], "cuenta": cfg["cuenta"],
-                "moneda": moneda, "monto": monto, "ref": ref,
-            })
+        # Sin firma no se emite un QR alternativo con la cuenta en texto plano:
+        # eso anularía la protección anti-phishing y filtraría datos bancarios.
+        if ecc_priv is None:
+            return h.err(503, "Emisión de QR temporalmente no disponible: no hay firmador ECC activo.")
+        try:
+            token = ecdsa_sign_token(datos_firmados, ecc_priv, domain="NOVAGEST-QR-PAY-V2")
+        except Exception:
+            audit(u["username"], "fin_qr_firma_fallo", "No se pudo firmar una solicitud QR", _ip_of(h))
+            return h.err(503, "Emisión de QR temporalmente no disponible. No se generó ningún código sin firma.")
+        if not token:
+            audit(u["username"], "fin_qr_firma_fallo", "El firmador ECC no devolvió una firma", _ip_of(h))
+            return h.err(503, "Emisión de QR temporalmente no disponible. No se generó ningún código sin firma.")
+        url = f"{origin}/fin-pago.html?" + urlencode({"t": token})
         return h.send_json(200, {
             "url": url,
             "payload": url,
