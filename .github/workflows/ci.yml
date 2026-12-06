@@ -210,9 +210,12 @@ jobs:
             # Publica la causa como anotaciones (visibles en el resumen del CI sin
             # abrir los registros): errores de Kotlin/Java, pruebas fallidas y el
             # bloque «What went wrong» de Gradle.
+            # Además del resumen, se publican las líneas de R8 (clase o miembro que
+            # falta), que son la causa real cuando falla minifyReleaseWithR8.
             resumen="$({
               grep -E '^e: |error:|FAILED' gradle.log | head -40
               grep -A 45 'What went wrong' gradle.log | grep -v '^\s*at ' | head -60
+              grep -iE 'r8|missing class|missing class member|program class|Caused by' gradle.log | head -25
             } | sed -e 's/%/%25/g' -e 's/\r//g' | awk 'BEGIN { ORS = "%0A" } { print }')"
             echo "::error::Gradle falló:%0A${resumen}"
             exit 1
