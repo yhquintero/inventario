@@ -1,3 +1,4 @@
+import { csvCell } from "./csv-safe.js";
 /**
  * Informe mensual del negocio — W-20.
  *
@@ -215,10 +216,7 @@ export function monthlyReport(state, month) {
 
 /** Serializa el mismo informe a CSV UTF-8 con BOM para hojas de cálculo. */
 export function monthlyCsv(inf) {
-  const cell = (value) => {
-    const text = String(value ?? "");
-    return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-  };
+  const cell = (value) => csvCell(value);
   const lines = [["Sección", "Concepto", "Valor", "Moneda", "Detalle"].map(cell).join(",")];
   const add = (section, concept, value, currency = "USD", detail = "") =>
     lines.push([section, concept, typeof value === "number" ? round2(value) : value, currency, detail].map(cell).join(","));

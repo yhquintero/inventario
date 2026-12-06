@@ -1,3 +1,4 @@
+import { csvCell } from "./csv-safe.js";
 /**
  * Costos y márgenes — W-23.
  *
@@ -311,7 +312,4 @@ function usdTexto(v) {
   return "$" + n.toFixed(2);
 }
 
-function celdaCsv(v) {
-  const s = v == null ? "" : String(v);
-  return /[";\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
+function celdaCsv(v) { return csvCell(v, ";"); }

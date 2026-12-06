@@ -1,3 +1,4 @@
+import { csvCell } from "./csv-safe.js";
 /**
  * W-22 · Previsión de compra.
  *
@@ -258,10 +259,7 @@ export function previsionCsv(filas) {
   const cabecera = ["Producto", "Categoría", "Existencia", "Mínimo", "Vendidos 30", "Vendidos 60",
     "Vendidos 90", "Por día (30)", "Ritmo", "Tendencia", "Alcanza (días)", "Punto de pedido",
     "Sugerido", "Costo unitario", "Costo estimado", "Urgencia"];
-  const celda = (v) => {
-    const t = String(v ?? "");
-    return /[",;\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
-  };
+  const celda = (value) => csvCell(value);
   const filasCsv = (Array.isArray(filas) ? filas : []).map((f) => [
     f.nombre, f.categoria, f.stock, f.minimo, f.vendidos[30], f.vendidos[60], f.vendidos[90],
     f.porDia[30], f.ritmo, TENDENCIAS[f.tendencia]?.etiqueta || f.tendencia,

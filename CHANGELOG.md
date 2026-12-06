@@ -1335,3 +1335,14 @@ compatibilidad con los datos y licencias existentes.
 - Se conserva la cola más reciente cuando hay cambios durante un envío y se notifica una respuesta incierta o la imposibilidad de escribir la cola local. Confirmar un envío anterior ya no borra la cola de cambios posteriores.
 - El POS comprueba rol, almacén y todas las líneas antes de mutar movimientos. El aviso de venta indica que fue registrada en el equipo y solicita revisar sincronización. No se declara idempotencia de extremo a extremo.
 - Pruebas aisladas de carrera de cola, fallos de almacenamiento y validación de carrito; tarea de CI añadida.
+
+## Prevención de enlaces de auditoría concurrentes
+
+- La inserción ordinaria de auditoría reserva el escritor SQLite antes de leer la última huella, evitando una carrera entre procesos independientes; se agregó una prueba multiproceso con base temporal.
+- Se documentó la preservación del registro y la limitación de las copias `.bak`. No se modifican ni reparan cadenas ya dañadas y no se ha determinado la causa de un incidente real.
+
+## Exportaciones y preservación de auditoría
+
+- CSV Web: protección común de textos que podrían interpretarse como fórmulas; conservar precauciones al abrir y validar en las hojas de cálculo usadas en el negocio.
+- Confirmación previa para descarga de copia como JSON descifrado, con aviso de datos sensibles y exclusión de auditoría.
+- Migración de auditoría conservadora ante hashes ausentes en bases ya encadenadas; no modifica ni repara el historial sospechoso. La recuperación de migraciones interrumpidas requiere revisión.
