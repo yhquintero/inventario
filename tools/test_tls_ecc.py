@@ -50,6 +50,33 @@ def main() -> None:
         assert meta_384["esCurvaEliptica"] is True
         assert meta_384["curva"] == "secp384r1"
 
+        # Política fail-closed: RSA, curva no permitida y fechas inválidas.
+        import datetime as dt
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec, rsa
+        from cryptography.x509.oid import NameOID
+        now = dt.datetime.now(dt.timezone.utc)
+        for name, key, start, end in [
+            ("rsa", rsa.generate_private_key(public_exponent=65537, key_size=2048), -1, 1),
+            ("p521", ec.generate_private_key(ec.SECP521R1()), -1, 1),
+            ("expired", ec.generate_private_key(ec.SECP256R1()), -2, -1),
+            ("future", ec.generate_private_key(ec.SECP256R1()), 1, 2),
+        ]:
+            subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+            cert = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject)
+                    .public_key(key.public_key()).serial_number(x509.random_serial_number())
+                    .not_valid_before(now + dt.timedelta(days=start))
+                    .not_valid_after(now + dt.timedelta(days=end)).sign(key, hashes.SHA256()))
+            cert_path = tmp_path / (name + ".pem")
+            cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+            try:
+                tls_ecc.create_ecc_ssl_context(cert_path, info_p256["key"])
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("Certificado prohibido aceptado: " + name)
+
         # 2. Handshake TLS real con ECDHE + ECDSA P-256
         srv_ctx = tls_ecc.create_ecc_ssl_context(info_p256["cert"], info_p256["key"])
         cli_ctx = ssl.create_default_context(cafile=info_p256["ca_cert"])

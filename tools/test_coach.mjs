@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
+import { LESSONS, lessonsFor, mountCoach, clearCoach } from '../web/js/coach.js';
+import { ROLE_ORDER, can } from '../web/js/calc.js';
+for (const role of ROLE_ORDER) {
+  assert.deepEqual(lessonsFor(role), LESSONS.filter(l => can(role, l.perm)));
+}
+assert.equal(lessonsFor(null).length, 0);
+assert.equal(lessonsFor('UNKNOWN').length, 0);
+assert.equal(lessonsFor('VENDEDOR', 'backup').length, 0);
+assert.equal(lessonsFor('ADMINISTRADOR', 'finánzas')[0].id, 'finanzas');
+const dom = new JSDOM('<body></body>', { url: 'https://example.test' });
+globalThis.window = dom.window; globalThis.document = dom.window.document;
+let cancelled = 0, spoken = 0, navigated;
+window.speechSynthesis = { cancel() { cancelled++; }, getVoices: () => [], speak() { spoken++; } };
+mountCoach('ADMINISTRADOR', route => { navigated = route; });
+const buttons = () => [...document.querySelectorAll('button')];
+const click = text => buttons().find(b => b.textContent === text).click();
+click('Cobrar una venta');
+assert.equal(document.querySelectorAll('li').length, 3);
+click('Mostrar sección →'); assert.equal(navigated, 'pos');
+click('Escuchar'); assert.match(document.body.textContent, /No hay voz local/); assert.equal(spoken, 0);
+window.SpeechSynthesisUtterance = globalThis.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+window.speechSynthesis.getVoices = () => [{ localService: false, lang: 'es-ES' }];
+click('Escuchar'); assert.equal(spoken, 0);
+window.speechSynthesis.getVoices = () => [{ localService: true, lang: 'es-ES' }];
+click('Escuchar'); assert.equal(spoken, 1);
+const input = document.querySelector('input'); input.value = '<img src=x onerror=alert(1)>';
+input.dispatchEvent(new window.Event('input')); assert.equal(document.querySelectorAll('img').length, 0);
+assert.match(document.body.textContent, /No encuentro/);
+clearCoach(); assert.equal(document.body.children.length, 0); assert.ok(cancelled > 0);
+mountCoach('VENDEDOR', () => {}); assert.ok(!document.body.textContent.includes('Proteger una copia'));
+clearCoach(); mountCoach(null, () => {}); assert.equal(document.body.children.length, 0);
+console.log('OK — Tutor: roles, búsqueda, DOM seguro, navegación, voz local, cancelación y sesión.');

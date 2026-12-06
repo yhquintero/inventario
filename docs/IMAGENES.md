@@ -41,3 +41,11 @@ Seis piezas de **1080 × 1350 px** (`01-portada.png` … `06-cierre.png`) y su p
 
 - `brand/novagest-icon.png`, `web/public/icon-*.png`, lanzadores Android: iconos oficiales de la aplicación NovaGest (mismo proyecto).
 - Fotos que suba cada negocio a un producto (`p.image`): responsabilidad del negocio que las sube; deben ser propias o con licencia. La vista previa lleva `alt="Foto del producto seleccionada"` y la miniatura junto al nombre es decorativa (`alt=""`).
+
+
+## Actualización 2026-12-04
+
+`assets/novagest-evolution.svg` sustituye la portada de README y Pages. Es un mapa
+editorial vectorial de capacidades actuales, no una captura de interfaz. Mantener
+los textos sincronizados con `INVESTIGACION_TOP1_2026-12.md`; no añadir sellos de
+certificación sin evidencia. Las capturas históricas se conservan sin alteración.
