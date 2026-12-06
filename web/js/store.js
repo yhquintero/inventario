@@ -633,18 +633,26 @@ class Store {
       this.version = r.version;
       this.lastSaved = Date.now();
       this.setSync("ok");
-      clearPending(localStorage); // ya está todo en el servidor
-      if (this.dirty) this.flush();
+      if (this.dirty) {
+        // La respuesta confirma solo el estado enviado, no cambios posteriores.
+        // Conserva la versión más reciente antes de iniciar el siguiente envío.
+        if (!writePending(localStorage, this.shared())) this.onNotice("No se pudo guardar la cola local. Mantén esta página abierta y revisa la sincronización.", "error");
+        this.flush();
+      } else clearPending(localStorage);
       return true;
     }
     if (r.status === 0) {
       // Sin conexión: los cambios se guardan en este navegador para no perderlos al recargar.
       this.dirty = true;
-      writePending(localStorage, payload);
+      const saved = writePending(localStorage, this.shared());
       this.setSync("offline");
+      if (!saved) {
+        this.onNotice("No se confirmó el guardado y no se pudo conservar la cola en este navegador. No cierres esta página; revisa la conexión y el almacenamiento.", "error");
+        return false;
+      }
       if (this._offNote) return false;
       this._offNote = true;
-      this.onNotice("Sin conexión: los cambios se guardan en este equipo y se subirán al reconectar.", "error");
+      this.onNotice("No se confirmó el guardado del servidor. Los cambios están pendientes en este navegador; la solicitud podría haberse aplicado. Comprueba antes de repetir una venta.", "error");
       return false;
     }
     if (r.status === 423 && r.maintenance) {
@@ -1921,10 +1929,21 @@ class Store {
 
   /* ================= PUNTO DE VENTA ================= */
   posCheckout(cart, { date, center, domicilioCup = 0, notes = "", warehouseId = null, paymentType = "CONTADO", customerId = null, dueDate = "" }) {
-    if (!cart.length) return { error: "El carrito está vacío." };
+    if (!can(this.state.session?.role, "MOVEMENT_CREATE")) return { error: "Tu rol no puede registrar ventas." };
+    if (!Array.isArray(cart) || !cart.length) return { error: "El carrito está vacío." };
     if (this.isClosed(date)) return this.closedErr(date);
-    const wid = warehouseId && this.warehouseById(warehouseId) ? warehouseId : this.activeWarehouseId();
-    const total = round2(cart.reduce((a, it) => a + it.qty * it.price, 0));
+    const wid = warehouseId || this.activeWarehouseId();
+    const warehouse = this.warehouseById(wid);
+    if (!warehouse || warehouse.deletedAt || warehouse.active === false) return { error: "El almacén seleccionado ya no está disponible. Revisa el carrito." };
+    // Validar todas las líneas antes de tocar movimientos: un producto eliminado
+    // o una cantidad inválida no puede dejar una venta parcialmente registrada.
+    for (const item of cart) {
+      const product = this.state.products.find(p => p.id === item?.productId);
+      if (!product || product.deletedAt) return { error: "Un producto del carrito ya no está disponible. Revisa el carrito." };
+      if (item.qty == null || String(item.qty).trim() === "" || !Number.isFinite(Number(item.qty)) || Number(item.qty) <= 0 || item.price == null || String(item.price).trim() === "" || !Number.isFinite(Number(item.price)) || Number(item.price) < 0) return { error: "Revisa las cantidades y precios del carrito." };
+    }
+    const total = round2(cart.reduce((a, it) => a + Number(it.qty) * Number(it.price), 0));
+    if (!Number.isFinite(total)) return { error: "El total de la venta no es válido." };
     const isFiado = paymentType === "FIADO";
     let customer = null;
     if (isFiado) {

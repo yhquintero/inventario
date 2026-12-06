@@ -4556,7 +4556,7 @@ function ejecutarVentaRapida(plan) {
   if (r.error) return toast(r.error, "err");
   ui.lastSaleIds = r.movementIds || [];
   announce(`Venta registrada: ${quickSaleSummary(plan, r.total)}`);
-  confetti(`<b>¡Venta registrada!</b><span>${esc(quickSaleSummary(plan, r.total))}</span>`);
+  confetti(`<b>Venta registrada en este equipo</b><span>${esc(quickSaleSummary(plan, r.total))} · revisa la sincronización</span>`);
   const dia = store.activeMovements().filter((m) => m.date === fecha && m.type === "VENTA").reduce((a, m) => a + m.importeUsd, 0);
   const meta = store.state.settings.goalDaily;
   if (meta && dia >= meta && dia - r.total < meta) setTimeout(() => confetti(`<b>🏆 ¡Meta diaria cumplida!</b><span>${usd(dia)}</span>`), 1200);
@@ -5468,7 +5468,7 @@ function onClick(e) {
     if (r.error) return toast(r.error, "err");
     ui.cart = []; ui.posDom = 0;
     ui.lastSaleIds = r.movementIds || [];
-    confetti(isFiado ? `<b>¡Fiado registrado!</b><span>${usd(r.total)} a ${esc(store.customerById(customerId)?.name || "cliente")}</span>` : `<b>¡Venta registrada!</b><span>${usd(r.total)}</span>`);
+    confetti(isFiado ? `<b>Fiado registrado en este equipo</b><span>${usd(r.total)} a ${esc(store.customerById(customerId)?.name || "cliente")} · revisa la sincronización</span>` : `<b>Venta registrada en este equipo</b><span>${usd(r.total)} · revisa la sincronización</span>`);
     const dd = ui.posDate || todayISO();
     const dayTotal = store.activeMovements().filter((m) => m.date === dd && m.type === "VENTA").reduce((a, m) => a + m.importeUsd, 0);
     const goal = store.state.settings.goalDaily;
