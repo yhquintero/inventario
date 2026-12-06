@@ -141,6 +141,12 @@ export async function activateLicense(licenseKey) {
     return { ok: true, ...data };
   }
   if (res.status === 423 && data.maintenance) {
+    // Only a fresh authoritative response permits access; never trust cached/offline status.
+    try {
+      const response = await fetch("/api/license/status", {cache:"no-store", credentials:"same-origin", headers:{"X-CP":"1"}});
+      const active = await response.json();
+      if (response.ok && active.valid === true) return { ...active, ok:true, alreadyActive:true };
+    } catch {}
     return { ok: false, error: "El servidor está bloqueando la activación por mantenimiento. Esto NO indica una clave incorrecta. Actualiza y reinicia el servidor que atiende esta dirección (no solo la Web), conservando datos y llaves. Después activa la licencia y entra como Administrador.", reason: "MAINTENANCE_ACTIVATION_BLOCKED" };
   }
   return { ok: false, error: data.error || `Error ${res.status}`, reason: data.reason };

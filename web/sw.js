@@ -44,8 +44,9 @@
    v64: el módulo financiero independiente ya no reemplaza el manejo de sesión 401 de la SPA.
    v65: escapa también el tipo de costo renderizado en tablas financieras.
    v69: Nebula Quantum Financial Cockpit (NCIF Cuba + NIIF/IFRS), seguridad ECC P-256 y retiro de importador de libros personales Excel. */
-const CACHE = "novagest-v82";
+const CACHE = "novagest-v83";
 const SHELL = [
+  "./access-diagnostics.html", "./css/access-diagnostics.css", "./js/access-diagnostics.js",
   "./", "./index.html", "./recovery.html", "./css/fonts.css", "./css/app.css", "./css/recovery.css", "./manifest.webmanifest",
   "./js/app.js", "./js/boot-diagnostics.js", "./js/recovery.js", "./js/store.js", "./js/api.js", "./js/calc.js", "./js/charts.js", "./js/ticket.js", "./js/merge.js", "./js/ux.js", "./js/coach.js", "./public/tutor-orbit.svg", "./js/favorites.js", "./js/modal-layout.js", "./js/quick-sale.js", "./js/xlsx-export.js", "./js/alerts.js", "./js/kiosk.js",
   "./js/monthly.js", "./js/search.js", "./js/forecast.js", "./js/margin.js", "./js/rate-chart.js",

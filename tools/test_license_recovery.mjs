@@ -13,3 +13,14 @@ assert.equal((await module.fetchLicenseStatus()).unavailable,undefined);
 assert.equal(module.isLicenseExpiringSoon({valid:true,daysLeft:30},30),true);
 assert.equal(module.isLicenseExpiringSoon({valid:true,daysLeft:-1},30),false);
 console.log('OK — maintenance-specific activation, transient errors vs invalid license, early warning');
+for(const valid of [true,false]) {
+  globalThis.fetch=async(path,options)=>path==='/api/license/activate'
+    ? {status:423,ok:false,json:async()=>({maintenance:true})}
+    : {status:200,ok:true,json:async()=>({valid,clientName:'fictional'})};
+  const result=await module.activateLicense('fictional');
+  assert.equal(result.ok,valid);
+  if(valid) assert.equal(result.alreadyActive,true);
+}
+globalThis.fetch=async(path)=>{if(path==='/api/license/status')throw new Error('offline');return {status:423,ok:false,json:async()=>({maintenance:true})};};
+assert.equal((await module.activateLicense('fictional')).ok,false,'Cached license must not bypass authoritative check');
+console.log('OK — fresh active-license recovery; invalid/offline status cannot bypass maintenance activation');

@@ -52,3 +52,17 @@ La segunda herramienta también puede ayudar cuando la licencia ya es válida pe
 ### Evidencia y límites
 
 Pruebas del módulo Web para 423, indisponibilidad frente a licencia inválida y avisos; regresiones de operaciones/activación y desafíos 2FA; smoke Web 93/93 y diagnóstico de instancia. La herramienta local requiere validación en la instalación real. La prueba integral **en navegador con servidor real**, renovación, 2FA y reapertura en un solo recorrido todavía está pendiente; no sustituirla por pruebas de funciones. Tampoco se ha verificado la clave concreta del usuario ni accedido a su equipo.
+
+## Continuación cuando el servidor ya tiene licencia válida
+
+Si la activación recibe 423 de mantenimiento, la Web consulta de nuevo `/api/license/status` con `cache: no-store`. Solo un HTTP correcto con `valid: true` permite continuar al login usando la licencia **ya activa**. No afirma que la clave recién pegada haya sido activada; tampoco utiliza caché offline para autorizar esta salida. La contraseña, 2FA y restricciones de mantenimiento siguen aplicándose. Si no hay licencia válida, hay que corregir el servidor y completar la activación normal.
+
+### Diagnóstico visual y Panel Windows
+
+`/access-diagnostics.html` funciona como página independiente sin inicio de sesión. El botón **Diagnosticar acceso** del Panel abre esta página en el puerto del servidor gestionado. También hay un enlace en la pantalla de licencia. Presenta servidor compatible/antiguo o no confirmado, reinicio pendiente, reloj, licencia y mantenimiento. Exporta únicamente campos seleccionados; no exporta respuestas completas de API. Si la página no existe en la instalación, hay que actualizar los archivos Web del servidor correcto.
+
+### Reapertura comprobada por el servidor
+
+Todas las reaperturas, incluida la herramienta local, ejecutan `preparation_checklist()` dentro de la operación del servidor y registran resultado y motivo en `MAINTENANCE_PREFLIGHT`. Si falla esa comprobación, no se ejecuta el cambio de estado. Los puntos incompletos quedan registrados, pero **no se exige que todos estén en verde**: se conserva la decisión administrativa para evitar otro bloqueo circular con dispositivos desconectados. El checklist Web muestra las advertencias antes de confirmar.
+
+Pruebas nuevas: salida por licencia activa consultada en línea, rechazo si inválida o sin conexión aunque haya caché, y evidencia de preflight al reabrir. Panel Windows y página de diagnóstico pendientes de validación visual real; no se ha inspeccionado el servidor del usuario.
