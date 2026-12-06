@@ -791,7 +791,17 @@ function licenseView() {
 
 // Only static controls plus escaped public notice and status text.
 function maintenanceGateMarkup() {
-  return `<main class="maintenance-gate"><section class="login-card"><div class="maintenance-emblem" aria-hidden="true">◇</div><span class="maintenance-badge">Mantenimiento activo</span><h1>Web en modo<br>Mantenimiento</h1>${maintenanceNoticeMarkup()}<p>Solo los Administradores tienen acceso durante el mantenimiento.</p><p>Tus cambios pendientes permanecen en este dispositivo. No borres sus datos.</p>${store.state.session.role === "ADMINISTRADOR" ? `<button class="btn" data-act="maintenance-enter">Continuar a la administración</button>` : ""}<button class="btn ghost" data-act="maintenance-refresh">Comprobar disponibilidad</button><p id="maintenanceFeedback" role="status" aria-live="polite">${esc(ui.maintenanceFeedback || "")}</p><button class="btn ghost" data-act="logout">Cerrar sesión</button></section></main>`;
+  return `<main class="maintenance-gate"><section class="login-card maintenance-card" aria-labelledby="maintenanceTitle">
+    <div class="maintenance-card-top"><div class="maintenance-brand">NovaGest <span>· Centro de operaciones</span></div><div class="maintenance-emblem" aria-hidden="true">◇</div></div>
+    <span class="maintenance-badge">Mantenimiento activo</span>
+    <h1 id="maintenanceTitle">Web en modo<br>Mantenimiento</h1>
+    <p class="maintenance-intro">Estamos realizando tareas de mantenimiento. Solo los Administradores tienen acceso mientras las operaciones están pausadas.</p>
+    ${maintenanceNoticeMarkup()}
+    <div class="maintenance-safety"><span class="maintenance-safety-icon" aria-hidden="true">✓</span><div><strong>Protege tus cambios pendientes</strong><p>Los cambios pendientes permanecen en este dispositivo. No borres sus datos ni el almacenamiento del navegador.</p></div></div>
+    <div class="maintenance-actions" aria-label="Acciones de mantenimiento">${store.state.session.role === "ADMINISTRADOR" ? `<button type="button" class="btn maintenance-primary" data-act="maintenance-enter">Continuar a la administración</button>` : ""}<button type="button" class="btn ghost" data-act="logout">Cerrar sesión</button><button type="button" class="btn ghost" data-act="maintenance-refresh">Comprobar disponibilidad</button></div>
+    <p id="maintenanceFeedback" class="maintenance-feedback" role="status" aria-live="polite">${esc(ui.maintenanceFeedback || "")}</p>
+    <p class="maintenance-footnote">La disponibilidad se comprueba con el servidor. Si estás sin conexión, se conserva el último estado conocido.</p>
+  </section></main>`;
 }
 
 function maintenanceNoticeMarkup() {
@@ -2607,7 +2617,7 @@ function operationsView() {
     <label>Motivo<input id="maintenanceReason" maxlength="300" placeholder="Preparar copia, restauración o vaciado"></label>
     <button class="btn danger" data-act="maintenance-toggle" data-enabled="${maintenance?.enabled ? "false" : "true"}">${maintenance?.enabled ? "Finalizar mantenimiento" : "Activar mantenimiento"}</button>
     <p class="hint">Restringe el acceso a Administradores, bloquea escrituras operativas y persiste tras reiniciarlo. Un equipo desconectado puede no conocer todavía el mantenimiento; coordina primero con los usuarios. Copias, ensayo y recuperación administrativa permanecen disponibles.</p>
-    <details class="mt14"><summary>Horario estimado y aviso previo (públicos)</summary><p class="hint">No incluya información privada. Anunciar no activa el mantenimiento; el cambio de estado sigue siendo manual. Horas en la zona local de este equipo.</p><label>Inicio previsto<input type="datetime-local" id="maintenanceStarts"></label><label>Fin estimado<input type="datetime-local" id="maintenanceEnds"></label><label>Aviso público<textarea id="maintenanceMessage" maxlength="300" rows="2"></textarea></label><div class="row mt12"><button type="button" class="btn" data-act="maintenance-plan-save">Publicar aviso</button><button type="button" class="btn ghost" data-act="maintenance-plan-clear">Retirar aviso</button></div></details>
+    <details class="mt14"><summary>Horario estimado y aviso previo (públicos)</summary><p class="hint">No incluya información privada. Anunciar no activa el mantenimiento; el cambio de estado sigue siendo manual. Al finalizar, el aviso ya iniciado deja de mostrarse; un aviso futuro se conserva. Usa Retirar aviso para cancelarlo. Horas en la zona local de este equipo.</p><label>Inicio previsto<input type="datetime-local" id="maintenanceStarts"></label><label>Fin estimado<input type="datetime-local" id="maintenanceEnds"></label><label>Aviso público<textarea id="maintenanceMessage" maxlength="300" rows="2"></textarea></label><div class="row mt12"><button type="button" class="btn" data-act="maintenance-plan-save">Publicar aviso</button><button type="button" class="btn ghost" data-act="maintenance-plan-clear">Retirar aviso</button></div></details>
     <h3>Preparación y salud / reapertura</h3>
     ${data?.checklist ? `<ul><li>Copia de menos de 24 horas: ${data.checklist.backupRecent ? "Sí" : "NO"}</li><li>Última copia ensayada, con misma huella: ${data.checklist.rehearsed ? "Sí" : "NO"}</li><li>Sesiones con pendientes: ${data.checklist.pendingSessions}; sin reporte reciente: ${data.checklist.unknownSessions}</li></ul><p class="hint">${esc(data.checklist.note)}</p>` : `<p>Actualiza el centro para revisar la preparación antes de operar.</p>`}
     <details><summary>Historial persistente de alertas de salud</summary><p class="hint">Se toma una muestra cada diez minutos mientras el servidor está activo y al actualizar este centro. No envía notificaciones externas. Solo se inspecciona HTTPS local, no el certificado del proxy.</p>${(data?.events || []).map(event => `<p>${esc(timestamp(event.observed_at))} · ${event.active ? "⚠ Activa" : "✓ Sin alerta"} · ${esc(event.message)}</p>`).join("")}</details>
@@ -4432,7 +4442,7 @@ function render() {
     app.innerHTML = maintenanceGateMarkup();
     ensureClicks(); return;
   }
-  if (!store.state.session) { app.innerHTML = loginView(); bindLogin(); ensureClicks(); return; }
+  if (!store.state.session) { clearCoach(true); app.innerHTML = loginView(); bindLogin(); ensureClicks(); return; }
   if (store.clearConflictPending) {
     const avisoCola = store.clearConflictSnapshot
       ? '<p class="banner">No se pudo guardar la cola en el navegador. Descárguela antes de cerrar o recargar esta página.</p>'

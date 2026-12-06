@@ -3,19 +3,30 @@ import { JSDOM } from 'jsdom';
 import { LESSONS, lessonsFor, mountCoach, clearCoach } from '../web/js/coach.js';
 import { ROLE_ORDER, can } from '../web/js/calc.js';
 for (const role of ROLE_ORDER) {
-  assert.deepEqual(lessonsFor(role), LESSONS.filter(l => can(role, l.perm)));
+  assert.deepEqual(lessonsFor(role), LESSONS.filter(l => !l.perm || can(role, l.perm)));
 }
 assert.equal(lessonsFor(null).length, 0);
 assert.equal(lessonsFor('UNKNOWN').length, 0);
 assert.equal(lessonsFor('VENDEDOR', 'backup').length, 0);
+assert.equal(lessonsFor('JEFE', 'vaciar').length, 0);
+assert.equal(lessonsFor('ADMINISTRADOR', 'vaciar')[0].id, 'reset-help');
 assert.equal(lessonsFor('ADMINISTRADOR', 'finánzas')[0].id, 'finanzas');
 const dom = new JSDOM('<body></body>', { url: 'https://example.test' });
-globalThis.window = dom.window; globalThis.document = dom.window.document;
+globalThis.window = dom.window; globalThis.document = dom.window.document; globalThis.localStorage = dom.window.localStorage;
 let cancelled = 0, spoken = 0, navigated;
 window.speechSynthesis = { cancel() { cancelled++; }, getVoices: () => [], speak() { spoken++; } };
 mountCoach('ADMINISTRADOR', route => { navigated = route; });
+const launcher = document.querySelector('.ng-coach > summary');
+assert.match(launcher.getAttribute('aria-label'), /Tutor|tutor/);
+assert.equal(launcher.querySelectorAll('img').length, 1);
+assert.equal(launcher.querySelector('.coach-tooltip').textContent, 'Nova · Tutor guiado');
+assert.equal(document.querySelector('.ng-coach').style.left, '958px');
+
 const buttons = () => [...document.querySelectorAll('button')];
 const click = text => buttons().find(b => b.textContent === text).click();
+click('Arriba izquierda');
+assert.deepEqual(JSON.parse(localStorage.getItem('novagest.coach.position.v1')), {x:0,y:0});
+assert.equal(document.querySelector('.ng-coach').style.left, '8px');
 click('Cobrar una venta');
 assert.equal(document.querySelectorAll('li').length, 3);
 click('Mostrar sección →'); assert.equal(navigated, 'pos');
@@ -28,8 +39,11 @@ click('Escuchar'); assert.equal(spoken, 1);
 const input = document.querySelector('input'); input.value = '<img src=x onerror=alert(1)>';
 input.dispatchEvent(new window.Event('input')); assert.equal(document.querySelectorAll('img').length, 1); assert.equal(document.querySelector('img').getAttribute('src'), './public/tutor-orbit.svg'); assert.equal(document.querySelectorAll('[onerror]').length, 0);
 assert.match(document.body.textContent, /No encuentro/);
-clearCoach(); assert.equal(document.body.children.length, 0); assert.ok(cancelled > 0);
-mountCoach('VENDEDOR', () => {}); assert.ok(!document.body.textContent.includes('Proteger una copia'));
+clearCoach(); assert.equal(document.body.children.length, 0);
+mountCoach('ADMINISTRADOR', () => {});
+assert.equal(document.querySelector('.ng-coach').style.left, '8px', 'position persists across redraws');
+clearCoach(); assert.ok(cancelled > 0);
+mountCoach('VENDEDOR', () => {}); assert.ok(!document.body.textContent.includes('Proteger una copia')); assert.ok(!document.body.textContent.includes('Vaciar datos con seguridad')); assert.ok(!document.body.textContent.includes('Preparar mantenimiento'));
 clearCoach(); mountCoach(null, () => {}); assert.equal(document.body.children.length, 0);
 console.log('OK — Tutor: roles, búsqueda, DOM seguro, navegación, voz local, cancelación y sesión.');
 

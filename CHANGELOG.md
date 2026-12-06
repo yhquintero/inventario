@@ -1310,3 +1310,17 @@ compatibilidad con los datos y licencias existentes.
 
 - Se normaliza el estado de mantenimiento entre respuestas públicas y autenticadas, evitando redibujados por diferencias booleano/entero. Se conservan borradores del centro y campos del vaciado durante un redibujado, sin guardar credenciales en almacenamiento persistente.
 - La solicitud nueva comprueba que la vista previa todavía coincide; se mantienen doble aprobación, reautenticación, copia y comprobaciones finales. Guía y límites de los cuatro proyectos pendientes: `docs/VACIADO_Y_PENDIENTES.md`.
+
+## Mantenimiento · pantalla administrativa
+
+- Pantalla de mantenimiento con jerarquía más clara, aviso de protección de cambios y acciones adaptables a móvil. Cerrar sesión queda entre Continuar a la administración y Comprobar disponibilidad.
+- Se conservan la comprobación real del servidor, el estado conocido ante errores y la política de acceso; pruebas visuales ampliadas para orden, tamaños y cierre de sesión.
+
+## Aviso al finalizar mantenimiento
+
+- Un aviso ya iniciado deja de publicarse al finalizar mantenimiento, incluso antes de su fin estimado, si la bitácora lo identifica; un aviso futuro o republicado se conserva. Se mantiene el historial y se explica cómo retirar un aviso manualmente. Pruebas para reapertura, anuncio futuro y republicación.
+
+## Nova · tutor guiado
+
+- Acceso reducido a un icono con texto al enfocar o pasar el puntero, desplazable con ratón/tacto y con botones de posición accesibles. La posición se guarda en el navegador.
+- Nuevas guías de clientes, almacenes, seguridad, mantenimiento y vaciado respetan los permisos y no ejecutan acciones. Seguimiento parcial UX-03/UX-05 en la hoja de ruta; validación humana y de navegador sigue pendiente.
