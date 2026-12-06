@@ -72,7 +72,14 @@ try {
         // prueba aparte (`tools/test_coach_arrastre.mjs`): aquí, en la app real,
         // un render intermedio sustituye el asa a mitad del gesto y mediría una
         // carrera del banco de pruebas, no el diseño.
-        await page.locator('.ng-coach > section details summary').click();
+        await icon.click();
+        await page.locator('.ng-coach > section').waitFor();
+        // «Mover Nova» ya se abrió antes; se abre solo si hace falta (pulsarlo
+        // otra vez lo cerraría y los botones dejarían de estar visibles).
+        await page.evaluate(() => {
+          const d = document.querySelector('.ng-coach > section details');
+          if (d && !d.open) d.open = true;
+        });
         await page.getByRole('button',{name:'Abajo derecha'}).click();
         await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
         const abajo = await page.locator('.ng-coach').boundingBox();
