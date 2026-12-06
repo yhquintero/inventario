@@ -44,6 +44,35 @@ jobs:
         run: |
           python3 -m pip install --quiet pip-audit
           pip-audit -r requirements.txt
+      - name: Generar inventario CycloneDX (npm y Python)
+        if: always()
+        run: |
+          set -e
+          mkdir -p artifacts/sbom
+          npm --prefix tools sbom --sbom-format cyclonedx --package-lock-only > artifacts/sbom/npm.cdx.json
+          if command -v pip-audit >/dev/null 2>&1; then
+            pip-audit -r requirements.txt --format cyclonedx-json --output artifacts/sbom/python.cdx.json
+          else
+            echo "pip-audit no está disponible; no se generó el SBOM Python" >&2
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          for path in Path("artifacts/sbom").glob("*.cdx.json"):
+              bom = json.loads(path.read_text(encoding="utf-8"))
+              assert bom.get("bomFormat") == "CycloneDX", f"Formato SBOM incorrecto: {path.name}"
+              assert bom.get("components"), f"SBOM vacío: {path.name}"
+              print(f"SBOM validado: {path.name} · {len(bom['components'])} componentes")
+          PY
+      - name: Publicar SBOM de la ejecución
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: sbom-cyclonedx
+          path: artifacts/sbom/*.cdx.json
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Pruebas Web e IPV
         run: |
           set -e
@@ -126,9 +155,11 @@ jobs:
           bash tools/ci_paso.sh node tools/test_license_recovery.mjs
           bash tools/ci_paso.sh node tools/test_fpa.mjs
           bash tools/ci_paso.sh python3 tools/test_user_admin_boundary.py
+          bash tools/ci_paso.sh python3 tools/test_authorization_matrix.py
           bash tools/ci_paso.sh python3 tools/test_login_challenge.py
           bash tools/ci_paso.sh python3 tools/test_security_review.py
           bash tools/ci_paso.sh python3 tools/test_private_deployment.py
+          bash tools/ci_paso.sh python3 tools/test_preflight_produccion.py
           bash tools/ci_paso.sh python3 tools/test_managed_update.py
           bash tools/ci_paso.sh python3 tools/test_monitor_external.py
           bash tools/ci_paso.sh python3 tools/test_operational_readiness.py
