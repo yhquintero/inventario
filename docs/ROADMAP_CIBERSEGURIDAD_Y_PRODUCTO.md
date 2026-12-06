@@ -37,7 +37,7 @@ NovaGest ya dispone de permisos comprobados en el servidor, sesiones con expirac
 14. **Criptografía versionada:** revisión criptográfica independiente, separación de claves, rotación y migraciones con versión/algoritmo explícitos; evaluar Argon2id para hashes nuevos con calibración en equipos reales y actualización progresiva de hashes antiguos.
 15. **Copias más resilientes:** cuenta de destino separada, almacenamiento inmutable/retención bloqueada donde esté disponible, claves fuera de línea y simulacros automatizados de restauración; alertar por copia fallida o demasiado antigua.
 16. **Abuso y límites:** cuotas configurables por usuario/tenant, presupuestos de CPU/memoria/archivos, rate limits compartidos cuando hay varias réplicas y métricas agregadas sin identificar clientes.
-17. **Cadena de suministro:** SBOM por release, revisión de dependencias, escaneo de secretos, análisis estático, compilaciones reproducibles cuando sea viable, firma/provenance de artefactos y proceso de respuesta a avisos.
+17. **Parcialmente implementado:** CI genera SBOM CycloneDX para Python y npm como artefacto temporal por ejecución y ya audita dependencias; todavía faltan SBOM vinculado a releases, escaneo dedicado de secretos, firma/provenance verificable y compilaciones reproducibles.
 18. **Pruebas adversarias seguras:** fuzzing de parsers/importadores con datos sintéticos, pruebas de concurrencia/migración, análisis dinámico aislado, ejercicio de tabletop y revisión externa antes de afirmar niveles de cumplimiento.
 
 ### P3 — Modos de producto futurísticos, con privacidad por diseño

@@ -67,7 +67,7 @@ No incluyas datos personales reales, claves de licencia válidas, contraseñas n
 - **Cabecera Origin verificada** en toda mutación, además de la cabecera anti-CSRF `X-CP`.
 - **Licencias firmadas** con HMAC-SHA256 y un secreto propio de cada instalación.
 - **Copias de seguridad cifradas** (Fernet) cada día, con rotación y réplica opcional fuera del equipo; **auditoría** de las acciones de cada usuario.
-- **Dependencias vigiladas** con Dependabot y una auditoría `pip-audit` en la integración continua.
+- **Dependencias vigiladas** con Dependabot y `pip-audit` en CI; la ejecución genera SBOM CycloneDX de Python/npm como artefactos temporales de 14 días. Aún no hay firma/provenance por release.
 
 ## 🧰 Recomendaciones para producción
 
@@ -131,7 +131,7 @@ Please include the affected component (Web, Android, server/API, license generat
 - **Security headers**: Content-Security-Policy, `X-Frame-Options`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, and HSTS when served over HTTPS.
 - **Signed licenses** using HMAC-SHA256 with a per-installation secret.
 - **Encrypted daily backups** (Fernet) with rotation and optional off-device replication, plus an **audit log** of every user's actions.
-- **Monitored dependencies** with Dependabot and a `pip-audit` check in continuous integration.
+- **Monitored dependencies** with Dependabot and `pip-audit` in CI; each run also produces temporary Python/npm CycloneDX SBOM artifacts retained for 14 days. Release signing/provenance is not yet implemented.
 
 ### 🧰 Production hardening
 
