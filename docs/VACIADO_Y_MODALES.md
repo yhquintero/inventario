@@ -105,3 +105,9 @@ en móvil sigue abriendo el cajón. `aria-controls` y `aria-expanded` describen 
 La preferencia de ocultación dura la sesión de la página. Se contempla transparencia reducida
 y colores forzados. Pendiente comprobar visualmente en Edge/Windows, tamaños móviles y lectores
 de pantalla reales; las pruebas DOM/estáticas no sustituyen esa revisión.
+
+
+## Operación coordinada
+
+Consulta [Centro de operaciones](CENTRO_OPERACIONES.md) para mantenimiento, dispositivos,
+favoritos, ensayos de restauración y tutor contextual.

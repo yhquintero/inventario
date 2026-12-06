@@ -32,3 +32,13 @@ clearCoach(); assert.equal(document.body.children.length, 0); assert.ok(cancelle
 mountCoach('VENDEDOR', () => {}); assert.ok(!document.body.textContent.includes('Proteger una copia'));
 clearCoach(); mountCoach(null, () => {}); assert.equal(document.body.children.length, 0);
 console.log('OK — Tutor: roles, búsqueda, DOM seguro, navegación, voz local, cancelación y sesión.');
+
+const { highlightStep, stopHighlight } = await import('../web/js/coach.js');
+const target = document.createElement('button'); target.id = 'posPayment'; document.body.append(target);
+let clicked = false; target.onclick = () => { clicked = true; };
+assert.equal(highlightStep('pos',2),true);
+assert.ok(target.classList.contains('coach-target')); assert.equal(clicked,false);
+stopHighlight(); assert.ok(!target.classList.contains('coach-target'));
+assert.equal(highlightStep('pos',0),false);
+target.remove();
+console.log('OK — contextual guide highlights without executing actions; missing targets are safe.');

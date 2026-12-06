@@ -91,6 +91,7 @@ class SyncManager @Inject constructor(
     @Volatile private var lastLocalSig = ""
     /** true cuando la última subida chocó con otro usuario (409): hay que resolver el conflicto. */
     @Volatile private var conflict = false
+    @Volatile private var maintenanceActive = false
 
     private val _status = MutableStateFlow(
         SyncStatus(
@@ -185,6 +186,7 @@ class SyncManager @Inject constructor(
         val r = call("/login", "POST", body, base)
         val tok = r.body.optString("token")
         if (r.ok && tok.isNotBlank()) {
+            maintenanceActive = false
             val u = r.body.getJSONObject("user")
             if (prefs.getString("server", "") != base || prefs.getString("user", "") != u.getString("username")) {
                 stateFile.delete(); prefs.edit().putInt("version", -1).apply()
@@ -224,6 +226,17 @@ class SyncManager @Inject constructor(
             if (!stateFile.exists()) pull(force = true)
             while (isActive) {
                 delay(15_000)
+                val operations = call("/operations/status")
+                if (operations.ok) maintenanceActive = operations.body.optJSONObject("maintenance")?.optInt("enabled") == 1
+                val appVersion = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "desconocida"
+                call("/devices/report", "POST", JSONObject()
+                    .put("clientVersion", "Android $appVersion")
+                    .put("stateVersion", version().coerceAtLeast(0))
+                    .put("pending", localSig() != lastLocalSig || attempts() > 0))
+                if (maintenanceActive) {
+                    _status.value = _status.value.copy(message = "Mantenimiento activo: los cambios locales permanecen en este dispositivo.")
+                    continue
+                }
                 val r = call("/state/version")
                 if (r.code == 401) { expired("La sesión del servidor caducó. Vuelve a entrar."); break }
                 if (r.ok && (r.body.optInt("version") != version() || r.body.optInt("closed") != _status.value.closedDays.size)) {
@@ -577,6 +590,7 @@ class SyncManager @Inject constructor(
     private fun isDeleted(o: JSONObject) = o.has("deletedAt") && !o.isNull("deletedAt")
 
     suspend fun push() {
+        if (maintenanceActive) { scheduleRetry("Mantenimiento activo: cambios conservados localmente."); return }
         conflict = false
         val reload = pushLocked()
         // 409: otro usuario guardó antes. Antes se descartaban los cambios locales; ahora se
@@ -602,6 +616,7 @@ class SyncManager @Inject constructor(
         prefs.edit().putInt("version", fresh.body.optInt("version")).apply()
         lastLocalSig = "" // obliga a volver a aplicar todos los cambios de Room
         val again = pushLocked()
+        if (maintenanceActive) return
         if (again == null && !conflict) {
             clearRetry()
             _status.value = _status.value.copy(message = "Conflicto resuelto: se conservaron los cambios más recientes ✔")
@@ -774,6 +789,11 @@ class SyncManager @Inject constructor(
             r.code == 401 -> { expired("La sesión del servidor caducó. Vuelve a entrar."); null }
             r.code == 0 -> { scheduleRetry(r.error); null }
             // 409 = otro usuario guardó antes → se resuelve por updatedAt (push() llama a resolveConflict)
+            r.code == 423 && r.body.optBoolean("maintenance") -> {
+                maintenanceActive = true
+                scheduleRetry(r.error)
+                null // nunca recargar Room: contiene trabajo sin subir
+            }
             r.code == 409 -> { conflict = true; _status.value = _status.value.copy(busy = false); r.error }
             // 403 permiso del rol · 423 día cerrado → se recarga desde el servidor
             else -> { _status.value = _status.value.copy(busy = false); r.error }
