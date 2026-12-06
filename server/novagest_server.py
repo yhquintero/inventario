@@ -1960,7 +1960,7 @@ def license_status(h, _, __):
             "maxDevices": p.get("max_devices", db_row["max_devices"]) if p else db_row["max_devices"],
             "features": p.get("features", json.loads(db_row["features"] or '["*"]')) if p else json.loads(db_row["features"] or '["*"]'),
             "licenseId": p.get("license_id", "") if p else db_row["key"][:12],
-            "formattedKey": format_license_key(db_row["key"]) if db_row else "",
+            # Public status must not disclose the reusable activation token.
             **license_public_config(),
         })
     else:
