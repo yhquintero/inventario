@@ -298,6 +298,8 @@ Los dos límites de tamaño se ajustan sin tocar el código:
 |---|---|---|
 | `MAX_STATE_MB` | `32` | Tamaño máximo del cuerpo que se acepta al guardar el estado (`PUT /api/state`) |
 | `MAX_BODY_MB` | `48` | Tope general del resto de peticiones |
+| `REQUEST_TIMEOUT_SECONDS` | `60` | Segundos máximos sin actividad en una conexión HTTP (acotado entre 5 y 300) |
+| `MAX_CONCURRENT_REQUESTS` | `64` | Solicitudes/conexiones atendidas en paralelo por proceso (acotado entre 8 y 512); el exceso recibe HTTP 503 con `Retry-After` |
 | `ENTRIES_BUDGET_MB` | `2` | Presupuesto del historial de entradas (Entradas) que se guarda en el estado |
 
 ```bash
@@ -306,7 +308,12 @@ MAX_STATE_MB=64 MAX_BODY_MB=80 ENTRIES_BUDGET_MB=4 python3 server/novagest_serve
 ```
 
 Si una petición se pasa del tope, el servidor responde **413** con un mensaje que dice el
-máximo permitido; la app no se queda «colgada» esperando.
+máximo permitido; la app no se queda «colgada» esperando. El timeout limita el tiempo de
+inactividad de cada conexión para evitar hilos retenidos por clientes lentos. El cupo de
+concurrencia limita los hilos por proceso y devuelve **503 + `Retry-After: 5`** cuando se llena;
+los clientes deben reintentar con espera exponencial. Ajusta ambos según los recursos reales del
+servidor y el tamaño de la instalación; detrás de un proxy inverso, aplica límites equivalentes
+en el proxy y conserva `TRUST_PROXY=0` salvo que este sea el único acceso de red.
 
 ### El estado se recorta solo
 
