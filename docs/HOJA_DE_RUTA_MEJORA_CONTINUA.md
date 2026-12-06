@@ -228,3 +228,28 @@ Aprobación, fecha y próxima revisión:
 - Implementación parcial en esta rama: acceso compacto movible, alternativas de colocación sin arrastre y guías adicionales filtradas por permisos, incluidas tareas de mantenimiento y vaciado. Solo la posición se guarda localmente; Nova no ejecuta operaciones.
 - Evidencia disponible: pruebas automáticas de permisos, búsqueda, posicionamiento persistente y guías; prueba visual con arrastre y teclado añadida a CI. La validación de navegador real, lectores de pantalla y usuarios en los dispositivos del negocio sigue pendiente. No se cierra UX-03 ni UX-05 ni se declaran terminados los otros paquetes de la hoja de ruta.
 - Siguiente paso: ejecutar la matriz visual en Chromium, ensayar táctil/teclado y lector de pantalla, y recoger dudas reales sin datos sensibles antes de ampliar contenido.
+
+### Avance registrado · estado de avisos (OPS-03 y OPS-01)
+
+- En esta rama el Centro consulta una clasificación administrativa del aviso con hora del servidor y fechas; distingue anuncio futuro, en horario, vencido y mantenimiento activo con hora estimada superada. Si no hay aviso público vigente no afirma si se retiró manual o automáticamente. Si cambia el estado conocido, solicita una nueva consulta.
+- Pruebas aisladas aprobadas: avisos y reapertura, permisos, dos Administradores, copia y restauración; rendimiento sintético local de salud y copia **no representa el equipo del negocio**. Sigue pendiente la validación por navegador real, despliegue y usuarios. No se cierra el paquete A ni la hoja de ruta completa.
+- Se intentó ejecutar Chromium en este entorno: falta la biblioteca de sistema `libnspr4.so`; la descarga del ejecutable por sí sola no permite ejecutar la prueba. No se afirma que el recorrido visual haya pasado.
+
+### Propuestas adicionales para próximas iteraciones
+
+Estas ideas están pendientes de análisis y no reemplazan los criterios de la sección 5:
+
+| ID | Propuesta | Comprobación necesaria antes de adoptarla |
+|---|---|---|
+| EXTRA-01 | Indicador de última consulta y conexión en otras pantallas administrativas. | Evitar confundir caché y resultado actual; probar cortes de red. |
+| EXTRA-02 | Aviso previo a vencimiento de aprobación de vaciado. | Hora del servidor, expiración real y no revelar credenciales. |
+| EXTRA-03 | Descargar informe mínimo del ensayo de restauración. | Sin secretos ni datos comerciales; permisos y privacidad. |
+| EXTRA-04 | Lista de dispositivos que requieren revisión tras restauración o vaciado. | No tratar dispositivos desconectados como sincronizados. |
+| EXTRA-05 | Diagnóstico de versiones Web/servidor más visible. | No exponer rutas, PID o información sensible públicamente. |
+| EXTRA-06 | Guía de reversión por versión en el Panel de Windows. | Ensayo en Windows real con copia aislada y validación de firma. |
+| EXTRA-07 | Historial de rotación de claves sin mostrar secretos. | Modelo de custodia y auditoría, con acceso restringido. |
+| EXTRA-08 | Detección de importaciones repetidas antes de escribir. | Identidad de archivo, modificaciones legítimas y falsos positivos. |
+| EXTRA-09 | Panel de inconsistencias inventario-finanzas por período. | Definir reglas y fuentes con especialista; no corregir automáticamente. |
+| EXTRA-10 | Simulador de corte de red para las pruebas de venta y colas. | Base ficticia, verificación de idempotencia y restauración. |
+| EXTRA-11 | Ensayo de accesibilidad del tutor con lector y dispositivos táctiles. | Usuarios voluntarios, consentimiento y reporte verificable. |
+| EXTRA-12 | Alertas de caducidad de certificados y copias. | Política de notificación y destinatarios acordados; evitar exponer datos privados. |

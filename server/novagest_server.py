@@ -2693,7 +2693,19 @@ def operations_checklist(h, u, _):
 def operations_status(h, u, _):
     control = dict(q("SELECT * FROM operation_control WHERE id=1", one=True))
     control["plan"] = public_maintenance_plan()
-    h.send_json(200, {"ok": True, "maintenance": control if u["role"] == "ADMINISTRADOR" else {"enabled": control["enabled"], "plan": control["plan"]}})
+    response = {"ok": True, "maintenance": control if u["role"] == "ADMINISTRADOR" else {"enabled": control["enabled"], "plan": control["plan"]}}
+    if u["role"] == "ADMINISTRADOR":
+        plan, observed = control["plan"], now()
+        if plan is None:
+            state = "not_published"
+        elif plan["startsAt"] > observed:
+            state = "scheduled"
+        elif plan["endsAt"] <= observed:
+            state = "overdue_active" if control["enabled"] else "expired"
+        else:
+            state = "published"
+        response["noticeStatus"] = {"state": state, "observedAt": observed}
+    h.send_json(200, response)
 
 
 @route("POST", "/api/operations/maintenance-plan", roles={"ADMINISTRADOR"})

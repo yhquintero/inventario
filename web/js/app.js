@@ -2608,8 +2608,12 @@ const resetLabels = { products:"Productos", movements:"Movimientos", cuadres:"Cu
 
 function operationsView() {
   const data = ui.operationsData;
-  const maintenance = data?.maintenance || store.maintenance;
+  const maintenance = store.maintenance || data?.maintenance;
   const timestamp = x => x ? new Date(x * 1000).toLocaleString("es") : "Sin reporte";
+  const noticeText = {not_published: "No hay aviso público vigente.", scheduled: "Aviso publicado para una fecha futura.", published: "Aviso publicado; el horario indicado ya comenzó.", expired: "El horario del aviso terminó; ya no se muestra como anuncio previo.", overdue_active: "La hora estimada de fin pasó, pero el mantenimiento sigue activo."};
+  // No presentar una muestra anterior como actual si otro cliente cambió el estado.
+  const sameSample = data?.maintenance && !!data.maintenance.enabled === !!maintenance?.enabled && JSON.stringify(data.maintenance.plan ?? null) === JSON.stringify(maintenance?.plan ?? null);
+  const notice = sameSample ? data.noticeStatus : null;
   return `<section class="card"><h2>Centro de operaciones</h2><p>Mantenimiento y sesiones con reportes de sincronización. Solo Administrador.</p>
     <button class="btn" data-act="operations-refresh">Actualizar centro</button>
     <h3>${maintenance?.enabled ? "Mantenimiento activo" : "Mantenimiento no activo"}</h3>
@@ -2617,7 +2621,7 @@ function operationsView() {
     <label>Motivo<input id="maintenanceReason" maxlength="300" placeholder="Preparar copia, restauración o vaciado"></label>
     <button class="btn danger" data-act="maintenance-toggle" data-enabled="${maintenance?.enabled ? "false" : "true"}">${maintenance?.enabled ? "Finalizar mantenimiento" : "Activar mantenimiento"}</button>
     <p class="hint">Restringe el acceso a Administradores, bloquea escrituras operativas y persiste tras reiniciarlo. Un equipo desconectado puede no conocer todavía el mantenimiento; coordina primero con los usuarios. Copias, ensayo y recuperación administrativa permanecen disponibles.</p>
-    <details class="mt14"><summary>Horario estimado y aviso previo (públicos)</summary><p class="hint">No incluya información privada. Anunciar no activa el mantenimiento; el cambio de estado sigue siendo manual. Al finalizar, el aviso ya iniciado deja de mostrarse; un aviso futuro se conserva. Usa Retirar aviso para cancelarlo. Horas en la zona local de este equipo.</p><label>Inicio previsto<input type="datetime-local" id="maintenanceStarts"></label><label>Fin estimado<input type="datetime-local" id="maintenanceEnds"></label><label>Aviso público<textarea id="maintenanceMessage" maxlength="300" rows="2"></textarea></label><div class="row mt12"><button type="button" class="btn" data-act="maintenance-plan-save">Publicar aviso</button><button type="button" class="btn ghost" data-act="maintenance-plan-clear">Retirar aviso</button></div></details>
+    <details class="mt14"><summary>Horario estimado y aviso previo (públicos)</summary><p role="status">${notice && noticeText[notice.state] ? `${esc(noticeText[notice.state])} Consultado: ${esc(timestamp(notice.observedAt))}.` : "Pulsa Actualizar centro para conocer el estado del aviso."}</p>${notice && maintenance?.plan ? `<p>Inicio: ${esc(timestamp(maintenance.plan.startsAt))} · Fin estimado: ${esc(timestamp(maintenance.plan.endsAt))}</p>` : ""}<p class="hint">No incluya información privada. Anunciar no activa el mantenimiento; el cambio de estado sigue siendo manual. Al finalizar, el aviso ya iniciado deja de mostrarse; un aviso futuro se conserva. Usa Retirar aviso para cancelarlo. Horas en la zona local de este equipo.</p><label>Inicio previsto<input type="datetime-local" id="maintenanceStarts"></label><label>Fin estimado<input type="datetime-local" id="maintenanceEnds"></label><label>Aviso público<textarea id="maintenanceMessage" maxlength="300" rows="2"></textarea></label><div class="row mt12"><button type="button" class="btn" data-act="maintenance-plan-save">Publicar aviso</button><button type="button" class="btn ghost" data-act="maintenance-plan-clear">Retirar aviso</button></div></details>
     <h3>Preparación y salud / reapertura</h3>
     ${data?.checklist ? `<ul><li>Copia de menos de 24 horas: ${data.checklist.backupRecent ? "Sí" : "NO"}</li><li>Última copia ensayada, con misma huella: ${data.checklist.rehearsed ? "Sí" : "NO"}</li><li>Sesiones con pendientes: ${data.checklist.pendingSessions}; sin reporte reciente: ${data.checklist.unknownSessions}</li></ul><p class="hint">${esc(data.checklist.note)}</p>` : `<p>Actualiza el centro para revisar la preparación antes de operar.</p>`}
     <details><summary>Historial persistente de alertas de salud</summary><p class="hint">Se toma una muestra cada diez minutos mientras el servidor está activo y al actualizar este centro. No envía notificaciones externas. Solo se inspecciona HTTPS local, no el certificado del proxy.</p>${(data?.events || []).map(event => `<p>${esc(timestamp(event.observed_at))} · ${event.active ? "⚠ Activa" : "✓ Sin alerta"} · ${esc(event.message)}</p>`).join("")}</details>
@@ -5749,7 +5753,7 @@ function onClick(e) {
   else if (act === "operations-refresh") {
     Promise.all([api("/operations/status"), api("/devices"), api("/operations/checklist"), api("/operations/requests")]).then(([status, devices, safety, approvals]) => {
       if (!status.ok || !devices.ok || !safety.ok || !approvals.ok) return toast(status.error || devices.error || safety.error || approvals.error || "No se pudo consultar el centro.", "err");
-      ui.operationsData = { ...devices, ...safety, requests: approvals.requests, maintenance: status.maintenance }; store.maintenance = status.maintenance; render();
+      ui.operationsData = { ...devices, ...safety, requests: approvals.requests, maintenance: status.maintenance, noticeStatus: status.noticeStatus }; store.maintenance = { ...status.maintenance, enabled: !!status.maintenance.enabled }; render();
     }).catch(() => toast("No se pudo consultar el centro.", "err"));
   }
   else if (act === "critical-approve") {
@@ -5798,7 +5802,7 @@ function onClick(e) {
     const confirmChange = summary => { confirmModal(summary, () => {
       api("/operations/maintenance", { method: "POST", body: { enabled, reason } }).then(r => {
         if (!r.ok) return toast(r.error, "err");
-        store.maintenance = r.maintenance; ui.maintenanceEntered = false; ui.operationsData = null; toast(enabled ? "Mantenimiento activado" : "Operaciones reanudadas", "ok"); render();
+        store.maintenance = { ...r.maintenance, enabled: !!r.maintenance.enabled }; ui.maintenanceEntered = false; ui.operationsData = null; toast(enabled ? "Mantenimiento activado" : "Operaciones reanudadas", "ok"); render();
       });
     }); render(); };
     if (enabled) confirmChange("¿Pausar todas las escrituras operativas? Coordina antes con los usuarios.");
@@ -6323,7 +6327,7 @@ async function refreshMaintenance(manual = false) {
     const planChanged = JSON.stringify(store.maintenance?.plan) !== JSON.stringify(status.plan);
     store.maintenance = { ...store.maintenance, enabled: status.enabled, plan: status.plan };
     if (manual) feedback(`${status.enabled ? "El mantenimiento continúa. Solo Administradores pueden acceder." : "La Web está disponible. Mantenimiento finalizado."} Comprobado a las ${new Date().toLocaleTimeString("es")}.`);
-    if (changed || planChanged) { if (changed) ui.maintenanceEntered = false; render(); }
+    if (changed || planChanged) { if (changed) ui.maintenanceEntered = false; if (ui.operationsData) ui.operationsData.noticeStatus = null; render(); }
     if (manual && !status.enabled) toast("Disponibilidad confirmada: mantenimiento finalizado.", "ok");
   } catch {
     if (manual) feedback("No se pudo verificar la disponibilidad. Revisa la conexión e inténtalo de nuevo. Se conserva el último estado conocido; no se ha desactivado el mantenimiento.");
