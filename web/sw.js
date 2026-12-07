@@ -1,4 +1,6 @@
 /* Service worker: la interfaz abre al instante y sin conexión; los datos (/api) siempre van al servidor.
+   v99: separa el módulo Servicios de Inventario; agrega cancelación auditada, líneas múltiples en facturas,
+        pagos conciliados y notas de crédito append-only con saldo calculado sin asumir pagos por cuenta elegida.
    v98: corrige la acción Agregar a mis servicios al separar el ID de la plantilla del ID persistido,
         añade guía del flujo de factura comercial y vista previa del desglose antes de emitir.
    v52: tema Nebula (fondo índigo noche, acentos cian neón), mapa de calor y barras de categoría con degradado.
@@ -49,7 +51,7 @@
         identificadores criptográficos y defensas de navegador contra scripts inyectados.
    v69: Nebula Quantum Financial Cockpit (NCIF Cuba + NIIF/IFRS), seguridad ECC P-256 y retiro de importador de libros personales Excel.
    v97: paletas/modos globales en el Panel, acceso destacado al importador Transfermóvil y parser en el shell offline. */
-const CACHE = "novagest-v98";
+const CACHE = "novagest-v99";
 const SHELL = [
   "./js/fpa.js",
   "./access-diagnostics.html", "./css/access-diagnostics.css", "./js/access-diagnostics.js",

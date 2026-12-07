@@ -640,22 +640,30 @@ test("Inventario muestra el almacén en uso y el botón de importar", () => {
   assert.match(html, /data-act="print"/);
 });
 
-test("Servicios informáticos: explorar y agregar sin mezclar servicios con stock", () => {
+test("Servicios vive en Operación, separado de Inventario, con facturas y conciliación", () => {
   const originalServices = store.state.services;
   const originalServiceJobs = store.state.serviceJobs;
   const originalRole = store.state.session.role;
   const stock = store.state.products[0].stockActual;
   try {
     store.state.services = [];
-    const html = go("inventory");
-    assert.match(html, /＋ Nuevo servicio/);
-    assert.match(html, /Ver \d+ ideas de servicios y agregarlas al catálogo/);
+    const inventoryHtml = go("inventory");
+    assert.doesNotMatch(inventoryHtml, /Servicios informáticos|Nuevo servicio|ideas para TCP y MiPyme/);
+    const html = go("services");
+    assert.match(html, /id="servicesModuleTitle">Servicios/);
+    assert.match(html, /Nuevo servicio/);
+    assert.match(html, /Catálogo de \d+ servicios conocidos/);
     assert.match(html, /Revisión y diagnóstico/);
     assert.match(html, /Arquitectura y puesta en marcha/);
     assert.match(html, /cracks, activadores no autorizados ni elusión de licencias/);
     assert.match(html, /data-service-add="revision-puesto"/);
     assert.match(html, /id="savedServiceSearch"/);
     assert.match(html, /id="serviceStatusFilter"/);
+    const newServiceButton = { dataset: { act: "new-service" }, tagName: "BUTTON" };
+    getEl("app").dispatch("click", { target: { closest: () => newServiceButton }, preventDefault() {} });
+    assert.match(getEl("app").innerHTML, /id="serviceForm"/);
+    const closeButton = { dataset: { act: "close-modal" }, tagName: "BUTTON" };
+    getEl("app").dispatch("click", { target: { closest: () => closeButton }, preventDefault() {} });
 
     // Recorre la acción real de delegación del botón de idea referencial: su ID no es un ID guardado.
     const addButton = { dataset: { serviceAdd: "revision-puesto" }, tagName: "BUTTON" };
@@ -673,8 +681,9 @@ test("Servicios informáticos: explorar y agregar sin mezclar servicios con stoc
     assert.equal(job.error, undefined);
     const subtotal = 150;
     const invoice = { documentType: "COMMERCIAL_INVOICE_NOT_TAX", number: "COM-20261206-ABCDEF123456",
-      issueDate: "2026-12-06", dueDate: "2026-12-20", currency: "USD", description: "Configuración inicial",
-      quantity: 2.5, unitPrice: 60, subtotal, discount: 0, taxableAmount: subtotal, taxRate: 0,
+      issueDate: "2026-12-06", dueDate: "2026-12-20", currency: "USD", description: "Diagnóstico inicial · Configuración",
+      lines: [{ description: "Diagnóstico inicial", quantity: 1, unitPrice: 50 }, { description: "Configuración", quantity: 2, unitPrice: 50 }],
+      quantity: 1, unitPrice: subtotal, subtotal, discount: 0, taxableAmount: subtotal, taxRate: 0,
       taxAmount: 0, total: subtotal, prepaid: 0, amountDue: subtotal, paymentAccountId: "not-a-secret-id",
       paymentAccountLabel: "Transfermóvil · •••• 1234", notes: "Término comercial", issuedAt: Date.now() };
     assert.match(store.saveServiceInvoice(job.id, { ...invoice, total: 151 }).error, /totales/);
@@ -682,13 +691,43 @@ test("Servicios informáticos: explorar y agregar sin mezclar servicios con stoc
     assert.match(store.saveServiceInvoice(job.id, invoice).error, /inmutable/);
     assert.match(store.saveServiceJob({ id: job.id, serviceId: created.id, customerId: "c1", hours: 2,
       deliverables: "Otro alcance", quoteAmount: 120, currency: "USD", status: "PLANNED" }).error, /factura comercial/);
-    const jobHtml = go("inventory");
+    const jobHtml = go("services");
     assert.match(jobHtml, /COM-20261206-ABCDEF123456/);
     assert.match(jobHtml, /PDF factura comercial/);
     assert.match(jobHtml, /Excel factura/);
+    assert.match(jobHtml, /data-void-service-invoice=/, "una factura sin movimientos se puede anular comercialmente con motivo");
     assert.match(jobHtml, /María Pérez/);
     assert.match(jobHtml, /Para crear una factura/);
     assert.match(jobHtml, /Imprimir cotización/);
+    assert.equal(store.serviceInvoiceAmounts(store.state.serviceJobs.find((item) => item.id === job.id)).paid, 0,
+      "una cuenta vinculada no implica pago recibido");
+    assert.equal(store.recordServiceInvoicePayment(job.id, { amount: 50, date: "2026-12-06", reference: "COMPROBANTE-1" }).error, undefined);
+    assert.equal(store.serviceInvoiceAmounts(store.state.serviceJobs.find((item) => item.id === job.id)).due, 100);
+    assert.match(store.recordServiceInvoicePayment(job.id, { amount: 101, date: "2026-12-06" }).error, /supera el saldo/);
+    const note = store.recordServiceCreditNote(job.id, { amount: 25, reason: "Ajuste acordado con el cliente" });
+    assert.equal(note.error, undefined);
+    assert.equal(store.serviceInvoiceAmounts(store.state.serviceJobs.find((item) => item.id === job.id)).due, 75);
+    const invoiceHtml = go("services");
+    assert.match(invoiceHtml, /Historial de pagos y notas/);
+    assert.match(invoiceHtml, /data-cancel-service-job=/);
+    const invoiceJob = store.state.serviceJobs.find((item) => item.id === job.id);
+    assert.equal(store.cancelServiceJob(job.id, "Cliente solicitó detener el trabajo").error, undefined);
+    assert.equal(invoiceJob.status, "CANCELLED");
+    assert.ok(invoiceJob.invoice, "cancelar un trabajo no elimina ni modifica la factura emitida");
+    assert.match(go("services"), /CANCELADO/);
+    assert.doesNotMatch(go("services"), /data-cancel-service-job=/, "un trabajo cancelado no puede cancelarse de nuevo");
+    const voidJob = store.saveServiceJob({ serviceId: created.id, customerId: "c1", hours: 1,
+      deliverables: "Servicio de prueba para anulación", quoteAmount: 150, currency: "USD", status: "PLANNED" });
+    assert.equal(voidJob.error, undefined);
+    const voidInvoice = { ...invoice, number: "COM-20261206-ABCDEF123457", description: "Servicio anulable", lines: [{ description: "Servicio anulable", quantity: 1, unitPrice: 150 }], quantity: 1, unitPrice: 150, issuedAt: Date.now() };
+    assert.match(store.saveServiceInvoice(voidJob.id, { ...voidInvoice, taxRate: 10, taxAmount: 15, total: 165, amountDue: 165 }).error, /No se habilitan cálculos fiscales/);
+    assert.match(store.saveServiceInvoice(voidJob.id, { ...voidInvoice, prepaid: 10, amountDue: 140 }).error, /registra cada pago recibido/);
+    assert.equal(store.saveServiceInvoice(voidJob.id, voidInvoice).error, undefined);
+    const voidResult = store.recordServiceCreditNote(voidJob.id, { amount: 150, reason: "Emisión duplicada por error", void: true });
+    assert.equal(voidResult.error, undefined);
+    assert.equal(store.state.serviceJobs.find((item) => item.id === voidJob.id).invoiceCredits[0].void, true);
+    assert.equal(store.serviceInvoiceAmounts(store.state.serviceJobs.find((item) => item.id === voidJob.id)).due, 0);
+    assert.match(go("services"), /ANULADA COMERCIALMENTE/);
     assert.match(jobHtml, /data-service-status="DRAFT"/);
     const serviceUi = readFileSync(join(root, "web/js/app.js"), "utf8");
     assert.match(serviceUi, /function serviceJobModal\(/);
@@ -696,13 +735,16 @@ test("Servicios informáticos: explorar y agregar sin mezclar servicios con stoc
     assert.match(serviceUi, /function serviceInvoiceModal\(/);
     assert.match(serviceUi, /function exportServiceInvoiceXlsx\(/);
     assert.match(serviceUi, /COMMERCIAL_INVOICE_NOT_TAX/);
+    assert.match(serviceUi, /Líneas de detalle \(hasta 5\)/);
+    assert.doesNotMatch(serviceUi, /<label>Impuesto \(%\)/);
+    assert.match(serviceUi, /Anular factura comercial/);
     assert.match(serviceUi, /no es factura fiscal/i);
     assert.equal(store.deleteServiceJob(job.id).ok, true);
     assert.equal(store.deleteService(created.id).ok, true);
     assert.ok(store.state.services[0].deletedAt, "archivar conserva el registro con marca de borrado lógico");
 
     store.state.session.role = "VENDEDOR";
-    assert.doesNotMatch(go("inventory"), /＋ Nuevo servicio|data-service-add=/, "los roles sin permiso no reciben controles de edición");
+    assert.doesNotMatch(go("services"), /＋ Nuevo servicio|data-service-add=|data-pay-service-invoice=/, "los roles sin permiso no reciben controles de edición");
     assert.match(store.saveService({ name: "Servicio bloqueado", category: "Otro" }).error, /no puede administrar/);
   } finally {
     store.state.services = originalServices;

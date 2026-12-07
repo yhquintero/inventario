@@ -1705,19 +1705,33 @@ class Store {
     if (!can(this.state.session?.role, "INVENTORY_EDIT")) return { error: "Tu rol no puede emitir facturas de servicios." };
     const job = (this.state.serviceJobs || []).find((item) => item.id === jobId && !item.deletedAt);
     if (!job) return { error: "Trabajo no encontrado." };
+    if (job.status === "CANCELLED") return { error: "No se puede emitir una factura nueva para un trabajo cancelado." };
     if (job.invoice) return { error: "Este trabajo ya tiene una factura comercial emitida e inmutable." };
     if (!invoice || invoice.documentType !== "COMMERCIAL_INVOICE_NOT_TAX" || !/^COM-\d{8}-[A-F0-9]{12}$/.test(String(invoice.number || ""))) return { error: "La factura comercial no es válida." };
     if ((this.state.serviceJobs || []).some((item) => item.id !== job.id && item.invoice?.number === invoice.number)) return { error: "Ya existe una factura con esta referencia." };
+    if (Number(invoice.taxRate || 0) !== 0 || Number(invoice.taxAmount || 0) !== 0) return { error: "No se habilitan cálculos fiscales; confirma jurisdicción y requisitos antes de incorporarlos." };
+    if (Number(invoice.prepaid || 0) !== 0) return { error: "No registres anticipos al emitir: registra cada pago recibido en el historial conciliado de la factura." };
     const amountFields = ["quantity", "unitPrice", "subtotal", "discount", "taxableAmount", "taxRate", "taxAmount", "total", "prepaid", "amountDue"];
     if (amountFields.some((key) => !Number.isFinite(Number(invoice[key])) || Number(invoice[key]) < 0 || Number(invoice[key]) > 1e12)) return { error: "Los importes de factura deben ser números finitos no negativos dentro del límite permitido." };
     if (Number(invoice.quantity) <= 0 || Number(invoice.quantity) > 1e9 || Number(invoice.taxRate) > 100) return { error: "La cantidad o tasa impositiva supera el límite permitido." };
+    let invoiceLines = null;
+    if (invoice.lines !== undefined) {
+      if (!Array.isArray(invoice.lines) || invoice.lines.length < 1 || invoice.lines.length > 5) return { error: "La factura debe incluir de 1 a 5 líneas." };
+      invoiceLines = [];
+      for (const line of invoice.lines) {
+        const description = String(line?.description || "").trim();
+        const quantity = Number(line?.quantity), unitPrice = Number(line?.unitPrice);
+        if (Object.keys(line || {}).some((key) => !["description", "quantity", "unitPrice"].includes(key)) || description.length < 1 || description.length > 500 || !Number.isFinite(quantity) || quantity <= 0 || quantity > 100000 || !Number.isFinite(unitPrice) || unitPrice < 0 || unitPrice > 1e12) return { error: "Una línea de factura no es válida." };
+        invoiceLines.push({ description, quantity, unitPrice: round2(unitPrice) });
+      }
+    }
     const validDate = (value) => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ""))) return false;
       const parsed = new Date(`${value}T00:00:00.000Z`);
       return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
     };
     if (!validDate(invoice.issueDate) || !validDate(invoice.dueDate) || invoice.dueDate < invoice.issueDate || !["USD", "CUP", "MLC", "EUR"].includes(invoice.currency)) return { error: "Fecha o moneda de factura no válida." };
-    const subtotal = round2(Number(invoice.quantity) * Number(invoice.unitPrice));
+    const subtotal = invoiceLines ? round2(invoiceLines.reduce((sum, line) => sum + round2(line.quantity * line.unitPrice), 0)) : round2(Number(invoice.quantity) * Number(invoice.unitPrice));
     const taxable = round2(subtotal - Number(invoice.discount));
     const taxAmount = round2(taxable * Number(invoice.taxRate) / 100);
     const total = round2(taxable + taxAmount);
@@ -1725,6 +1739,7 @@ class Store {
     const clean = {
       documentType: "COMMERCIAL_INVOICE_NOT_TAX", number: String(invoice.number), issueDate: invoice.issueDate, dueDate: invoice.dueDate,
       currency: invoice.currency, description: String(invoice.description || "").trim().slice(0, 2000),
+      ...(invoiceLines ? { lines: invoiceLines } : {}),
       quantity: Number(invoice.quantity), unitPrice: Number(invoice.unitPrice), subtotal, discount: Number(invoice.discount),
       taxableAmount: taxable, taxRate: Number(invoice.taxRate), taxAmount, total, prepaid: Number(invoice.prepaid), amountDue: round2(total - Number(invoice.prepaid)),
       paymentAccountId: invoice.paymentAccountId ? String(invoice.paymentAccountId).slice(0, 64) : null,
@@ -1739,6 +1754,71 @@ class Store {
     this.audit("SERVICE_COMMERCIAL_INVOICE_ISSUED", "serviceInvoice", `${clean.number} · ${clean.currency} ${clean.total}`, job.id);
     this.emit();
     return { ok: true, id: job.id, number: clean.number };
+  }
+
+  cancelServiceJob(id, reason) {
+    if (!can(this.state.session?.role, "INVENTORY_EDIT")) return { error: "Tu rol no puede gestionar trabajos de servicios." };
+    const job = (this.state.serviceJobs || []).find((item) => item.id === id && !item.deletedAt);
+    if (!job) return { error: "Trabajo no encontrado." };
+    if (["COMPLETED", "CANCELLED"].includes(job.status)) return { error: "Solo se pueden cancelar trabajos planificados o en curso." };
+    const cleanReason = String(reason || "").trim();
+    if (cleanReason.length < 3 || cleanReason.length > 500) return { error: "Indica un motivo de cancelación (3–500 caracteres)." };
+    const actor = String(this.state.session?.displayName || "sistema").slice(0, 120);
+    const event = { id: uid("svc"), type: "CANCELLED", reason: cleanReason, at: Date.now(), by: actor };
+    (job.history ||= []).push(event);
+    job.status = "CANCELLED";
+    job.cancelReason = cleanReason;
+    job.cancelledAt = event.at;
+    job.cancelledBy = actor;
+    job.updatedAt = event.at;
+    job.updatedBy = actor;
+    this.audit("SERVICE_JOB_CANCEL", "serviceJob", `${job.id} · ${cleanReason}`, job.id);
+    this.emit();
+    return { ok: true, id: job.id };
+  }
+
+  serviceInvoiceAmounts(job) {
+    const invoice = job?.invoice;
+    if (!invoice) return { paid: 0, credited: 0, due: 0 };
+    const paid = round2((job.invoicePayments || []).reduce((sum, item) => sum + Number(item.amount || 0), 0));
+    const credited = round2((job.invoiceCredits || []).reduce((sum, item) => sum + Number(item.amount || 0), 0));
+    return { paid, credited, due: round2(Math.max(0, Number(invoice.total) - paid - credited)) };
+  }
+
+  recordServiceInvoicePayment(jobId, input) {
+    if (!can(this.state.session?.role, "INVENTORY_EDIT")) return { error: "Tu rol no puede registrar pagos de servicios." };
+    const job = (this.state.serviceJobs || []).find((item) => item.id === jobId && !item.deletedAt && item.invoice);
+    if (!job) return { error: "No se encontró una factura comercial para este trabajo." };
+    const amount = round2(Number(input?.amount)), date = String(input?.date || ""), reference = String(input?.reference || "").trim();
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 1e12) return { error: "El importe del pago debe ser positivo y válido." };
+    const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00.000Z`) : null;
+    if (!parsedDate || !Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date) return { error: "La fecha del pago no es válida." };
+    if (reference.length > 300) return { error: "La referencia del pago no puede superar 300 caracteres." };
+    const balance = this.serviceInvoiceAmounts(job);
+    if (amount > balance.due) return { error: "El pago supera el saldo pendiente actual." };
+    const payment = { id: uid("spay"), amount: round2(amount), date, reference, at: Date.now(), by: String(this.state.session?.displayName || "sistema").slice(0, 120) };
+    (job.invoicePayments ||= []).push(payment);
+    this.audit("SERVICE_INVOICE_PAYMENT_RECORDED", "serviceInvoice", `${job.invoice.number} · ${payment.amount} ${job.invoice.currency}`, job.id);
+    this.emit();
+    return { ok: true, id: payment.id };
+  }
+
+  recordServiceCreditNote(jobId, input) {
+    if (!can(this.state.session?.role, "INVENTORY_EDIT")) return { error: "Tu rol no puede registrar notas de crédito." };
+    const job = (this.state.serviceJobs || []).find((item) => item.id === jobId && !item.deletedAt && item.invoice);
+    if (!job) return { error: "No se encontró una factura comercial para este trabajo." };
+    const amount = round2(Number(input?.amount)), reason = String(input?.reason || "").trim();
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 1e12) return { error: "El importe de la nota debe ser positivo y válido." };
+    if (reason.length < 3 || reason.length > 500) return { error: "Indica un motivo (3–500 caracteres)." };
+    const balance = this.serviceInvoiceAmounts(job);
+    const isVoid = input?.void === true;
+    if (isVoid && ((job.invoicePayments || []).length || (job.invoiceCredits || []).length || Number(job.invoice.prepaid || 0) !== 0 || amount !== Number(job.invoice.total))) return { error: "La anulación comercial completa solo es posible antes de registrar pagos o notas; conserva la factura y emite una nota de crédito parcial si corresponde." };
+    if (!isVoid && amount > balance.due) return { error: "La nota supera el saldo pendiente. Para reembolsos de pagos registrados, usa el proceso de reembolso externo y conserva su comprobante." };
+    const note = { id: uid("scn"), number: `NC-${Date.now().toString(36).toUpperCase()}-${uid("x").slice(-6).toUpperCase()}`, amount: round2(amount), reason, ...(isVoid ? { void: true } : {}), at: Date.now(), by: String(this.state.session?.displayName || "sistema").slice(0, 120) };
+    (job.invoiceCredits ||= []).push(note);
+    this.audit(isVoid ? "SERVICE_COMMERCIAL_INVOICE_VOIDED" : "SERVICE_INVOICE_CREDIT_NOTE", "serviceInvoice", `${note.number} · ${note.amount} ${job.invoice.currency} · ${reason}`, job.id);
+    this.emit();
+    return { ok: true, id: note.id, number: note.number };
   }
 
   deleteServiceJob(id) {
