@@ -1491,6 +1491,7 @@ function serviceHubMarkup(canEdit) {
   return `<section class="card service-hub" aria-labelledby="serviceHubTitle">
     <div class="service-hub-head"><div><h3 id="serviceHubTitle">🧰 Servicios informáticos</h3><p class="hint">${services.length} servicio(s) en tu catálogo · ideas para TCP y MiPyme, desde revisión hasta puesta en marcha.</p></div>${canEdit ? `<button type="button" class="btn service-new-btn" data-act="new-service" aria-label="＋ Nuevo servicio"><span class="service-new-icon" aria-hidden="true">+</span><span>Nuevo servicio</span></button>` : ""}</div>
     <p class="service-safety-note">Guía referencial, editable y no exhaustiva; no es un catálogo oficial ni fija precios o requisitos legales. Define el alcance y valida licencias, garantías y permisos con el cliente. Para activaciones, solo licencias legítimas o software libre: no se ofrecen cracks, activadores no autorizados ni elusión de licencias.</p>
+    ${canEdit ? `<p class="service-invoice-guide"><b>Para crear una factura:</b> agrega una idea o crea un servicio → pulsa <b>＋ Asignar trabajo</b> y elige cliente, alcance e importe → en el trabajo guardado, pulsa <b>＋ Crear factura comercial</b>. Las facturas emitidas tendrán acciones para PDF y Excel.</p>` : ""}
     ${canEdit ? `<details class="service-guide"><summary>Ver ${IT_SERVICE_CATALOG.length} ideas de servicios y agregarlas al catálogo</summary>
       <div class="service-guide-tools"><input type="search" id="serviceCatalogSearch" placeholder="Buscar servicio o tarea…" aria-label="Buscar en ideas de servicios"><select id="serviceCategoryFilter" aria-label="Filtrar ideas por categoría"><option value="">Todas las categorías</option>${IT_SERVICE_CATEGORIES.map((category) => `<option value="${esc(category)}">${esc(category)}</option>`).join("")}</select></div>
       <div class="service-template-grid">${templates}</div>
@@ -1575,9 +1576,37 @@ function serviceInvoiceModal(job) {
       <label class="span-2">Cuenta propia Transfermóvil (opcional)<select name="paymentAccountId"><option value="">— No indicar cuenta —</option>${accountOptions}</select><small>Cuenta enmascarada; no se copia el número completo a la factura. La selección no verifica pagos.</small></label>
       <label class="span-2">Condiciones / notas<textarea name="notes" maxlength="1000" rows="2" placeholder="Condiciones comerciales, alcance excluido, método de pago"></textarea></label>
     </div>
+    <div class="service-invoice-preview" id="serviceInvoicePreview" aria-live="polite" aria-atomic="true"></div>
     ${accounts.length ? "" : `<p class="hint">No hay cuentas disponibles o tu rol no tiene permiso de lectura del directorio. Se puede emitir sin indicar una cuenta.</p>`}
     <p class="hint">Los totales se calculan en la moneda elegida y se redondean a 2 decimales. Guardar la factura bloquea la edición del trabajo para preservar la copia emitida.</p>
     <div class="row mt14"><button class="btn">Emitir factura comercial</button><button type="button" class="btn ghost" data-act="close-modal">Cancelar</button></div>`, "serviceInvoiceForm", `data-job-id="${esc(job.id)}"`);
+}
+
+function updateServiceInvoicePreview(form) {
+  const preview = document.getElementById("serviceInvoicePreview");
+  if (!preview || !form) return;
+  const field = (name) => Number(form.elements.namedItem(name)?.value);
+  const quantity = field("quantity"), unitPrice = field("unitPrice");
+  const discount = field("discount"), taxRate = field("taxRate"), prepaid = field("prepaid");
+  const currency = ["USD", "CUP", "MLC", "EUR"].includes(form.elements.namedItem("currency")?.value)
+    ? form.elements.namedItem("currency").value : "USD";
+  const inputsValid = [quantity, unitPrice, discount, taxRate, prepaid].every(Number.isFinite)
+    && quantity > 0 && quantity <= 100000 && unitPrice >= 0 && unitPrice <= 1e12
+    && discount >= 0 && discount <= 1e12 && taxRate >= 0 && taxRate <= 100 && prepaid >= 0 && prepaid <= 1e12;
+  if (!inputsValid) {
+    preview.innerHTML = `<p class="service-invoice-preview-error">Completa cantidades e importes dentro de los límites permitidos para ver el total.</p>`;
+    return;
+  }
+  const subtotal = round2(quantity * unitPrice);
+  const taxable = round2(subtotal - discount);
+  const tax = round2(taxable * taxRate / 100);
+  const total = round2(taxable + tax);
+  if (discount > subtotal || prepaid > total || ![subtotal, taxable, tax, total].every(Number.isFinite)) {
+    preview.innerHTML = `<p class="service-invoice-preview-error">El descuento debe ser menor o igual al subtotal y el anticipo no puede superar el total.</p>`;
+    return;
+  }
+  const money = (value) => `${new Intl.NumberFormat("es", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value)} ${currency}`;
+  preview.innerHTML = `<strong>Vista previa del desglose</strong><dl><dt>Subtotal</dt><dd>${money(subtotal)}</dd><dt>Descuento</dt><dd>−${money(discount)}</dd><dt>Base imponible informativa</dt><dd>${money(taxable)}</dd><dt>Impuesto (${taxRate}%)</dt><dd>${money(tax)}</dd><dt class="service-invoice-total">Total</dt><dd class="service-invoice-total">${money(total)}</dd><dt>Anticipo</dt><dd>${money(prepaid)}</dd><dt>Saldo pendiente</dt><dd><b>${money(round2(total - prepaid))}</b></dd></dl>`;
 }
 
 function makeServiceInvoice(job, form) {
@@ -5573,7 +5602,11 @@ function bindApp() {
     render();
   });
 
-  $("#serviceInvoiceForm")?.addEventListener("submit", (e) => {
+  const serviceInvoiceForm = ui.modal?.includes('id="serviceInvoiceForm"') ? $("#serviceInvoiceForm") : null;
+  serviceInvoiceForm?.addEventListener("input", () => updateServiceInvoicePreview(serviceInvoiceForm));
+  serviceInvoiceForm?.addEventListener("change", () => updateServiceInvoicePreview(serviceInvoiceForm));
+  if (serviceInvoiceForm) updateServiceInvoicePreview(serviceInvoiceForm);
+  serviceInvoiceForm?.addEventListener("submit", (e) => {
     e.preventDefault();
     if (!allowed("INVENTORY_EDIT")) return toast("Tu rol no puede emitir facturas de servicios.", "err");
     const job = (store.state.serviceJobs || []).find((item) => item.id === e.target.dataset.jobId && !item.deletedAt);
@@ -5882,7 +5915,9 @@ function onClick(e) {
     if (!allowed("INVENTORY_EDIT")) return toast("Tu rol no puede agregar servicios.", "err");
     const template = IT_SERVICE_CATALOG.find((item) => item.id === d.serviceAdd);
     if (!template) return toast("La idea de servicio ya no está disponible.", "err");
-    const r = store.saveService({ ...template, status: "DRAFT", currency: "USD", price: null });
+    // Las ideas del catálogo referencial traen su propio ID; no es un ID persistido en `services`.
+    // Si se pasa tal cual, saveService lo interpreta como edición y responde «Servicio no encontrado».
+    const r = store.saveService({ ...template, id: undefined, status: "DRAFT", currency: "USD", price: null });
     if (r.error) return toast(r.error, "err");
     toast(`«${template.name}» agregado como borrador. Completa su alcance y tarifa antes de ofrecerlo.`, "ok");
     return render();

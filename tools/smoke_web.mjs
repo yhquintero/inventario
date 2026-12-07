@@ -657,10 +657,12 @@ test("Servicios informáticos: explorar y agregar sin mezclar servicios con stoc
     assert.match(html, /id="savedServiceSearch"/);
     assert.match(html, /id="serviceStatusFilter"/);
 
-    const template = { name: "Revisión inicial de computadora o portátil", category: "Revisión y diagnóstico", description: "Inspección de equipo" };
-    const created = store.saveService({ ...template, status: "DRAFT", currency: "USD", price: null });
-    assert.equal(created.error, undefined);
-    assert.equal(store.state.services[0].name, "Revisión inicial de computadora o portátil");
+    // Recorre la acción real de delegación del botón de idea referencial: su ID no es un ID guardado.
+    const addButton = { dataset: { serviceAdd: "revision-puesto" }, tagName: "BUTTON" };
+    getEl("app").dispatch("click", { target: { closest: () => addButton }, preventDefault() {} });
+    const created = store.state.services.find((item) => !item.deletedAt);
+    assert.ok(created, "el botón «Agregar a mis servicios» debe crear un servicio desde la plantilla");
+    assert.equal(created.name, "Revisión inicial de computadora o portátil");
     assert.equal(store.state.services[0].status, "DRAFT");
     assert.equal(store.state.products[0].stockActual, stock, "guardar servicios no altera existencias de productos");
     assert.match(store.saveService({ name: store.state.services[0].name, category: store.state.services[0].category }).error, /Ya existe/);
@@ -685,6 +687,7 @@ test("Servicios informáticos: explorar y agregar sin mezclar servicios con stoc
     assert.match(jobHtml, /PDF factura comercial/);
     assert.match(jobHtml, /Excel factura/);
     assert.match(jobHtml, /María Pérez/);
+    assert.match(jobHtml, /Para crear una factura/);
     assert.match(jobHtml, /Imprimir cotización/);
     assert.match(jobHtml, /data-service-status="DRAFT"/);
     const serviceUi = readFileSync(join(root, "web/js/app.js"), "utf8");
