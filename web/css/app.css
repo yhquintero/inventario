@@ -658,8 +658,22 @@ tr.muted td { opacity: .55; }
 .hbar i { display: block; height: 100%; border-radius: 6px; }
 .list .li { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
 
-/* Catálogo de servicios de informática dentro de Inventario */
-.service-hub { margin-bottom: 16px; padding: 18px; }
+/* Módulo independiente de servicios */
+.services-module-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin: 4px 0 14px; }
+.services-module-head h1 { margin: 0; }
+.services-module-head .hint { margin: 5px 0 0; }
+.services-module-head .eyebrow { margin: 0 0 4px; color: var(--primary); font-size: 11px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; }
+.services-summary { margin-bottom: 14px; }
+.service-hub { margin-bottom: 16px; padding: 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow-sm, 0 2px 8px #0f172a0b); }
+.service-invoice-lines { min-width: 0; margin: 0; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }
+.service-invoice-lines legend { padding: 0 6px; font-weight: 750; }
+.service-invoice-line-head, .service-invoice-line { display: grid; grid-template-columns: minmax(0, 2fr) minmax(85px, .7fr) minmax(120px, 1fr); gap: 8px; align-items: center; }
+.service-invoice-line-head { padding: 3px 2px 6px; color: var(--muted); font-size: 11px; font-weight: 700; }
+.service-invoice-line { margin: 5px 0; }
+.service-invoice-history { width: 100%; margin-top: 8px; color: var(--muted); font-size: 11px; }
+.service-invoice-history summary { cursor: pointer; font-weight: 700; }
+.service-invoice-history ul { margin: 6px 0 0; padding-left: 18px; }
+.service-invoice-history li { margin: 4px 0; }
 .service-hub-head, .service-entry-head, .service-entry-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .service-hub-head { margin-bottom: 8px; }
 .service-hub-head h3 { margin: 0 0 3px; color: var(--ink); font-size: 17px; }
@@ -678,7 +692,10 @@ tr.muted td { opacity: .55; }
 .service-guide { margin: 10px 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
 .service-guide > summary { color: var(--primary); font-weight: 750; cursor: pointer; }
 .service-guide-tools { display: grid; grid-template-columns: minmax(180px, 2fr) minmax(180px, 1fr); gap: 9px; margin: 12px 0; }
-.service-template-grid, .service-entry-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+.service-template-category { margin-top: 13px; }
+.service-template-category > h4 { margin: 0 0 2px; color: var(--ink); font-size: 13px; }
+.service-template-category[hidden] { display: none !important; }
+.service-template-grid, .service-entry-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
 .service-template-card, .service-entry-card { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
 .service-template-card[hidden] { display: none !important; }
 .service-template-meta { display: block; margin-bottom: 5px; color: var(--primary); font-size: 10px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; }
@@ -708,7 +725,7 @@ tr.muted td { opacity: .55; }
 .service-quote-summary { display: flex; justify-content: space-between; gap: 8mm; }
 .service-quote-disclaimer { margin-top: 15mm; color: #475569; font-size: 9pt; }
 @media (max-width: 760px) { .service-template-grid, .service-entry-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 520px) { .service-hub { padding: 13px; } .service-hub-head { align-items: flex-start; flex-direction: column; } .service-template-grid, .service-entry-grid, .service-guide-tools, .service-entry-toolbar { grid-template-columns: 1fr; } .service-entry-foot, .service-job-card { align-items: flex-start; flex-direction: column; } }
+@media (max-width: 520px) { .service-hub { padding: 13px; } .services-module-head { align-items: flex-start; flex-direction: column; } .service-hub-head { align-items: flex-start; flex-direction: column; } .service-template-grid, .service-entry-grid, .service-guide-tools, .service-entry-toolbar { grid-template-columns: 1fr; } .service-entry-foot, .service-job-card { align-items: flex-start; flex-direction: column; } .service-invoice-line-head { display: none; } .service-invoice-line { grid-template-columns: 1fr 75px 105px; gap: 5px; } }
 @page servicequote { size: A4 portrait; margin: 18mm; }
 @media print {
   html.print-service-invoice #app, html.print-service-invoice .toast, html.print-service-invoice .celebrate { display: none !important; }

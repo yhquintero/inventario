@@ -66,13 +66,23 @@ check(server.validate_change(base, con_job, "VENDEDOR", set())[0] == 403,
 invoice = {"documentType": "COMMERCIAL_INVOICE_NOT_TAX", "number": "COM-20261206-ABCDEF123456",
            "issueDate": "2026-12-06", "dueDate": "2026-12-20", "currency": "USD",
            "description": "Trabajo de soporte", "quantity": 2, "unitPrice": 50, "subtotal": 100,
-           "discount": 10, "taxableAmount": 90, "taxRate": 10, "taxAmount": 9, "total": 99,
-           "prepaid": 20, "amountDue": 79, "paymentAccountId": None,
+           "discount": 10, "taxableAmount": 90, "taxRate": 0, "taxAmount": 0, "total": 90,
+           "prepaid": 0, "amountDue": 90, "paymentAccountId": None,
            "paymentAccountLabel": "", "notes": "Comercial", "issuedAt": 1796515200000, "issuedBy": "Prueba"}
 con_factura = copy.deepcopy(con_job)
 con_factura["serviceJobs"][0]["invoice"] = copy.deepcopy(invoice)
 check(server.validate_change(con_job, con_factura, "ADMINISTRADOR", set()) is None,
       "ADMINISTRADOR puede emitir una factura comercial con totales consistentes")
+factura_fiscal_no_autorizada = copy.deepcopy(con_job)
+factura_fiscal_no_autorizada["serviceJobs"][0]["invoice"] = copy.deepcopy(invoice)
+factura_fiscal_no_autorizada["serviceJobs"][0]["invoice"].update({"taxRate": 10, "taxAmount": 9, "total": 99, "amountDue": 79})
+check(server.validate_change(con_job, factura_fiscal_no_autorizada, "ADMINISTRADOR", set())[0] == 400,
+      "el servidor no permite cálculos fiscales nuevos sin jurisdicción confirmada")
+anticipo_no_conciliado = copy.deepcopy(con_job)
+anticipo_no_conciliado["serviceJobs"][0]["invoice"] = copy.deepcopy(invoice)
+anticipo_no_conciliado["serviceJobs"][0]["invoice"].update({"prepaid": 20, "amountDue": 70})
+check(server.validate_change(con_job, anticipo_no_conciliado, "ADMINISTRADOR", set())[0] == 400,
+      "el servidor exige registrar cualquier anticipo como pago conciliado separado")
 cuenta_falsa = copy.deepcopy(con_factura)
 cuenta_falsa["serviceJobs"][0]["invoice"]["paymentAccountId"] = "a" * 32
 query_real = server.q
@@ -93,6 +103,59 @@ check(server.validate_change(con_factura, edit_factura, "ADMINISTRADOR", set())[
 remove_factura = copy.deepcopy(con_job)
 check(server.validate_change(con_factura, remove_factura, "ADMINISTRADOR", set())[0] == 409,
       "el servidor bloquea la eliminación de la factura emitida")
+
+# Líneas múltiples y registros de pago/notas: el documento original permanece inmutable.
+lineas = copy.deepcopy(con_job)
+lineas["serviceJobs"][0]["invoice"] = copy.deepcopy(invoice)
+lineas["serviceJobs"][0]["invoice"].update({
+    "description": "Diagnóstico · Configuración", "lines": [
+        {"description": "Diagnóstico", "quantity": 1, "unitPrice": 50},
+        {"description": "Configuración", "quantity": 1, "unitPrice": 50},
+    ], "quantity": 1, "unitPrice": 100,
+})
+check(server.validate_change(con_job, lineas, "ADMINISTRADOR", set()) is None,
+      "el servidor acepta factura con varias líneas y subtotal recalculado")
+mal_lineas = copy.deepcopy(lineas)
+mal_lineas["serviceJobs"][0]["invoice"]["lines"][1]["unitPrice"] = 99
+check(server.validate_change(con_job, mal_lineas, "ADMINISTRADOR", set())[0] == 400,
+      "el servidor rechaza líneas de factura cuyo subtotal no coincide")
+con_pago = copy.deepcopy(con_factura)
+con_pago["serviceJobs"][0]["invoicePayments"] = [{"id": "pay-1", "amount": 30, "date": "2026-12-06", "reference": "REC-1", "at": 1796515200000, "by": "Prueba"}]
+check(server.validate_change(con_factura, con_pago, "ADMINISTRADOR", set()) is None,
+      "el servidor acepta un pago parcial explícito y fechado")
+pago_alterado = copy.deepcopy(con_pago)
+pago_alterado["serviceJobs"][0]["invoicePayments"][0]["amount"] = 31
+check(server.validate_change(con_pago, pago_alterado, "ADMINISTRADOR", set())[0] == 409,
+      "el servidor impide editar un pago ya conciliado")
+con_nota = copy.deepcopy(con_pago)
+con_nota["serviceJobs"][0]["invoiceCredits"] = [{"id": "credit-1", "number": "NC-TEST-20261206", "amount": 10,
+    "reason": "Ajuste acordado", "at": 1796515200000, "by": "Prueba"}]
+check(server.validate_change(con_pago, con_nota, "ADMINISTRADOR", set()) is None,
+      "el servidor acepta nota de crédito con motivo y referencia")
+con_anulacion = copy.deepcopy(con_factura)
+con_anulacion["serviceJobs"][0]["invoiceCredits"] = [{"id": "void-1", "number": "NC-VOID-20261206", "amount": 90,
+    "reason": "Factura emitida por error", "void": True, "at": 1796515200000, "by": "Prueba"}]
+check(server.validate_change(con_factura, con_anulacion, "ADMINISTRADOR", set()) is None,
+      "el servidor acepta anulación comercial completa como ajuste append-only")
+anulacion_con_pago = copy.deepcopy(con_pago)
+anulacion_con_pago["serviceJobs"][0]["invoiceCredits"] = copy.deepcopy(con_anulacion["serviceJobs"][0]["invoiceCredits"])
+check(server.validate_change(con_pago, anulacion_con_pago, "ADMINISTRADOR", set())[0] == 400,
+      "el servidor no permite anular una factura con pagos ya registrados")
+nota_alterada = copy.deepcopy(con_nota)
+nota_alterada["serviceJobs"][0]["invoiceCredits"].pop()
+check(server.validate_change(con_nota, nota_alterada, "ADMINISTRADOR", set())[0] == 409,
+      "el servidor impide borrar una nota de crédito del historial")
+
+cancelado = copy.deepcopy(con_job)
+cancelado["serviceJobs"][0].update({"status": "CANCELLED", "cancelReason": "Cliente cambió de alcance",
+    "cancelledAt": 1796515200000, "cancelledBy": "Prueba", "history": [{"id": "cancel-1", "type": "CANCELLED",
+    "reason": "Cliente cambió de alcance", "at": 1796515200000, "by": "Prueba"}]})
+check(server.validate_change(con_job, cancelado, "ADMINISTRADOR", set()) is None,
+      "el servidor acepta cancelación con motivo e historial auditable")
+reabierto = copy.deepcopy(cancelado)
+reabierto["serviceJobs"][0]["status"] = "PLANNED"
+check(server.validate_change(cancelado, reabierto, "ADMINISTRADOR", set())[0] in {400, 409},
+      "el servidor impide reabrir una cancelación sobrescribiendo su historial")
 full_account = copy.deepcopy(con_job)
 full_account["serviceJobs"][0]["invoice"] = copy.deepcopy(invoice)
 full_account["serviceJobs"][0]["invoice"]["accountNumber"] = "1234567890123456"

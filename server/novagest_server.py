@@ -1634,11 +1634,99 @@ def validate_change(old, new, role, closed):
     prior_jobs = by_id(old.get("serviceJobs"))
     current_jobs = by_id(new.get("serviceJobs"))
     invoice_numbers = set()
+    credit_note_numbers = set()
     for rid, job in current_jobs.items():
-        if not isinstance(job, dict) or not isinstance(job.get("invoice"), dict):
+        if not isinstance(job, dict):
+            continue
+        prior_job = prior_jobs.get(rid) if isinstance(prior_jobs.get(rid), dict) else {}
+        history = job.get("history", [])
+        old_history = prior_job.get("history", [])
+        if (not isinstance(history, list) or not isinstance(old_history, list)
+                or history[:len(old_history)] != old_history or len(history) > 1000):
+            return 409, "El historial del trabajo no puede modificarse ni eliminarse."
+        if len(history) > 1:
+            return 400, "Solo se permite un evento de cancelación por trabajo."
+        for entry in history:
+            if (not isinstance(entry, dict) or set(entry) != {"id", "type", "reason", "at", "by"}
+                    or not isinstance(entry.get("id"), str) or not 1 <= len(entry["id"]) <= 100
+                    or entry.get("type") != "CANCELLED"
+                    or not isinstance(entry.get("reason"), str) or not 3 <= len(entry["reason"]) <= 500
+                    or not isinstance(entry.get("by"), str) or len(entry["by"]) > 120
+                    or not isinstance(entry.get("at"), (int, float)) or isinstance(entry.get("at"), bool)):
+                return 400, "Evento de historial del trabajo inválido."
+        if bool(history) != (job.get("status") == "CANCELLED"):
+            return 400, "Un evento de cancelación debe coincidir con el estado cancelado."
+        if job.get("status") == "CANCELLED":
+            if prior_job.get("status") != "CANCELLED" and prior_job.get("status") not in {"PLANNED", "IN_PROGRESS"}:
+                return 409, "Solo se pueden cancelar trabajos planificados o en curso."
+            if (not history or history[-1].get("type") != "CANCELLED"
+                    or job.get("cancelReason") != history[-1]["reason"]
+                    or job.get("cancelledAt") != history[-1]["at"]
+                    or job.get("cancelledBy") != history[-1]["by"]):
+                return 400, "La cancelación del trabajo requiere un motivo y evento de auditoría."
+        elif prior_job.get("status") == "CANCELLED":
+            return 409, "Un trabajo cancelado no puede reabrirse ni sobrescribir su historial."
+        payments = job.get("invoicePayments", [])
+        credits = job.get("invoiceCredits", [])
+        prior_payments = prior_job.get("invoicePayments", [])
+        prior_credits = prior_job.get("invoiceCredits", [])
+        if (not isinstance(payments, list) or not isinstance(credits, list)
+                or not isinstance(prior_payments, list) or not isinstance(prior_credits, list)
+                or payments[:len(prior_payments)] != prior_payments
+                or credits[:len(prior_credits)] != prior_credits
+                or len(payments) > 10000 or len(credits) > 10000):
+            return 409, "Los pagos y notas de crédito son un historial inmutable; no se pueden editar ni retirar."
+        if not isinstance(job.get("invoice"), dict):
+            if payments or credits:
+                return 400, "No se pueden registrar pagos o notas sin una factura comercial."
             continue
         invoice = job["invoice"]
-        invoice_fields = {"documentType", "number", "issueDate", "dueDate", "currency", "description", "quantity", "unitPrice", "subtotal", "discount", "taxableAmount", "taxRate", "taxAmount", "total", "prepaid", "amountDue", "paymentAccountId", "paymentAccountLabel", "notes", "issuedAt", "issuedBy"}
+        if prior_job.get("invoice") is None and (payments or credits):
+            return 400, "Registra pagos o notas después de emitir la factura comercial."
+        seen_events = set()
+        paid_total = Decimal("0")
+        credited_total = Decimal("0")
+        for event, kind in [(item, "payment") for item in payments] + [(item, "credit") for item in credits]:
+            if (not isinstance(event, dict) or not isinstance(event.get("id"), str)
+                    or not 1 <= len(event["id"]) <= 100 or event["id"] in seen_events
+                    or not isinstance(event.get("amount"), (int, float)) or isinstance(event.get("amount"), bool)
+                    or not math.isfinite(event["amount"]) or event["amount"] <= 0 or event["amount"] > guarda.MAX_MONEY
+                    or not isinstance(event.get("at"), (int, float)) or isinstance(event.get("at"), bool)
+                    or not math.isfinite(event["at"]) or event["at"] < 0 or event["at"] > 1e15
+                    or not isinstance(event.get("by"), str) or not event["by"] or len(event["by"]) > 120):
+                return 400, "Evento de pago o nota de crédito inválido."
+            seen_events.add(event["id"])
+            if kind == "payment":
+                if (set(event) != {"id", "amount", "date", "reference", "at", "by"}
+                        or not guarda._fecha_ok(event.get("date"))
+                        or not isinstance(event.get("reference"), str) or len(event["reference"]) > 300):
+                    return 400, "El registro explícito del pago no es válido."
+                paid_total += Decimal(str(event["amount"]))
+            else:
+                is_void = event.get("void") is True
+                base_credit_fields = {"id", "number", "amount", "reason", "at", "by"}
+                valid_credit_fields = set(event) == base_credit_fields or (is_void and set(event) == base_credit_fields | {"void"})
+                if (not valid_credit_fields
+                        or not isinstance(event.get("number"), str) or not re.fullmatch(r"NC-[A-Z0-9-]{8,60}", event["number"])
+                        or event["number"] in credit_note_numbers
+                        or not isinstance(event.get("reason"), str) or not 3 <= len(event["reason"]) <= 500):
+                    return 400, "La nota de crédito debe incluir una referencia única y un motivo."
+                credit_note_numbers.add(event["number"])
+                if is_void:
+                    try:
+                        full_void = (not payments and len(credits) == 1 and Decimal(str(invoice.get("prepaid", 0))) == 0
+                                     and Decimal(str(event["amount"])) == Decimal(str(invoice.get("total"))))
+                    except (InvalidOperation, ValueError, TypeError):
+                        full_void = False
+                    if not full_void:
+                        return 400, "La anulación comercial solo puede cubrir el total antes de registrar pagos o ajustes."
+                credited_total += Decimal(str(event["amount"]))
+        try:
+            if paid_total + credited_total > Decimal(str(invoice.get("total", 0))) + Decimal("0.001"):
+                return 400, "Los pagos y notas de crédito no pueden superar el total de la factura."
+        except (InvalidOperation, ValueError, TypeError):
+            return 400, "El saldo de pagos y notas no es válido."
+        invoice_fields = {"documentType", "number", "issueDate", "dueDate", "currency", "description", "lines", "quantity", "unitPrice", "subtotal", "discount", "taxableAmount", "taxRate", "taxAmount", "total", "prepaid", "amountDue", "paymentAccountId", "paymentAccountLabel", "notes", "issuedAt", "issuedBy"}
         if set(invoice) - invoice_fields:
             return 400, "La factura comercial contiene campos no admitidos."
         if (len(str(invoice.get("paymentAccountLabel") or "")) > 140
@@ -1680,7 +1768,24 @@ def validate_change(old, new, role, closed):
             dec = lambda value: Decimal(str(value))
             cents = lambda value: value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             q_invoice, price_invoice = dec(invoice["quantity"]), dec(invoice["unitPrice"])
-            sub_invoice = cents(q_invoice * price_invoice)
+            lines = invoice.get("lines")
+            if lines is not None:
+                if not isinstance(lines, list) or not 1 <= len(lines) <= 5:
+                    return 400, "La factura debe incluir de 1 a 5 líneas."
+                line_total = Decimal("0")
+                for line in lines:
+                    if (not isinstance(line, dict) or set(line) != {"description", "quantity", "unitPrice"}
+                            or not isinstance(line.get("description"), str) or not 1 <= len(line["description"].strip()) <= 500
+                            or any(not isinstance(line.get(key), (int, float)) or isinstance(line.get(key), bool)
+                                   or not math.isfinite(line[key]) or line[key] < 0 or line[key] > guarda.MAX_MONEY for key in ("quantity", "unitPrice"))
+                            or line.get("quantity", 0) <= 0 or line.get("quantity", 0) > guarda.MAX_QTY):
+                        return 400, "Una línea de factura no es válida."
+                    line_total += cents(dec(line["quantity"]) * dec(line["unitPrice"]))
+                sub_invoice = cents(line_total)
+                if q_invoice != 1 or price_invoice != sub_invoice:
+                    return 400, "El total de las líneas no coincide con el subtotal de factura."
+            else:
+                sub_invoice = cents(q_invoice * price_invoice)
             taxable_invoice = cents(sub_invoice - dec(invoice["discount"]))
             tax_invoice = cents(taxable_invoice * dec(invoice["taxRate"]) / Decimal("100"))
             total_invoice = cents(taxable_invoice + tax_invoice)
@@ -1697,6 +1802,12 @@ def validate_change(old, new, role, closed):
                 or abs(dec(invoice["amountDue"]) - due_invoice) > Decimal("0.001")):
             return 400, "El desglose y los totales de la factura comercial no coinciden."
         previous_invoice = (prior_jobs.get(rid) or {}).get("invoice") if isinstance(prior_jobs.get(rid), dict) else None
+        if previous_invoice is None and job.get("status") == "CANCELLED":
+            return 400, "No se puede emitir una factura nueva para un trabajo cancelado."
+        if previous_invoice is None and (dec(invoice["taxRate"]) != 0 or dec(invoice["taxAmount"]) != 0):
+            return 400, "No se habilitan cálculos fiscales sin confirmar jurisdicción y requisitos locales."
+        if previous_invoice is None and dec(invoice["prepaid"]) != 0:
+            return 400, "Registra los anticipos como pagos recibidos conciliados después de emitir la factura."
         if previous_invoice is None and invoice.get("paymentAccountId"):
             account_id = invoice.get("paymentAccountId")
             if not isinstance(account_id, str) or not re.fullmatch(r"[a-f0-9]{32}", account_id):
@@ -1711,6 +1822,9 @@ def validate_change(old, new, role, closed):
         current = current_jobs.get(rid)
         if previous_invoice is not None and (not isinstance(current, dict) or json.dumps(previous_invoice, sort_keys=True) != json.dumps(current.get("invoice"), sort_keys=True)):
             return 409, "Una factura comercial emitida es inmutable; no se permite alterarla ni retirarla."
+        if isinstance(previous, dict) and previous.get("status") == "CANCELLED":
+            if not isinstance(current, dict) or current.get("status") != "CANCELLED":
+                return 409, "Un trabajo cancelado no se puede eliminar ni reabrir; archívalo sin borrar el registro."
     old_products = by_id(old.get("products"))
     for rid, product in by_id(new.get("products")).items():
         prior = old_products.get(rid, {}).get("warehouseClearEpochs", {})
