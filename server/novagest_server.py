@@ -154,6 +154,8 @@ WRITE = {
     "settings": {"ADMINISTRADOR", "JEFE"},
     "warehouses": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ALMACENERO"},
     "warehouseEntries": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ALMACENERO"},
+    "suppliers": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ALMACENERO"},
+    "supplierReceipts": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ALMACENERO"},
     "customers": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ECONOMICO", "ALMACENERO", "VENDEDOR"},
     "credits": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ECONOMICO", "ALMACENERO", "VENDEDOR"},
     # Fichas de Costo y Controles IPV (módulo «Fichas de costo · IPV»)
@@ -179,6 +181,8 @@ READ = {
     "settings": {"ADMINISTRADOR", "JEFE"},
     "warehouses": set(ROLES),
     "warehouseEntries": set(ROLES),
+    "suppliers": set(ROLES),
+    "supplierReceipts": set(ROLES),
     "customers": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ECONOMICO", "ALMACENERO", "VENDEDOR"},
     "credits": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ECONOMICO", "ALMACENERO", "VENDEDOR"},
     "fichas": {"ADMINISTRADOR", "JEFE", "SUPERVISOR", "ECONOMICO", "CONTADOR", "AUDITOR", "ALMACENERO"},
@@ -3408,7 +3412,7 @@ def closed_set():
 
 # Secciones del estado que se indexan por registro para poder enviar solo lo que cambió (S-03).
 DELTA_SECTIONS = ("products", "services", "serviceJobs", "movements", "priceHistory", "cuadres", "rates",
-                  "warehouses", "warehouseEntries", "customers", "credits", "fichas", "ipvControls",
+                  "warehouses", "warehouseEntries", "customers", "credits", "suppliers", "supplierReceipts", "fichas", "ipvControls",
                   "surveys", "audit")
 # Versiones que se conservan en el índice; un cliente más atrasado recibe el estado completo.
 DELTA_KEEP = int(os.environ.get("DELTA_KEEP_VERSIONS", "400"))
@@ -3725,7 +3729,7 @@ def reset_preview():
         state = json.loads(row["data"]) if row["data"] else {}
         tables = {k: [dict(r) for r in q("SELECT * FROM " + t)] for k, t in RESET_TABLES.items()}
         counts = {k: len(state.get(k) or []) for k in ("products", "services", "serviceJobs", "movements", "cuadres", "rates", "priceHistory",
-                  "warehouses", "warehouseEntries", "customers", "credits", "fichas", "ipvControls", "surveys", "weekly", "audit")}
+                  "warehouses", "warehouseEntries", "customers", "credits", "suppliers", "supplierReceipts", "fichas", "ipvControls", "surveys", "weekly", "audit")}
         counts.update({k: len(v) for k, v in tables.items()})
         fingerprint = hashlib.sha256(json.dumps([row["version"], state, tables], sort_keys=True).encode()).hexdigest()
         return {"version": row["version"], "previewId": fingerprint, "counts": counts}
@@ -3787,7 +3791,7 @@ def reset_project(h, u, _):
     except Exception:
         return h.err(503, "No se pudo verificar la copia previa; no se borró nada.")
     clean = {key: [] for key in ("products", "services", "serviceJobs", "movements", "cuadres", "audit", "rates", "priceHistory",
-             "warehouses", "warehouseEntries", "customers", "credits", "fichas", "ipvControls", "surveys")}
+             "warehouses", "warehouseEntries", "customers", "credits", "suppliers", "supplierReceipts", "fichas", "ipvControls", "surveys")}
     clean.update(weekly={}, settings=(original or {}).get("settings", {}), resetEpoch=secrets.token_hex(16))
     clean, _changed = ensure_warehouses(clean)
     with _CHAIN_LOCK, _lock:

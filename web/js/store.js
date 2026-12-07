@@ -314,6 +314,8 @@ function emptyState() {
     warehouseEntries: [],
     customers: [],
     credits: [],
+    suppliers: [],
+    supplierReceipts: [],
     fichas: [],
     ipvControls: [],
     surveys: [],
@@ -337,7 +339,7 @@ function emptyState() {
     users: [],
   };
 }
-const SHARED = ["resetEpoch", "products", "services", "serviceJobs", "movements", "cuadres", "audit", "rates", "priceHistory", "weekly", "settings", "warehouses", "warehouseEntries", "customers", "credits", "fichas", "ipvControls", "surveys"];
+const SHARED = ["resetEpoch", "products", "services", "serviceJobs", "movements", "cuadres", "audit", "rates", "priceHistory", "weekly", "settings", "warehouses", "warehouseEntries", "customers", "credits", "suppliers", "supplierReceipts", "fichas", "ipvControls", "surveys"];
 
 /* ------------------------------------------------------------------
  * Tamaño del estado que viaja al servidor.
@@ -596,6 +598,8 @@ class Store {
     if (!Array.isArray(st.warehouseEntries)) { st.warehouseEntries = []; changed = true; }
     if (!Array.isArray(st.customers)) { st.customers = []; changed = true; }
     if (!Array.isArray(st.credits)) { st.credits = []; changed = true; }
+    if (!Array.isArray(st.suppliers)) { st.suppliers = []; changed = true; }
+    if (!Array.isArray(st.supplierReceipts)) { st.supplierReceipts = []; changed = true; }
     if (!Array.isArray(st.fichas)) { st.fichas = []; changed = true; }
     if (!Array.isArray(st.ipvControls)) { st.ipvControls = []; changed = true; }
     if (!Array.isArray(st.surveys)) { st.surveys = []; changed = true; }
@@ -1360,17 +1364,99 @@ class Store {
     return { ok: true, id: prev.id };
   }
 
+  saveCustomersBatch(rows) {
+    if (!can(this.state.session?.role, "CUSTOMER_EDIT")) return { error: "Tu rol no puede gestionar clientes." };
+    if (!Array.isArray(rows) || !rows.length) return { error: "Añade al menos un cliente." };
+    if (rows.length > 200) return { error: "El lote admite como máximo 200 clientes." };
+    const names = new Set(this.activeCustomers().map((x) => normName(x.name)));
+    const clean = [];
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i] || {};
+      const name = String(row.name || "").replace(/\s+/g, " ").trim();
+      if (name.length < 2) return { error: `Fila ${i + 1}: el nombre debe tener al menos 2 caracteres.` };
+      const key = normName(name);
+      if (names.has(key)) return { error: `Fila ${i + 1}: ya existe un cliente llamado «${name}» (o está repetido en el lote).` };
+      names.add(key);
+      const limitText = typeof row.creditLimitUsd === "string" ? row.creditLimitUsd.trim().replace(",", ".") : row.creditLimitUsd;
+      const limit = Number(limitText);
+      if (row.creditLimitUsd !== "" && row.creditLimitUsd != null && (!Number.isFinite(limit) || limit < 0)) return { error: `Fila ${i + 1}: el límite debe ser un número igual o mayor que cero.` };
+      clean.push({ name, phone: String(row.phone || "").trim(), email: String(row.email || "").trim(), address: String(row.address || "").trim(), notes: String(row.notes || "").trim(), creditLimitUsd: Math.max(0, Number.isFinite(limit) ? limit : 0) });
+    }
+    const who = this.state.session?.displayName || "sistema";
+    const now = Date.now();
+    for (const fields of clean) {
+      const cust = { id: uid("cust"), ...fields, createdAt: now, createdBy: who, updatedAt: now, updatedBy: who, deletedAt: null };
+      (this.state.customers ||= []).push(cust);
+      this.audit("CREATE", "customer", fields.name, cust.id);
+    }
+    this.state.customers.sort((a, b) => a.name.localeCompare(b.name, "es"));
+    this.emit();
+    return { ok: true, count: clean.length };
+  }
+
   deleteCustomer(id) {
     if (!can(this.state.session?.role, "CUSTOMER_EDIT")) return { error: "Tu rol no puede gestionar clientes." };
     const cust = this.customerById(id);
     if (!cust || cust.deletedAt) return { error: "Cliente no encontrado." };
-    const balance = this.customerBalance(id);
-    if (balance > 0) return { error: `«${cust.name}» aún debe ${round2(balance)} USD. Cobra sus fiados antes de eliminarlo.` };
     cust.deletedAt = Date.now();
     cust.deletedBy = this.state.session?.displayName;
     this.audit("TRASH", "customer", cust.name, id);
     this.emit();
     return { ok: true };
+  }
+
+  restoreCustomer(id) {
+    if (!can(this.state.session?.role, "CUSTOMER_EDIT")) return { error: "Tu rol no puede gestionar clientes." };
+    const cust = this.customerById(id);
+    if (!cust || !cust.deletedAt) return { error: "Cliente archivado no encontrado." };
+    if (this.activeCustomers().some((x) => x.id !== id && normName(x.name) === normName(cust.name))) return { error: "Ya existe un cliente activo con ese nombre." };
+    cust.deletedAt = null; delete cust.deletedBy;
+    this.audit("RESTORE", "customer", cust.name, id);
+    this.emit(); return { ok: true };
+  }
+
+  /* ================= PROVEEDORES Y ABASTECIMIENTO ================= */
+  activeSuppliers() { return (this.state.suppliers || []).filter((s) => !s.deletedAt); }
+  supplierById(id) { return (this.state.suppliers || []).find((s) => s.id === id) || null; }
+  saveSupplier(data) {
+    if (!can(this.state.session?.role, "WAREHOUSE_EDIT")) return { error: "Tu rol no puede gestionar proveedores." };
+    const name = String(data.name || "").replace(/\s+/g, " ").trim();
+    if (name.length < 2) return { error: "El nombre del proveedor es obligatorio." };
+    const duplicate = this.activeSuppliers().find((x) => x.id !== data.id && normName(x.name) === normName(name));
+    if (duplicate) return { error: `Ya existe un proveedor llamado «${duplicate.name}».` };
+    const fields = { name, contact: String(data.contact || "").trim(), phone: String(data.phone || "").trim(), email: String(data.email || "").trim(), address: String(data.address || "").trim(), notes: String(data.notes || "").trim(), updatedAt: Date.now(), updatedBy: this.state.session?.displayName || "sistema" };
+    let supplier;
+    if (data.id) { supplier = this.supplierById(data.id); if (!supplier || supplier.deletedAt) return { error: "Proveedor no encontrado." }; Object.assign(supplier, fields); }
+    else { supplier = { id: uid("sup"), ...fields, createdAt: Date.now(), createdBy: this.state.session?.displayName || "sistema", deletedAt: null }; (this.state.suppliers ||= []).push(supplier); }
+    this.audit(data.id ? "UPDATE" : "CREATE", "supplier", name, supplier.id); this.emit(); return { ok: true, id: supplier.id };
+  }
+  archiveSupplier(id) {
+    if (!can(this.state.session?.role, "WAREHOUSE_EDIT")) return { error: "Tu rol no puede gestionar proveedores." };
+    const supplier = this.supplierById(id); if (!supplier || supplier.deletedAt) return { error: "Proveedor no encontrado." };
+    supplier.deletedAt = Date.now(); supplier.deletedBy = this.state.session?.displayName || "sistema";
+    this.audit("TRASH", "supplier", supplier.name, id); this.emit(); return { ok: true };
+  }
+  receiveFromSupplier(data) {
+    if (!can(this.state.session?.role, "WAREHOUSE_EDIT")) return { error: "Tu rol no puede registrar abastecimientos." };
+    const supplier = this.supplierById(data.supplierId);
+    if (!supplier || supplier.deletedAt) return { error: "Selecciona un proveedor activo." };
+    const product = this.state.products.find((p) => p.id === data.productId && !p.deletedAt);
+    if (!product) return { error: "Selecciona un producto activo." };
+    const warehouse = this.warehouseById(data.warehouseId);
+    if (!warehouse || warehouse.deletedAt || !warehouse.active) return { error: "Selecciona un almacén activo." };
+    const quantity = Number(data.quantity), unitCost = Number(data.unitCostUsd) || 0;
+    if (!(quantity > 0) || !Number.isFinite(quantity)) return { error: "La cantidad debe ser mayor que cero." };
+    if (unitCost < 0 || !Number.isFinite(unitCost)) return { error: "El costo unitario no puede ser negativo." };
+    const date = String(data.date || todayISO());
+    const ref = String(data.reference || "").trim();
+    const stockBefore = this.stockIn(product, warehouse.id);
+    const movement = this.saveMovement({ productId: product.id, type: "ENTRADA", quantity, date, center: "ABASTECIMIENTO", warehouseId: warehouse.id, notes: `Proveedor: ${supplier.name}${ref ? ` · Documento: ${ref}` : ""} · Costo unitario USD: ${round2(unitCost)}` });
+    if (movement.error) return movement;
+    const receipt = { id: uid("rec"), supplierId: supplier.id, supplierName: supplier.name, productId: product.id, productName: product.name, warehouseId: warehouse.id, warehouseName: warehouse.name, movementId: movement.id, date, quantity, unitCostUsd: round2(unitCost), totalUsd: round2(quantity * unitCost), reference: ref, notes: String(data.notes || "").trim(), createdAt: Date.now(), createdBy: this.state.session?.displayName || "sistema" };
+    (this.state.supplierReceipts ||= []).unshift(receipt);
+    this.logEntry({ warehouseId: warehouse.id, date, kind: "ABASTECIMIENTO", source: `Proveedor: ${supplier.name}${ref ? ` · ${ref}` : ""}`, summary: `Recepción de ${quantity} × ${product.name} desde ${supplier.name}`, items: [{ productId: product.id, productName: product.name, field: "stock", old: stockBefore, new: this.stockIn(product, warehouse.id) }], counts: { productos: 1, unidades: quantity } });
+    this.audit("RECEIVE", "supplier", `${supplier.name} · ${quantity} × ${product.name} → ${warehouse.name}`, receipt.id);
+    this.emit(); return { ok: true, id: receipt.id, totalUsd: receipt.totalUsd };
   }
 
   /** Crea un fiado manual (sin venta de inventario, ej. un préstamo o una venta anotada a mano). */
@@ -1395,6 +1481,51 @@ class Store {
     this.audit("CREDIT", "credit", `Fiado ${total} USD a ${cust.name}${credit.concept ? ` · ${credit.concept}` : ""}`, credit.id);
     this.emit();
     return { ok: true, id: credit.id, total };
+  }
+
+  /** Crea varios fiados manuales de forma atómica: valida lote y límites antes de guardar. */
+  createCreditsBatch(rows = []) {
+    if (!can(this.state.session?.role, "CUSTOMER_EDIT")) return { error: "Tu rol no puede registrar fiados." };
+    if (!Array.isArray(rows) || !rows.length) return { error: "Agrega al menos un fiado." };
+    if (rows.length > 200) return { error: "El lote admite como máximo 200 fiados." };
+    const projected = new Map();
+    const clean = [];
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i] || {};
+      const customerId = String(row.customerId || "");
+      const customer = this.customerById(customerId);
+      if (!customer || customer.deletedAt) return { error: `Fila ${i + 1}: elige un cliente activo.` };
+      const date = String(row.date || todayISO());
+      const dateCheck = new Date(`${date}T00:00:00`);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(dateCheck.getTime()) || dateCheck.toISOString().slice(0, 10) !== date) return { error: `Fila ${i + 1}: fecha no válida (usa AAAA-MM-DD).` };
+      if (this.isClosed(date)) return { error: `Fila ${i + 1}: ${this.closedErr(date).error}` };
+      const amountText = typeof row.totalUsd === "string" ? row.totalUsd.trim().replace(",", ".") : row.totalUsd;
+      const total = round2(amountText);
+      if (!(total > 0)) return { error: `Fila ${i + 1}: el importe debe ser mayor que cero.` };
+      const dueDate = String(row.dueDate || "");
+      const dueCheck = dueDate ? new Date(`${dueDate}T00:00:00`) : null;
+      if (dueDate && (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || Number.isNaN(dueCheck.getTime()) || dueCheck.toISOString().slice(0, 10) !== dueDate)) return { error: `Fila ${i + 1}: fecha de vencimiento no válida.` };
+      const prior = projected.has(customerId) ? projected.get(customerId) : this.customerBalance(customerId);
+      const limit = Number(customer.creditLimitUsd) || 0;
+      if (limit > 0 && round2(prior + total) > limit) return { error: `Fila ${i + 1}: el lote supera el límite de crédito de «${customer.name}» (${limit} USD). Saldo previo del lote: ${prior} USD.` };
+      projected.set(customerId, round2(prior + total));
+      clean.push({ customer, customerId, date, dueDate, total, concept: String(row.concept || row.notes || "Fiado manual").trim(), notes: String(row.notes || "").trim() });
+    }
+    const who = this.state.session?.displayName || "sistema";
+    const now = Date.now();
+    const credits = clean.map(({ customer, customerId, date, dueDate, total, concept, notes }) => ({
+      id: uid("cred"), customerId, customerName: customer.name, date, dueDate,
+      totalUsd: total, paidUsd: 0, origin: "MANUAL", concept,
+      movementIds: [], warehouseId: this.activeWarehouseId(), center: "", notes,
+      payments: [], createdAt: now, createdBy: who, deletedAt: null,
+    }));
+    this.state.credits ||= [];
+    for (const credit of credits) {
+      this.state.credits.unshift(credit);
+      this.audit("CREDIT", "credit", `Fiado ${credit.totalUsd} USD a ${credit.customerName}${credit.concept ? ` · ${credit.concept}` : ""}`, credit.id);
+    }
+    this.emit();
+    return { ok: true, count: credits.length, total: round2(credits.reduce((sum, credit) => sum + credit.totalUsd, 0)) };
   }
 
   /** Registra un abono/cobro parcial o total de un fiado. */

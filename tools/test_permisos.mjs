@@ -222,6 +222,8 @@ const SECCIONES = {
   settings: ["SETTINGS_EDIT"],
   warehouses: ["WAREHOUSE_EDIT"],
   warehouseEntries: ["WAREHOUSE_EDIT"],
+  suppliers: ["WAREHOUSE_EDIT"],
+  supplierReceipts: ["WAREHOUSE_EDIT"],
   customers: ["CUSTOMER_EDIT"],
   credits: ["CUSTOMER_EDIT"],
   fichas: ["IPV_EDIT"],

@@ -16,6 +16,8 @@ import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
+const appSource = readFileSync(join(root, "web/js/app.js"), "utf8");
+const storeSource = readFileSync(join(root, "web/js/store.js"), "utf8");
 const tmp = mkdtempSync(join(tmpdir(), "novagest-web-"));
 cpSync(join(root, "web/js"), join(tmp, "js"), { recursive: true });
 cpSync(join(root, "web/vendor"), join(tmp, "vendor"), { recursive: true });
@@ -1445,7 +1447,7 @@ await atest("Sin solicitudes (rol sin permisos) el panel las oculta y mantiene e
 });
 
 /* ----------------------------- PWA sin conexión y metadatos ----------------------------- */
-console.log("\nWeb · NovaGest v1.0.0 · Licencia WhatsApp, escáner, clientes y fiados\n");
+console.log("\nWeb · NovaGest v1.1.0 · Licencia WhatsApp, escáner, clientes y fiados\n");
 
 test("Clientes y fiados: saldo, estados y abonos visibles", () => {
   const html = go("customers");
@@ -1458,9 +1460,44 @@ test("Clientes y fiados: saldo, estados y abonos visibles", () => {
   assert.match(app.innerHTML, /VENCIDO|PARCIAL/);
   assert.match(app.innerHTML, /data-pay-credit="cr1"/);
   assert.match(app.innerHTML, /data-act="export-credits"/);
+  assert.match(app.innerHTML, /data-act="bulk-credits"/);
+  app.dispatch("click", { target: { closest: () => ({ dataset: { act: "bulk-credits" }, tagName: "BUTTON" }), tagName: "BUTTON" }, preventDefault() {} });
+  assert.match(app.innerHTML, /bulkCreditForm/);
+  assert.match(app.innerHTML, /Importar CSV o Excel/);
   app.dispatch("click", { target: { closest: () => ({ dataset: { payCredit: "cr1" }, tagName: "BUTTON" }), tagName: "BUTTON" }, preventDefault() {} });
   assert.match(app.innerHTML, /creditPayForm/);
   assert.match(app.innerHTML, /Registrar abono/);
+});
+
+test("Clientes: alta por lote, Id, suma de límites y archivo restaurable", () => {
+  app.dispatch("click", { target: { closest: () => ({ dataset: { custTab: "clientes" }, tagName: "BUTTON" }), tagName: "BUTTON" }, preventDefault() {} });
+  const html = go("customers");
+  assert.match(html, /<th>Id<\/th><th>Cliente<\/th>/);
+  assert.match(html, /Total USD:/);
+  assert.match(appSource, /Alta múltiple/);
+  assert.match(appSource, /bulkCreditModal\(\)/);
+  assert.match(appSource, /Importar CSV o Excel/);
+  assert.match(storeSource, /createCreditsBatch\(rows = \[\]\)/);
+  assert.match(storeSource, /saveCustomersBatch\(rows\)/);
+  assert.match(storeSource, /restoreCustomer\(id\)/);
+});
+
+test("Proveedores: recepción se integra al flujo de almacén", () => {
+  const html = go("suppliers");
+  assert.match(html, /Directorio de proveedores/);
+  assert.match(html, /Recepciones abastecidas/);
+  assert.match(appSource, /Recibir mercancía/);
+  assert.match(storeSource, /receiveFromSupplier\(data\)/);
+  assert.match(storeSource, /kind: "ABASTECIMIENTO"/);
+  assert.match(appSource, /ABASTECIMIENTO: "Abastecimiento"/);
+});
+
+test("Contratos: impresión con advertencia legal y referencias oficiales", () => {
+  const html = go("contracts");
+  assert.match(html, /Plantilla orientativa, no asesoría/i);
+  assert.match(html, /ACUERDO DE COMPRAVENTA/);
+  assert.match(appSource, /classList\.add\("print-contract"\)/);
+  assert.match(html, /Decreto 167\/2026|Ley 149\/2022/);
 });
 
 test("Venta rápida: escáner, código de barras y cobro a fiado", () => {

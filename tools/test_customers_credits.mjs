@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Pruebas de Clientes, Fiados y Códigos de barras (Web · NovaGest v1.0.0).
+ * Pruebas de Clientes, Fiados y Códigos de barras (Web · NovaGest v1.1.0).
  *
  *   node tools/test_customers_credits.mjs
  */
@@ -32,7 +32,7 @@ const test = (name, fn) => {
   catch (e) { fail++; console.log(`  ✖ ${name}\n     ${e.message}`); }
 };
 
-console.log("\nNovaGest v1.0.0 · Clientes, fiados y códigos de barras\n");
+console.log("\nNovaGest v1.1.0 · Clientes, fiados y códigos de barras\n");
 
 store.state.session = { id: 1, username: "admin", displayName: "Prueba", role: "ADMINISTRADOR" };
 store.ensureWarehouses();
@@ -146,11 +146,66 @@ test("POS valida todas las líneas antes de alterar movimientos o fiados", () =>
   store.state.session.role = "ADMINISTRADOR";
 });
 
-test("no se borra un cliente con deuda ni un fiado con abonos", () => {
+test("archivar un cliente conserva la deuda y protege el historial con abonos", () => {
   const c = store.activeCustomers()[0];
-  assert.match(store.deleteCustomer(c.id).error, /debe/);
+  const balance = store.customerBalance(c.id);
+  assert.ok(balance > 0);
+  assert.equal(store.deleteCustomer(c.id).ok, true);
+  assert.equal(store.customerById(c.id).deletedAt > 0, true);
+  assert.equal(store.customerBalance(c.id), balance);
+  assert.match(store.createCredit({ customerId: c.id, totalUsd: 1 }).error, /cliente válido/);
+  assert.equal(store.restoreCustomer(c.id).ok, true);
   const paid = store.activeCredits().find((x) => x.customerId === c.id && (x.payments || []).length);
   assert.match(store.deleteCredit(paid.id).error, /abonos/);
+});
+
+test("alta múltiple valida todo el lote antes de guardar", () => {
+  const before = store.activeCustomers().length;
+  assert.match(store.saveCustomersBatch([{name:"Nuevo lote"},{name:"María Pérez"}]).error, /ya existe/i);
+  assert.equal(store.activeCustomers().length, before);
+  const r = store.saveCustomersBatch([{name:"Lote Uno", phone:"555"},{name:"Lote Dos", creditLimitUsd:"20,50"}]);
+  assert.equal(r.count, 2);
+  assert.equal(store.activeCustomers().find((x) => x.name === "Lote Dos").creditLimitUsd, 20.5);
+  assert.equal(store.activeCustomers().length, before + 2);
+});
+
+test("alta múltiple de fiados es atómica y aplica el límite acumulado por cliente", () => {
+  const one = store.activeCustomers().find((x) => x.name === "Lote Uno");
+  const two = store.activeCustomers().find((x) => x.name === "Lote Dos");
+  const beforeCount = store.activeCredits().length;
+  const good = store.createCreditsBatch([
+    {customerId:one.id, date:todayISO(), totalUsd:"12,50", concept:"Fiado A"},
+    {customerId:two.id, date:todayISO(), totalUsd:8, concept:"Fiado B"},
+  ]);
+  assert.equal(good.error, undefined);
+  assert.equal(good.count, 2);
+  assert.equal(good.total, 20.5);
+  assert.equal(store.activeCredits().length, beforeCount + 2);
+  const maria = store.activeCustomers().find((x) => x.name === "María Pérez");
+  const beforeBalance = store.customerBalance(maria.id);
+  const beforeFailedCount = store.activeCredits().length;
+  const bad = store.createCreditsBatch([
+    {customerId:maria.id, date:todayISO(), totalUsd:200},
+    {customerId:maria.id, date:todayISO(), totalUsd:100},
+  ]);
+  assert.match(bad.error, /límite/i);
+  assert.equal(store.activeCredits().length, beforeFailedCount);
+  assert.equal(store.customerBalance(maria.id), beforeBalance);
+});
+
+test("proveedor abastece el almacén con movimiento y trazabilidad", () => {
+  const supplier = store.saveSupplier({name:"Proveedor de prueba", phone:"555-0101"});
+  assert.equal(supplier.error, undefined);
+  const product = store.state.products.find((p) => p.id === "p1");
+  const before = store.stockIn(product, wid);
+  const receipt = store.receiveFromSupplier({supplierId:supplier.id, productId:product.id, warehouseId:wid, date:"2026-10-12", quantity:3, unitCostUsd:12, reference:"F-100"});
+  assert.equal(receipt.error, undefined);
+  assert.equal(store.stockIn(product, wid), before + 3);
+  assert.equal(store.state.supplierReceipts[0].movementId != null, true);
+  assert.equal(store.state.supplierReceipts[0].totalUsd, 36);
+  store.state.session.role = "AUDITOR";
+  assert.match(store.saveSupplier({name:"No permitido"}).error, /rol/);
+  store.state.session.role = "ADMINISTRADOR";
 });
 
 console.log(`\n${ok} pruebas correctas, ${fail} fallidas`);
