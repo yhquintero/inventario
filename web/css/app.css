@@ -664,6 +664,8 @@ tr.muted td { opacity: .55; }
 .service-hub-head { margin-bottom: 8px; }
 .service-hub-head h3 { margin: 0 0 3px; color: var(--ink); font-size: 17px; }
 .service-hub-head .hint { margin: 0; }
+.service-new-btn { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.service-new-icon { display: inline-grid; width: 22px; height: 22px; place-items: center; border-radius: 50%; background: color-mix(in srgb, white 22%, transparent); font-size: 20px; font-weight: 500; line-height: 1; }
 .service-safety-note { margin: 10px 0 12px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--primary) 22%, var(--line)); border-left: 4px solid var(--primary); border-radius: 9px; background: color-mix(in srgb, var(--primary) 6%, var(--surface)); color: var(--muted); font-size: 12px; line-height: 1.5; }
 .service-guide { margin: 10px 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
 .service-guide > summary { color: var(--primary); font-weight: 750; cursor: pointer; }
@@ -681,13 +683,15 @@ tr.muted td { opacity: .55; }
 .service-status.active { background: var(--ok-soft); color: var(--ok); }
 .service-entry-included { padding-top: 7px; border-top: 1px solid var(--line); }
 .service-entry-foot { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); color: var(--ink); font-size: 12px; }
-.service-entry-actions { display: flex; gap: 5px; }
+.service-entry-actions { display: flex; flex-wrap: wrap; gap: 5px; }
 .service-hub textarea { min-height: 76px; resize: vertical; }
 .service-entry-toolbar { display: grid; grid-template-columns: 1fr minmax(160px, 1fr) minmax(150px, .6fr); align-items: center; gap: 9px; margin: 13px 0 8px; }
 .service-jobs { display: grid; gap: 7px; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); }
 .service-job-card { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-2); }
 .service-job-card p { margin: 5px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
-.service-quote-area { display: none; }
+.service-quote-area, .service-invoice-area { display: none; }
+.service-invoice-area table { width: 100%; border-collapse: collapse; }
+.service-invoice-area th, .service-invoice-area td { padding: 3mm; border-bottom: 1px solid #cbd5e1; text-align: left; }
 .service-quote-kicker { color: #2563eb; font-size: 11pt; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
 .service-quote-area h1 { margin: 4mm 0 1mm; font-size: 24pt; }
 .service-quote-area h2 { margin: 0 0 3mm; font-size: 14pt; }
@@ -699,6 +703,10 @@ tr.muted td { opacity: .55; }
 @media (max-width: 520px) { .service-hub { padding: 13px; } .service-hub-head { align-items: flex-start; flex-direction: column; } .service-template-grid, .service-entry-grid, .service-guide-tools, .service-entry-toolbar { grid-template-columns: 1fr; } .service-entry-foot, .service-job-card { align-items: flex-start; flex-direction: column; } }
 @page servicequote { size: A4 portrait; margin: 18mm; }
 @media print {
+  html.print-service-invoice #app, html.print-service-invoice .toast, html.print-service-invoice .celebrate { display: none !important; }
+  html.print-service-invoice body { margin: 0 !important; padding: 0 !important; background: #fff !important; color: #17212b !important; }
+  html.print-service-invoice .service-invoice-area { display: block !important; page: servicequote; width: 100%; max-width: none; padding: 0; color: #17212b !important; background: #fff !important; font: 10.5pt Arial, sans-serif; }
+  html.print-service-invoice .service-invoice-area section { margin: 8mm 0; padding: 4mm; border: 1px solid #cbd5e1; border-radius: 2mm; break-inside: avoid; }
   html.print-service-quote #app, html.print-service-quote .toast, html.print-service-quote .celebrate { display: none !important; }
   html.print-service-quote body { margin: 0 !important; padding: 0 !important; background: #fff !important; color: #17212b !important; }
   html.print-service-quote .service-quote-area { display: block !important; page: servicequote; width: 100%; max-width: none; padding: 0; color: #17212b !important; background: #fff !important; font: 11pt Arial, sans-serif; }

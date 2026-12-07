@@ -2029,7 +2029,7 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
         visible = {k: payload[k] for k in allowed if k in payload}
         return {"id": row["id"], **visible, "last4": account[-4:], "masked_account": "•••• " + account[-4:]}
 
-    @route("GET", "/api/fin/bank-references", roles=roles_mut)
+    @route("GET", "/api/fin/bank-references", roles=roles_mut | {"ALMACENERO"})
     def fin_bank_refs_get(h, u, ident):
         if not callable(decrypt_bank_data):
             return h.err(503, "Almacenamiento cifrado de datos bancarios no disponible.")

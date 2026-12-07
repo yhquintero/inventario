@@ -126,6 +126,7 @@ let ui = {
   },
   verifyResult: null, verifyText: "", busy: false, modalReturn: null, _hadModal: false,
   custTab: "clientes",
+  invoiceAccounts: [],
   forecastCobertura: null, forecastPlazo: null, forecastTodos: false,
   margenObjetivo: null, margenSoloBajos: false, margenHist: null,
   fichaTab: "fichas", fichaSel: null, fichaEdit: null, fichaShowTrash: false, legalDoc: "aviso", legalData: null,
@@ -1472,7 +1473,10 @@ function serviceHubMarkup(canEdit) {
       const customer = customers.find((entry) => entry.id === job.customerId);
       const amount = job.quoteAmount == null ? "A cotizar" : `${new Intl.NumberFormat("es", { maximumFractionDigits: 2 }).format(Number(job.quoteAmount))} ${esc(job.currency || item.currency || "USD")}`;
       const jobStatus = { PLANNED: "PLANIFICADO", IN_PROGRESS: "EN CURSO", COMPLETED: "COMPLETADO" }[job.status] || "PLANIFICADO";
-      return `<div class="service-job-card"><div><b>${esc(customer?.name || "Cliente no disponible")}</b><span class="service-status">${jobStatus}</span><p>${Number(job.hours) || 0} h · ${esc(job.deliverables || "Sin entregables descritos")} · ${amount}</p></div><div class="service-entry-actions"><button type="button" class="btn ghost small" data-print-service-quote="${esc(job.id)}">Imprimir cotización</button>${canEdit ? `<button type="button" class="btn ghost small" data-edit-service-job="${esc(job.id)}">Editar trabajo</button><button type="button" class="btn ghost small" data-archive-service-job="${esc(job.id)}">Archivar</button>` : ""}</div></div>`;
+      const invoiceActions = job.invoice
+      ? `<button type="button" class="btn ghost small" data-print-service-invoice="${esc(job.id)}">PDF factura comercial</button><button type="button" class="btn ghost small" data-xlsx-service-invoice="${esc(job.id)}">Excel factura</button>`
+      : (canEdit ? `<button type="button" class="btn ghost small" data-create-service-invoice="${esc(job.id)}">＋ Crear factura comercial</button>` : "");
+    return `<div class="service-job-card"><div><b>${esc(customer?.name || "Cliente no disponible")}</b><span class="service-status">${jobStatus}</span><p>${Number(job.hours) || 0} h · ${esc(job.deliverables || "Sin entregables descritos")} · ${amount}${job.invoice ? ` · Factura ${esc(job.invoice.number)}` : ""}</p></div><div class="service-entry-actions"><button type="button" class="btn ghost small" data-print-service-quote="${esc(job.id)}">Imprimir cotización</button>${invoiceActions}${canEdit && !job.invoice ? `<button type="button" class="btn ghost small" data-edit-service-job="${esc(job.id)}">Editar trabajo</button>` : ""}${canEdit ? `<button type="button" class="btn ghost small" data-archive-service-job="${esc(job.id)}">Archivar</button>` : ""}</div></div>`;
     }).join("");
     const jobSearch = jobs.filter((job) => job.serviceId === item.id).map((job) => customers.find((entry) => entry.id === job.customerId)?.name || "").join(" ");
     const searchText = `${item.name} ${item.category} ${item.description} ${item.included} ${jobSearch}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("es");
@@ -1485,7 +1489,7 @@ function serviceHubMarkup(canEdit) {
     </article>`;
   }).join("");
   return `<section class="card service-hub" aria-labelledby="serviceHubTitle">
-    <div class="service-hub-head"><div><h3 id="serviceHubTitle">🧰 Servicios informáticos</h3><p class="hint">${services.length} servicio(s) en tu catálogo · ideas para TCP y MiPyme, desde revisión hasta puesta en marcha.</p></div>${canEdit ? `<button type="button" class="btn" data-act="new-service">＋ Nuevo servicio</button>` : ""}</div>
+    <div class="service-hub-head"><div><h3 id="serviceHubTitle">🧰 Servicios informáticos</h3><p class="hint">${services.length} servicio(s) en tu catálogo · ideas para TCP y MiPyme, desde revisión hasta puesta en marcha.</p></div>${canEdit ? `<button type="button" class="btn service-new-btn" data-act="new-service" aria-label="＋ Nuevo servicio"><span class="service-new-icon" aria-hidden="true">+</span><span>Nuevo servicio</span></button>` : ""}</div>
     <p class="service-safety-note">Guía referencial, editable y no exhaustiva; no es un catálogo oficial ni fija precios o requisitos legales. Define el alcance y valida licencias, garantías y permisos con el cliente. Para activaciones, solo licencias legítimas o software libre: no se ofrecen cracks, activadores no autorizados ni elusión de licencias.</p>
     ${canEdit ? `<details class="service-guide"><summary>Ver ${IT_SERVICE_CATALOG.length} ideas de servicios y agregarlas al catálogo</summary>
       <div class="service-guide-tools"><input type="search" id="serviceCatalogSearch" placeholder="Buscar servicio o tarea…" aria-label="Buscar en ideas de servicios"><select id="serviceCategoryFilter" aria-label="Filtrar ideas por categoría"><option value="">Todas las categorías</option>${IT_SERVICE_CATEGORIES.map((category) => `<option value="${esc(category)}">${esc(category)}</option>`).join("")}</select></div>
@@ -1534,6 +1538,125 @@ function serviceJobModal(service, job = null) {
     </div>
     <p class="hint">La cotización impresa es orientativa y no constituye factura fiscal ni confirmación de pago. No incluyas contraseñas, números bancarios ni códigos en entregables.</p>
     <div class="row mt14"><button class="btn" ${customers.length ? "" : "disabled"}>${job ? "Guardar cambios" : "Guardar trabajo"}</button><button type="button" class="btn ghost" data-act="close-modal">Cancelar</button></div>`, "serviceJobForm", `data-id="${esc(job?.id || "")}" data-service-id="${esc(service.id)}"`);
+}
+
+function newCommercialInvoiceNumber() {
+  if (!globalThis.crypto?.getRandomValues) return null;
+  const bytes = new Uint8Array(6);
+  globalThis.crypto.getRandomValues(bytes);
+  return `COM-${todayISO().replace(/-/g, "")}-${[...bytes].map((value) => value.toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+}
+
+function serviceInvoiceModal(job) {
+  const service = (store.state.services || []).find((item) => item.id === job?.serviceId && !item.deletedAt);
+  const customer = (store.state.customers || []).find((item) => item.id === job?.customerId && !item.deletedAt);
+  if (!job || !service || !customer) return toast("No se encontró el servicio, trabajo o cliente activo.", "err");
+  if (job.invoice) return toast("Este trabajo ya tiene una factura comercial emitida, que es inmutable.", "err");
+  const invoiceNumber = newCommercialInvoiceNumber();
+  if (!invoiceNumber) return toast("No hay un generador criptográfico disponible para crear una referencia segura.", "err");
+  const qty = Number(job.hours) > 0 ? Number(job.hours) : 1;
+  const unitPrice = job.quoteAmount != null && qty ? Number(job.quoteAmount) / qty : Number(service.price || 0);
+  const accounts = ui.invoiceAccounts || [];
+  const accountOptions = accounts.map((item) => `<option value="${esc(item.id)}">${esc(item.alias || "Cuenta Transfermóvil")} · ${esc(item.masked_account || `•••• ${item.last4 || ""}`)}${item.currency ? ` · ${esc(item.currency)}` : ""}</option>`).join("");
+  modal("Emitir factura comercial", `
+    <div class="banner warn"><b>Documento comercial, no fiscal.</b> La jurisdicción y requisitos tributarios aún no se han confirmado. Esta factura no certifica cumplimiento legal ni confirma un pago.</div>
+    <p class="hint"><b>${esc(service.name)}</b> · ${esc(customer.name)}. Emitirla congela una copia inmutable asociada a este trabajo.</p>
+    <div class="form-grid">
+      <label>Número comercial<input name="number" value="${esc(invoiceNumber)}" readonly></label>
+      <label>Fecha de emisión<input name="issueDate" type="date" value="${esc(todayISO())}" required></label>
+      <label>Fecha de vencimiento<input name="dueDate" type="date" value="" required></label>
+      <label>Moneda<select name="currency">${["USD", "CUP", "MLC", "EUR"].map((c) => `<option value="${c}" ${(job.currency || service.currency || "USD") === c ? "selected" : ""}>${c}</option>`).join("")}</select></label>
+      <label class="span-2">Descripción / entregable facturado<textarea name="description" maxlength="2000" required>${esc(job.deliverables || service.name)}</textarea></label>
+      <label>Cantidad<input name="quantity" type="number" min="0.01" max="100000" step="0.01" value="${esc(qty)}" required></label>
+      <label>Precio unitario<input name="unitPrice" type="number" min="0" max="1000000000000" step="0.01" value="${esc(unitPrice)}" required></label>
+      <label>Descuento (importe)<input name="discount" type="number" min="0" max="1000000000000" step="0.01" value="0"></label>
+      <label>Impuesto (%)<input name="taxRate" type="number" min="0" max="100" step="0.01" value="0"><small>Solo informativo/configurable; confirma tasa y base con asesor local.</small></label>
+      <label>Anticipo ya recibido<input name="prepaid" type="number" min="0" max="1000000000000" step="0.01" value="0"></label>
+      <label class="span-2">Cuenta propia Transfermóvil (opcional)<select name="paymentAccountId"><option value="">— No indicar cuenta —</option>${accountOptions}</select><small>Cuenta enmascarada; no se copia el número completo a la factura. La selección no verifica pagos.</small></label>
+      <label class="span-2">Condiciones / notas<textarea name="notes" maxlength="1000" rows="2" placeholder="Condiciones comerciales, alcance excluido, método de pago"></textarea></label>
+    </div>
+    ${accounts.length ? "" : `<p class="hint">No hay cuentas disponibles o tu rol no tiene permiso de lectura del directorio. Se puede emitir sin indicar una cuenta.</p>`}
+    <p class="hint">Los totales se calculan en la moneda elegida y se redondean a 2 decimales. Guardar la factura bloquea la edición del trabajo para preservar la copia emitida.</p>
+    <div class="row mt14"><button class="btn">Emitir factura comercial</button><button type="button" class="btn ghost" data-act="close-modal">Cancelar</button></div>`, "serviceInvoiceForm", `data-job-id="${esc(job.id)}"`);
+}
+
+function makeServiceInvoice(job, form) {
+  if (!allowed("INVENTORY_EDIT")) return { error: "Tu rol no puede emitir facturas de servicios." };
+  if (!job || job.invoice) return { error: "Trabajo no disponible o ya facturado." };
+  const number = String(form.number || "").trim();
+  const issueDate = String(form.issueDate || "");
+  const dueDate = String(form.dueDate || "");
+  const currency = String(form.currency || "").toUpperCase();
+  const description = String(form.description || "").trim();
+  const quantity = Number(form.quantity), unitPrice = Number(form.unitPrice), discount = Number(form.discount || 0);
+  const taxRate = Number(form.taxRate || 0), prepaid = Number(form.prepaid || 0);
+  if (!/^COM-\d{8}-[A-F0-9]{12}$/.test(number) || !/^\d{4}-\d{2}-\d{2}$/.test(issueDate) || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || dueDate < issueDate) return { error: "Revisa el número comercial y las fechas de emisión/vencimiento." };
+  if (!["USD", "CUP", "MLC", "EUR"].includes(currency) || !description || description.length > 2000 || !Number.isFinite(quantity) || quantity <= 0 || quantity > 100000 || !Number.isFinite(unitPrice) || unitPrice < 0 || unitPrice > 1e12 || !Number.isFinite(discount) || discount < 0 || !Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100 || !Number.isFinite(prepaid) || prepaid < 0) return { error: "Hay valores inválidos o fuera de rango en el detalle." };
+  const subtotal = round2(quantity * unitPrice);
+  if (discount > subtotal) return { error: "El descuento no puede superar el subtotal." };
+  const taxable = round2(subtotal - discount);
+  const taxAmount = round2(taxable * taxRate / 100);
+  const total = round2(taxable + taxAmount);
+  if (prepaid > total) return { error: "El anticipo no puede superar el total." };
+  const account = (ui.invoiceAccounts || []).find((item) => item.id === form.paymentAccountId);
+  return { invoice: {
+    documentType: "COMMERCIAL_INVOICE_NOT_TAX",
+    number, issueDate, dueDate, currency, description, quantity, unitPrice: round2(unitPrice), subtotal,
+    discount: round2(discount), taxableAmount: taxable, taxRate, taxAmount, total,
+    prepaid: round2(prepaid), amountDue: round2(total - prepaid),
+    paymentAccountId: account?.id || null,
+    paymentAccountLabel: account ? `${String(account.alias || "Cuenta Transfermóvil").slice(0, 100)} · ${String(account.masked_account || `•••• ${account.last4 || ""}`).slice(0, 30)}` : "",
+    notes: String(form.notes || "").trim().slice(0, 1000),
+    issuedAt: Date.now(), issuedBy: String(store.state.session?.displayName || "").slice(0, 120),
+  } };
+}
+
+function printServiceInvoice(jobId) {
+  const job = (store.state.serviceJobs || []).find((item) => item.id === jobId && !item.deletedAt && item.invoice);
+  const service = (store.state.services || []).find((item) => item.id === job?.serviceId);
+  const customer = (store.state.customers || []).find((item) => item.id === job?.customerId);
+  const inv = job?.invoice;
+  if (!job || !service || !inv) return toast("No se encontró la factura comercial.", "err");
+  const money = (amount) => `${new Intl.NumberFormat("es", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(amount) || 0)} ${esc(inv.currency)}`;
+  let area = document.querySelector("#serviceInvoiceArea");
+  if (!area) { area = document.createElement("section"); area.id = "serviceInvoiceArea"; area.className = "service-invoice-area"; document.body.appendChild(area); }
+  area.innerHTML = `<header><p class="service-quote-kicker">Factura comercial · no fiscal</p><h1>${esc(service.name)}</h1><p>${esc(service.category)}</p></header>
+    <section><p><b>Referencia:</b> ${esc(inv.number)}</p><p><b>Emitida:</b> ${esc(inv.issueDate)} · <b>Vencimiento:</b> ${esc(inv.dueDate)}</p><p><b>Cliente:</b> ${esc(customer?.name || "Cliente")}</p><p><b>Trabajo:</b> ${esc(job.id)}</p></section>
+    <section><h2>Detalle</h2><table><thead><tr><th>Descripción</th><th>Cantidad</th><th>Precio unitario</th><th>Importe</th></tr></thead><tbody><tr><td>${esc(inv.description).replace(/\n/g, "<br>")}</td><td>${inv.quantity}</td><td>${money(inv.unitPrice)}</td><td>${money(inv.subtotal)}</td></tr></tbody></table>
+    <p>Subtotal: ${money(inv.subtotal)}<br>Descuento: −${money(inv.discount)}<br>Base imponible informativa: ${money(inv.taxableAmount)}<br>Impuesto (${inv.taxRate}%): ${money(inv.taxAmount)}<br><b>Total: ${money(inv.total)}</b><br>Anticipo registrado: ${money(inv.prepaid)}<br><b>Saldo pendiente: ${money(inv.amountDue)}</b></p></section>
+    ${inv.paymentAccountLabel ? `<section><b>Cuenta propia Transfermóvil:</b> ${esc(inv.paymentAccountLabel)}<p>No constituye confirmación del pago.</p></section>` : ""}
+    ${inv.notes ? `<section><h2>Condiciones / notas</h2><p>${esc(inv.notes).replace(/\n/g, "<br>")}</p></section>` : ""}
+    <p class="service-quote-disclaimer">Documento comercial generado por NovaGest. No es factura fiscal ni acredita pago o cumplimiento tributario. Verifique los requisitos locales antes de usarlo para fines fiscales.</p>`;
+  const root = document.documentElement;
+  root.classList.add("print-service-invoice");
+  const cleanup = () => { root.classList.remove("print-service-invoice"); area.remove(); };
+  window.addEventListener("afterprint", cleanup, { once: true });
+  window.print();
+  setTimeout(() => { if (root.classList.contains("print-service-invoice")) cleanup(); }, 60000);
+}
+
+async function exportServiceInvoiceXlsx(jobId) {
+  const job = (store.state.serviceJobs || []).find((item) => item.id === jobId && !item.deletedAt && item.invoice);
+  const service = (store.state.services || []).find((item) => item.id === job?.serviceId);
+  const customer = (store.state.customers || []).find((item) => item.id === job?.customerId);
+  const i = job?.invoice;
+  if (!job || !i) return toast("No se encontró la factura comercial.", "err");
+  try {
+    const XLSX = await loadXLSX();
+    const safeText = (value) => /^[\s]*[=+@\-]/.test(String(value ?? "")) ? `'${String(value)}` : String(value ?? "");
+    const rows = [
+      ["FACTURA COMERCIAL · NO FISCAL"], ["Referencia", safeText(i.number)], ["Fecha", safeText(i.issueDate)], ["Vencimiento", safeText(i.dueDate)],
+      ["Cliente", safeText(customer?.name)], ["Servicio", safeText(service?.name)], ["Trabajo", safeText(job.id)], ["Moneda", safeText(i.currency)], [],
+      ["Descripción", "Cantidad", "Precio unitario", "Importe"], [safeText(i.description), i.quantity, i.unitPrice, i.subtotal], [],
+      ["Subtotal", i.subtotal], ["Descuento", i.discount], ["Base imponible informativa", i.taxableAmount], ["Impuesto (%)", i.taxRate], ["Impuesto", i.taxAmount], ["Total", i.total], ["Anticipo registrado", i.prepaid], ["Saldo pendiente", i.amountDue],
+      ["Cuenta Transfermóvil (enmascarada)", safeText(i.paymentAccountLabel)], ["Notas", safeText(i.notes)], ["Aviso", "Documento comercial, no fiscal. No confirma pago ni cumplimiento tributario."],
+    ];
+    const wb = XLSX.utils.book_new(), ws = XLSX.utils.aoa_to_sheet(rows);
+    ws["!cols"] = [{ wch: 42 }, { wch: 18 }, { wch: 18 }, { wch: 18 }];
+    XLSX.utils.book_append_sheet(wb, ws, "Factura comercial");
+    XLSX.writeFile(wb, `factura-comercial-${i.number}.xlsx`);
+    toast("Factura comercial exportada a Excel", "ok");
+  } catch (e) { toast(e?.message || "No se pudo generar el Excel.", "err"); }
 }
 
 function printServiceQuote(jobId) {
@@ -5450,6 +5573,20 @@ function bindApp() {
     render();
   });
 
+  $("#serviceInvoiceForm")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (!allowed("INVENTORY_EDIT")) return toast("Tu rol no puede emitir facturas de servicios.", "err");
+    const job = (store.state.serviceJobs || []).find((item) => item.id === e.target.dataset.jobId && !item.deletedAt);
+    const fd = new FormData(e.target);
+    const resultInvoice = makeServiceInvoice(job, Object.fromEntries(fd.entries()));
+    if (resultInvoice.error) return toast(resultInvoice.error, "err");
+    const r = store.saveServiceInvoice(job.id, resultInvoice.invoice);
+    if (r.error) return toast(r.error, "err");
+    ui.modal = null;
+    toast(`Factura comercial ${resultInvoice.invoice.number} emitida`, "ok");
+    render();
+  });
+
   $("#productForm")?.addEventListener("submit", (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
@@ -5704,7 +5841,7 @@ function result(r, okMsg) { r?.error ? toast(r.error, "err") : toast(okMsg, "ok"
 function onClick(e) {
   if (ui.resetBusy) { e.preventDefault(); return; }
   const openerBefore = document.activeElement;
-  const t = e.target.closest("[data-rate-range],[data-rate-currency],[data-add-cart],[data-poscat],[data-cart-inc],[data-cart-dec],[data-act],[data-nav],[data-filter],[data-period],[data-edit-product],[data-toggle-user],[data-del-product],[data-quick-mov],[data-edit-mov],[data-del-mov],[data-restore-product],[data-purge-product],[data-restore-mov],[data-purge-mov],[data-edit-rate],[data-del-rate],[data-cdate],[data-wdate],[data-htab],[data-htab-go],[data-goto-cuadre],[data-edit-user],[data-reset2fa],[data-audit-tab],[data-kill-session],[data-bk-dl],[data-bk-test],[data-bk-restore],[data-wh-tab],[data-wh-kind],[data-wh-filter],[data-wh-use],[data-wh-edit],[data-wh-del],[data-wh-clear],[data-wh-tr],[data-wh-imp],[data-wh-entry],[data-wh-undo],[data-wh-export],[data-wh-pdf],[data-iv-wh],[data-iv-src],[data-iv-delrow],[data-iv-selonly],[data-iv-confirm],[data-send-wh],[data-lic-term],[data-lic-tab],[data-lic-tab-go],[data-lic-filter],[data-lic-msg],[data-lic-key],[data-lic-status],[data-lic-req-del],[data-cust-tab],[data-consent],[data-consent-open],[data-legal-doc],[data-edit-customer],[data-del-customer],[data-credit-for],[data-pay-credit],[data-del-credit],[data-ticket-mov],[data-ticket-last],[data-fc-order],[data-mg-hist],[data-theme-set],[data-palette-set],[data-service-add],[data-edit-service],[data-archive-service],[data-create-service-job],[data-edit-service-job],[data-archive-service-job],[data-print-service-quote]");
+  const t = e.target.closest("[data-rate-range],[data-rate-currency],[data-add-cart],[data-poscat],[data-cart-inc],[data-cart-dec],[data-act],[data-nav],[data-filter],[data-period],[data-edit-product],[data-toggle-user],[data-del-product],[data-quick-mov],[data-edit-mov],[data-del-mov],[data-restore-product],[data-purge-product],[data-restore-mov],[data-purge-mov],[data-edit-rate],[data-del-rate],[data-cdate],[data-wdate],[data-htab],[data-htab-go],[data-goto-cuadre],[data-edit-user],[data-reset2fa],[data-audit-tab],[data-kill-session],[data-bk-dl],[data-bk-test],[data-bk-restore],[data-wh-tab],[data-wh-kind],[data-wh-filter],[data-wh-use],[data-wh-edit],[data-wh-del],[data-wh-clear],[data-wh-tr],[data-wh-imp],[data-wh-entry],[data-wh-undo],[data-wh-export],[data-wh-pdf],[data-iv-wh],[data-iv-src],[data-iv-delrow],[data-iv-selonly],[data-iv-confirm],[data-send-wh],[data-lic-term],[data-lic-tab],[data-lic-tab-go],[data-lic-filter],[data-lic-msg],[data-lic-key],[data-lic-status],[data-lic-req-del],[data-cust-tab],[data-consent],[data-consent-open],[data-legal-doc],[data-edit-customer],[data-del-customer],[data-credit-for],[data-pay-credit],[data-del-credit],[data-ticket-mov],[data-ticket-last],[data-fc-order],[data-mg-hist],[data-theme-set],[data-palette-set],[data-service-add],[data-edit-service],[data-archive-service],[data-create-service-job],[data-edit-service-job],[data-archive-service-job],[data-print-service-quote],[data-create-service-invoice],[data-print-service-invoice],[data-xlsx-service-invoice]");
   if (!t) return;
   const d = t.dataset;
   const act = d.act;
@@ -5834,6 +5971,19 @@ function onClick(e) {
     const service = (store.state.services || []).find((item) => item.id === d.createServiceJob && !item.deletedAt);
     if (service) { serviceJobModal(service); render(); }
   }
+  else if (d.createServiceInvoice) {
+    if (!allowed("INVENTORY_EDIT")) return toast("Tu rol no puede emitir facturas de servicios.", "err");
+    const job = (store.state.serviceJobs || []).find((item) => item.id === d.createServiceInvoice && !item.deletedAt);
+    ui.invoiceAccounts = [];
+    serviceInvoiceModal(job);
+    render();
+    api("/fin/bank-references").then((response) => {
+      ui.invoiceAccounts = response?.own_accounts || [];
+      if (ui.modal?.includes('id="serviceInvoiceForm"')) render();
+    });
+  }
+  else if (d.printServiceInvoice) printServiceInvoice(d.printServiceInvoice);
+  else if (d.xlsxServiceInvoice) exportServiceInvoiceXlsx(d.xlsxServiceInvoice);
   else if (d.editServiceJob) {
     if (!allowed("INVENTORY_EDIT")) return toast("Tu rol no puede gestionar trabajos de servicios.", "err");
     const job = (store.state.serviceJobs || []).find((item) => item.id === d.editServiceJob && !item.deletedAt);

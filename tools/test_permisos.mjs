@@ -212,6 +212,8 @@ for (const m of writeTxt.matchAll(/"(\w+)":\s*(\{[^}]*\}|set\(ROLES\))/g)) {
 // Sección del estado → permisos que la Web exige para poder escribirla.
 const SECCIONES = {
   products: ["INVENTORY_EDIT", "INVENTORY_DELETE"],
+  services: ["INVENTORY_EDIT"],
+  serviceJobs: ["INVENTORY_EDIT"],
   movements: ["MOVEMENT_CREATE", "MOVEMENT_EDIT", "MOVEMENT_DELETE"],
   priceHistory: ["INVENTORY_EDIT"],
   cuadres: ["CUADRE_EDIT"],
@@ -248,7 +250,7 @@ const READ_PERM = {
   products: "INVENTORY_VIEW", movements: "MOVEMENT_VIEW", cuadres: "CUADRE_VIEW", audit: "AUDIT_VIEW",
   rates: "EXCHANGE_EDIT", priceHistory: "HISTORY_VIEW", weekly: "WEEKLY_VIEW",
   settings: "SETTINGS_EDIT", warehouses: "WAREHOUSE_VIEW", warehouseEntries: "WAREHOUSE_VIEW",
-  customers: "CUSTOMER_VIEW", credits: "CUSTOMER_VIEW", fichas: "IPV_VIEW", ipvControls: "IPV_VIEW", surveys: null,
+  customers: "CUSTOMER_VIEW", credits: "CUSTOMER_VIEW", serviceJobs: "CUSTOMER_VIEW", fichas: "IPV_VIEW", ipvControls: "IPV_VIEW", surveys: null,
 };
 const shared = [...(leer("web/js/store.js").match(/const SHARED = \[([^\]]*)\]/)?.[1].match(/"\w+"/g) ?? [])].map((x) => x.slice(1, -1));
 for (const sec of shared) {

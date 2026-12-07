@@ -669,13 +669,30 @@ test("Servicios informáticos: explorar y agregar sin mezclar servicios con stoc
     const job = store.saveServiceJob({ serviceId: created.id, customerId: "c1", hours: 2.5,
       deliverables: "Equipo configurado y prueba de aceptación", quoteAmount: 150, currency: "USD", status: "PLANNED" });
     assert.equal(job.error, undefined);
+    const subtotal = 150;
+    const invoice = { documentType: "COMMERCIAL_INVOICE_NOT_TAX", number: "COM-20261206-ABCDEF123456",
+      issueDate: "2026-12-06", dueDate: "2026-12-20", currency: "USD", description: "Configuración inicial",
+      quantity: 2.5, unitPrice: 60, subtotal, discount: 0, taxableAmount: subtotal, taxRate: 0,
+      taxAmount: 0, total: subtotal, prepaid: 0, amountDue: subtotal, paymentAccountId: "not-a-secret-id",
+      paymentAccountLabel: "Transfermóvil · •••• 1234", notes: "Término comercial", issuedAt: Date.now() };
+    assert.match(store.saveServiceInvoice(job.id, { ...invoice, total: 151 }).error, /totales/);
+    assert.equal(store.saveServiceInvoice(job.id, invoice).error, undefined);
+    assert.match(store.saveServiceInvoice(job.id, invoice).error, /inmutable/);
+    assert.match(store.saveServiceJob({ id: job.id, serviceId: created.id, customerId: "c1", hours: 2,
+      deliverables: "Otro alcance", quoteAmount: 120, currency: "USD", status: "PLANNED" }).error, /factura comercial/);
     const jobHtml = go("inventory");
+    assert.match(jobHtml, /COM-20261206-ABCDEF123456/);
+    assert.match(jobHtml, /PDF factura comercial/);
+    assert.match(jobHtml, /Excel factura/);
     assert.match(jobHtml, /María Pérez/);
     assert.match(jobHtml, /Imprimir cotización/);
     assert.match(jobHtml, /data-service-status="DRAFT"/);
     const serviceUi = readFileSync(join(root, "web/js/app.js"), "utf8");
     assert.match(serviceUi, /function serviceJobModal\(/);
     assert.match(serviceUi, /function printServiceQuote\(/);
+    assert.match(serviceUi, /function serviceInvoiceModal\(/);
+    assert.match(serviceUi, /function exportServiceInvoiceXlsx\(/);
+    assert.match(serviceUi, /COMMERCIAL_INVOICE_NOT_TAX/);
     assert.match(serviceUi, /no es factura fiscal/i);
     assert.equal(store.deleteServiceJob(job.id).ok, true);
     assert.equal(store.deleteService(created.id).ok, true);
