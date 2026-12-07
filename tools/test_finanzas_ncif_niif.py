@@ -6,6 +6,7 @@ Suite de pruebas automatizadas del Módulo Económico-Financiero Dual
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import tempfile
 from pathlib import Path
@@ -209,6 +210,10 @@ def main() -> None:
     assert listed_status == 200 and listed["own_accounts"][0]["masked_account"] == "•••• 3456"
     assert "account_number" not in listed["own_accounts"][0] and "notification_mobile" not in listed["own_accounts"][0]
     assert "account_number" not in listed["beneficiaries"][0] and "mobile" not in listed["beneficiaries"][0]
+    safe_list_status, safe_list = call("GET", "/api/fin/bank-references", role="ALMACENERO")
+    assert safe_list_status == 200 and "1234567890123456" not in json.dumps(safe_list)
+    assert safe_list["own_accounts"][0]["masked_account"] == "•••• 3456"
+    assert call("GET", "/api/fin/bank-references/export", role="ALMACENERO")[0] == 403
     ref_id = listed["own_accounts"][0]["id"]
     revealed_status, revealed = call("GET", f"/api/fin/bank-references/{ref_id}/reveal", role="ECONOMICO", ident=ref_id)
     assert revealed_status == 200 and revealed["account_number"] == "1234567890123456"

@@ -62,6 +62,43 @@ check(server.validate_change(base, con_job, "ADMINISTRADOR", set()) is None,
 check(server.validate_change(base, con_job, "VENDEDOR", set())[0] == 403,
       "VENDEDOR no puede modificar el registro de trabajos de servicios")
 
+# Factura comercial vinculada: importes recalculados y documento emitido inmutable en el servidor.
+invoice = {"documentType": "COMMERCIAL_INVOICE_NOT_TAX", "number": "COM-20261206-ABCDEF123456",
+           "issueDate": "2026-12-06", "dueDate": "2026-12-20", "currency": "USD",
+           "description": "Trabajo de soporte", "quantity": 2, "unitPrice": 50, "subtotal": 100,
+           "discount": 10, "taxableAmount": 90, "taxRate": 10, "taxAmount": 9, "total": 99,
+           "prepaid": 20, "amountDue": 79, "paymentAccountId": None,
+           "paymentAccountLabel": "", "notes": "Comercial", "issuedAt": 1796515200000, "issuedBy": "Prueba"}
+con_factura = copy.deepcopy(con_job)
+con_factura["serviceJobs"][0]["invoice"] = copy.deepcopy(invoice)
+check(server.validate_change(con_job, con_factura, "ADMINISTRADOR", set()) is None,
+      "ADMINISTRADOR puede emitir una factura comercial con totales consistentes")
+cuenta_falsa = copy.deepcopy(con_factura)
+cuenta_falsa["serviceJobs"][0]["invoice"]["paymentAccountId"] = "a" * 32
+query_real = server.q
+server.q = lambda *args, **kwargs: None
+try:
+    check(server.validate_change(con_job, cuenta_falsa, "ADMINISTRADOR", set())[0] == 400,
+          "el servidor exige una cuenta Transfermóvil propia existente")
+finally:
+    server.q = query_real
+mal_factura = copy.deepcopy(con_factura)
+mal_factura["serviceJobs"][0]["invoice"]["total"] = 999
+check(server.validate_change(con_job, mal_factura, "ADMINISTRADOR", set())[0] == 400,
+      "el servidor rechaza una factura inicial con totales manipulados")
+edit_factura = copy.deepcopy(con_factura)
+edit_factura["serviceJobs"][0]["invoice"]["description"] = "Alterada"
+check(server.validate_change(con_factura, edit_factura, "ADMINISTRADOR", set())[0] == 409,
+      "el servidor bloquea cambios a una factura comercial ya emitida")
+remove_factura = copy.deepcopy(con_job)
+check(server.validate_change(con_factura, remove_factura, "ADMINISTRADOR", set())[0] == 409,
+      "el servidor bloquea la eliminación de la factura emitida")
+full_account = copy.deepcopy(con_job)
+full_account["serviceJobs"][0]["invoice"] = copy.deepcopy(invoice)
+full_account["serviceJobs"][0]["invoice"]["accountNumber"] = "1234567890123456"
+check(server.validate_change(con_job, full_account, "ADMINISTRADOR", set())[0] == 400,
+      "el servidor rechaza números bancarios completos en la factura")
+
 previo = copy.deepcopy(con_venta)
 editado = copy.deepcopy(previo)
 editado["movements"][0]["quantity"] = 2

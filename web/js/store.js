@@ -1693,11 +1693,52 @@ class Store {
     }
     const job = (this.state.serviceJobs || []).find((item) => item.id === input.id && !item.deletedAt);
     if (!job) return { error: "Trabajo no encontrado." };
+    if (job.invoice && (job.serviceId !== service.id || job.customerId !== customer.id || job.hours !== hours || job.deliverables !== deliverables || job.quoteAmount !== quoteAmount || job.currency !== currency || job.status !== status)) return { error: "No se puede modificar un trabajo con factura comercial emitida." };
     Object.assign(job, { serviceId: service.id, customerId: customer.id, hours, deliverables, quoteAmount, currency, status,
       updatedAt: now, updatedBy: actor });
     this.audit("SERVICE_JOB_UPDATE", "serviceJob", service.name, job.id);
     this.emit();
     return { ok: true, id: job.id };
+  }
+
+  saveServiceInvoice(jobId, invoice) {
+    if (!can(this.state.session?.role, "INVENTORY_EDIT")) return { error: "Tu rol no puede emitir facturas de servicios." };
+    const job = (this.state.serviceJobs || []).find((item) => item.id === jobId && !item.deletedAt);
+    if (!job) return { error: "Trabajo no encontrado." };
+    if (job.invoice) return { error: "Este trabajo ya tiene una factura comercial emitida e inmutable." };
+    if (!invoice || invoice.documentType !== "COMMERCIAL_INVOICE_NOT_TAX" || !/^COM-\d{8}-[A-F0-9]{12}$/.test(String(invoice.number || ""))) return { error: "La factura comercial no es válida." };
+    if ((this.state.serviceJobs || []).some((item) => item.id !== job.id && item.invoice?.number === invoice.number)) return { error: "Ya existe una factura con esta referencia." };
+    const amountFields = ["quantity", "unitPrice", "subtotal", "discount", "taxableAmount", "taxRate", "taxAmount", "total", "prepaid", "amountDue"];
+    if (amountFields.some((key) => !Number.isFinite(Number(invoice[key])) || Number(invoice[key]) < 0 || Number(invoice[key]) > 1e12)) return { error: "Los importes de factura deben ser números finitos no negativos dentro del límite permitido." };
+    if (Number(invoice.quantity) <= 0 || Number(invoice.quantity) > 1e9 || Number(invoice.taxRate) > 100) return { error: "La cantidad o tasa impositiva supera el límite permitido." };
+    const validDate = (value) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ""))) return false;
+      const parsed = new Date(`${value}T00:00:00.000Z`);
+      return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+    };
+    if (!validDate(invoice.issueDate) || !validDate(invoice.dueDate) || invoice.dueDate < invoice.issueDate || !["USD", "CUP", "MLC", "EUR"].includes(invoice.currency)) return { error: "Fecha o moneda de factura no válida." };
+    const subtotal = round2(Number(invoice.quantity) * Number(invoice.unitPrice));
+    const taxable = round2(subtotal - Number(invoice.discount));
+    const taxAmount = round2(taxable * Number(invoice.taxRate) / 100);
+    const total = round2(taxable + taxAmount);
+    if (Number(invoice.discount) > subtotal || Number(invoice.subtotal) !== subtotal || Number(invoice.taxableAmount) !== taxable || Number(invoice.taxAmount) !== taxAmount || Number(invoice.total) !== total || Number(invoice.prepaid) > total || Number(invoice.amountDue) !== round2(total - Number(invoice.prepaid))) return { error: "Los totales de factura no coinciden con el desglose calculado." };
+    const clean = {
+      documentType: "COMMERCIAL_INVOICE_NOT_TAX", number: String(invoice.number), issueDate: invoice.issueDate, dueDate: invoice.dueDate,
+      currency: invoice.currency, description: String(invoice.description || "").trim().slice(0, 2000),
+      quantity: Number(invoice.quantity), unitPrice: Number(invoice.unitPrice), subtotal, discount: Number(invoice.discount),
+      taxableAmount: taxable, taxRate: Number(invoice.taxRate), taxAmount, total, prepaid: Number(invoice.prepaid), amountDue: round2(total - Number(invoice.prepaid)),
+      paymentAccountId: invoice.paymentAccountId ? String(invoice.paymentAccountId).slice(0, 64) : null,
+      paymentAccountLabel: String(invoice.paymentAccountLabel || "").slice(0, 140),
+      notes: String(invoice.notes || "").slice(0, 1000), issuedAt: Number(invoice.issuedAt) || Date.now(),
+      issuedBy: String(this.state.session?.displayName || "sistema").slice(0, 120),
+    };
+    if (!clean.description) return { error: "La descripción es obligatoria." };
+    job.invoice = clean;
+    job.updatedAt = Date.now();
+    job.updatedBy = clean.issuedBy;
+    this.audit("SERVICE_COMMERCIAL_INVOICE_ISSUED", "serviceInvoice", `${clean.number} · ${clean.currency} ${clean.total}`, job.id);
+    this.emit();
+    return { ok: true, id: job.id, number: clean.number };
   }
 
   deleteServiceJob(id) {

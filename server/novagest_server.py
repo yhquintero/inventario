@@ -13,7 +13,8 @@ Servidor de NovaGest: API + archivos estáticos.
 Variables: PORT, DATA_DIR, SSL_CERT, SSL_KEY, BACKUP_KEY, TRUST_PROXY (0), SESSION_IDLE_MIN (20),
 SESSION_MAX_HOURS (12), BACKUP_HOUR (2), BACKUP_KEEP (30).
 """
-import base64, datetime as dt, gzip, hashlib, hmac, json, os, re, secrets, shutil, sqlite3, struct, sys, threading, time
+import base64, datetime as dt, gzip, hashlib, hmac, json, math, os, re, secrets, shutil, sqlite3, struct, sys, threading, time
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, quote
 import urllib.request
@@ -1629,6 +1630,87 @@ def validate_change(old, new, role, closed):
             ahora = current.get(rid)
             if ahora is None or comparable_cleaned(ahora) != comparable_cleaned(record):
                 return 409, "Esta versión intenta restaurar datos limpiados. Recargue la aplicación y revise los cambios pendientes."
+    # Las facturas comerciales emitidas quedan inmutables también frente a clientes modificados.
+    prior_jobs = by_id(old.get("serviceJobs"))
+    current_jobs = by_id(new.get("serviceJobs"))
+    invoice_numbers = set()
+    for rid, job in current_jobs.items():
+        if not isinstance(job, dict) or not isinstance(job.get("invoice"), dict):
+            continue
+        invoice = job["invoice"]
+        invoice_fields = {"documentType", "number", "issueDate", "dueDate", "currency", "description", "quantity", "unitPrice", "subtotal", "discount", "taxableAmount", "taxRate", "taxAmount", "total", "prepaid", "amountDue", "paymentAccountId", "paymentAccountLabel", "notes", "issuedAt", "issuedBy"}
+        if set(invoice) - invoice_fields:
+            return 400, "La factura comercial contiene campos no admitidos."
+        if (len(str(invoice.get("paymentAccountLabel") or "")) > 140
+                or len(str(invoice.get("notes") or "")) > 1000
+                or len(str(invoice.get("issuedBy") or "")) > 120
+                or len(str(invoice.get("paymentAccountId") or "")) > 64
+                or not isinstance(invoice.get("issuedBy"), str)
+                or not isinstance(invoice.get("notes"), str)
+                or not isinstance(invoice.get("paymentAccountLabel"), str)
+                or not isinstance(invoice.get("issuedAt"), (int, float))
+                or isinstance(invoice.get("issuedAt"), bool)
+                or not math.isfinite(invoice.get("issuedAt"))
+                or invoice.get("issuedAt") < 0 or invoice.get("issuedAt") > 1e15):
+            return 400, "La factura comercial supera un límite de texto."
+        number = invoice.get("number")
+        if not isinstance(number, str) or not re.fullmatch(r"COM-\d{8}-[A-F0-9]{12}", number):
+            return 400, "La referencia de factura comercial no es válida."
+        if number in invoice_numbers:
+            return 400, "La referencia de factura comercial está duplicada."
+        invoice_numbers.add(number)
+        if invoice.get("documentType") != "COMMERCIAL_INVOICE_NOT_TAX" or invoice.get("paymentAccountNumber") or invoice.get("accountNumber"):
+            return 400, "Tipo de documento no admitido o se detectó un dato bancario completo."
+        if not invoice.get("paymentAccountId") and invoice.get("paymentAccountLabel"):
+            return 400, "La factura no puede mostrar una cuenta Transfermóvil que no haya sido vinculada."
+        if (invoice.get("currency") not in {"USD", "CUP", "MLC", "EUR"}
+                or not isinstance(invoice.get("description"), str) or not invoice.get("description", "").strip()
+                or len(invoice.get("description", "")) > 2000
+                or not guarda._fecha_ok(invoice.get("issueDate"))
+                or not guarda._fecha_ok(invoice.get("dueDate"))
+                or invoice.get("dueDate", "") < invoice.get("issueDate", "")):
+            return 400, "La fecha, moneda o descripción de factura comercial no es válida."
+        numeric = ("quantity", "unitPrice", "subtotal", "discount", "taxableAmount", "taxRate", "taxAmount", "total", "prepaid", "amountDue")
+        if any(not isinstance(invoice.get(key), (int, float)) or isinstance(invoice.get(key), bool)
+               or not math.isfinite(invoice.get(key)) or invoice.get(key) < 0 or invoice.get(key) > guarda.MAX_MONEY for key in numeric):
+            return 400, "Los importes de factura deben ser números finitos no negativos dentro del límite permitido."
+        if invoice.get("quantity", 0) > guarda.MAX_QTY or invoice.get("taxRate", 0) > 100:
+            return 400, "La cantidad o tasa impositiva supera el límite permitido."
+        try:
+            dec = lambda value: Decimal(str(value))
+            cents = lambda value: value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            q_invoice, price_invoice = dec(invoice["quantity"]), dec(invoice["unitPrice"])
+            sub_invoice = cents(q_invoice * price_invoice)
+            taxable_invoice = cents(sub_invoice - dec(invoice["discount"]))
+            tax_invoice = cents(taxable_invoice * dec(invoice["taxRate"]) / Decimal("100"))
+            total_invoice = cents(taxable_invoice + tax_invoice)
+            prepaid_invoice = dec(invoice["prepaid"])
+            due_invoice = cents(total_invoice - prepaid_invoice)
+        except (InvalidOperation, ValueError, TypeError):
+            return 400, "Los importes de factura no son válidos."
+        if (q_invoice <= 0 or dec(invoice["taxRate"]) > 100 or dec(invoice["discount"]) > sub_invoice
+                or abs(dec(invoice["subtotal"]) - sub_invoice) > Decimal("0.001")
+                or abs(dec(invoice["taxableAmount"]) - taxable_invoice) > Decimal("0.001")
+                or abs(dec(invoice["taxAmount"]) - tax_invoice) > Decimal("0.001")
+                or abs(dec(invoice["total"]) - total_invoice) > Decimal("0.001")
+                or prepaid_invoice > total_invoice
+                or abs(dec(invoice["amountDue"]) - due_invoice) > Decimal("0.001")):
+            return 400, "El desglose y los totales de la factura comercial no coinciden."
+        previous_invoice = (prior_jobs.get(rid) or {}).get("invoice") if isinstance(prior_jobs.get(rid), dict) else None
+        if previous_invoice is None and invoice.get("paymentAccountId"):
+            account_id = invoice.get("paymentAccountId")
+            if not isinstance(account_id, str) or not re.fullmatch(r"[a-f0-9]{32}", account_id):
+                return 400, "La referencia de cuenta Transfermóvil no es válida."
+            account_row = q("SELECT kind FROM fin_bank_refs WHERE id=?", (account_id,), one=True)
+            if not account_row or account_row["kind"] != "own_card":
+                return 400, "La cuenta de pago debe existir en el directorio propio Transfermóvil."
+        if previous_invoice is not None and json.dumps(previous_invoice, sort_keys=True) != json.dumps(invoice, sort_keys=True):
+            return 409, "Una factura comercial emitida es inmutable; no se permite alterarla ni retirarla."
+    for rid, previous in prior_jobs.items():
+        previous_invoice = previous.get("invoice") if isinstance(previous, dict) else None
+        current = current_jobs.get(rid)
+        if previous_invoice is not None and (not isinstance(current, dict) or json.dumps(previous_invoice, sort_keys=True) != json.dumps(current.get("invoice"), sort_keys=True)):
+            return 409, "Una factura comercial emitida es inmutable; no se permite alterarla ni retirarla."
     old_products = by_id(old.get("products"))
     for rid, product in by_id(new.get("products")).items():
         prior = old_products.get(rid, {}).get("warehouseClearEpochs", {})
