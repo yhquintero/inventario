@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Manual de Usuario — NovaGest 1.0.0</title>
+<title>Manual de Usuario — NovaGest 1.1.0</title>
 <meta name="description" content="Manual de usuario completo de NovaGest: inventario multialmacén, punto de venta, caja diaria e informes, en Web y Android." />
 <style>
 :root{
@@ -134,7 +134,7 @@ footer.doc{border-top:1px solid var(--line); margin-top:40px; padding-top:14px; 
 </head>
 <body>
 <div class="toolbar">
-  <span><b>NovaGest</b> · Manual de Usuario · v1.0.0</span>
+  <span><b>NovaGest</b> · Manual de Usuario · v1.1.0</span>
   <button type="button" onclick="window.print()">Imprimir o guardar como PDF</button>
 </div>
 <div class="wrap">
@@ -145,13 +145,13 @@ footer.doc{border-top:1px solid var(--line); margin-top:40px; padding-top:14px; 
   <h1>Manual de Usuario<br />NovaGest</h1>
   <p class="lead">Inventario · Punto de venta · Caja diaria · Informes<br />Aplicación Web (PWA) y aplicación Android</p>
   <div class="tags">
-    <span class="tag">Versión 1.0.0</span>
+    <span class="tag">Versión 1.1.0</span>
     <span class="tag">Paso a paso</span>
     <span class="tag">Web + Android</span>
     <span class="tag">Con capturas</span>
     <span class="tag">Listo para imprimir</span>
   </div>
-  <p class="meta">Documento para dueños, administradores y personal operativo · Octubre de 2026<br />
+  <p class="meta">Documento para dueños, administradores y personal operativo · Diciembre de 2026<br />
   Generado desde <code>docs/MANUAL_USUARIO.md</code> · Software propietario: el uso requiere licencia</p>
 </header>
 
@@ -180,6 +180,9 @@ footer.doc{border-top:1px solid var(--line); margin-top:40px; padding-top:14px; 
     <li><a href="#19-solución-de-problemas">Solución de problemas</a></li>
     <li><a href="#20-rutinas-recomendadas-y-listas-de-verificación">Rutinas y listas de verificación</a></li>
     <li><a href="#21-glosario">Glosario</a></li>
+    <li><a href="#22-servicios-trabajos-y-documentos-comerciales">Servicios: trabajos y documentos comerciales</a></li>
+    <li><a href="#23-proveedores-y-abastecimiento-de-almacenes">Proveedores y abastecimiento de almacenes</a></li>
+    <li><a href="#24-contratos-imprimibles-con-clientes">Contratos imprimibles con clientes</a></li>
     <li><a href="#anexo-a-mapa-rápido-de-la-aplicación">Anexo A. Mapa rápido</a></li>
     <li><a href="#anexo-b-capturas-de-referencia">Anexo B. Capturas de referencia</a></li>
     <li><a href="#anexo-c-documentos-relacionados">Anexo C. Documentos relacionados</a></li>
@@ -201,7 +204,7 @@ footer.doc{border-top:1px solid var(--line); margin-top:40px; padding-top:14px; 
 </tr>
 <tr>
 <td>Versión documentada</td>
-<td>1.0.0 (ver <code>CHANGELOG.md</code>)</td>
+<td>1.1.0 (ver <code>CHANGELOG.md</code>)</td>
 </tr>
 <tr>
 <td>Aplicaciones cubiertas</td>
@@ -225,7 +228,7 @@ footer.doc{border-top:1px solid var(--line); margin-top:40px; padding-top:14px; 
 </tr>
 <tr>
 <td>Última revisión</td>
-<td>Octubre de 2026</td>
+<td>Diciembre de 2026</td>
 </tr>
 </tbody>
 </table>
@@ -346,6 +349,16 @@ introducción; <strong>este manual es la referencia completa</strong>.</p>
 <td>Clientes y fiados</td>
 </tr>
 <tr>
+<td>🚚</td>
+<td>Proveedores</td>
+<td>(gestionado desde la Web)</td>
+</tr>
+<tr>
+<td>📄</td>
+<td>Contratos imprimibles</td>
+<td>(gestionado desde la Web)</td>
+</tr>
+<tr>
 <td>☰</td>
 <td>Cuadre diario</td>
 <td>Cuadre</td>
@@ -431,6 +444,9 @@ introducción; <strong>este manual es la referencia completa</strong>.</p>
 <li><a href="#19-solución-de-problemas">Solución de problemas</a></li>
 <li><a href="#20-rutinas-recomendadas-y-listas-de-verificación">Rutinas recomendadas y listas de verificación</a></li>
 <li><a href="#21-glosario">Glosario</a></li>
+<li><a href="#22-servicios-trabajos-y-documentos-comerciales">Servicios: trabajos y documentos comerciales</a></li>
+<li><a href="#23-proveedores-y-abastecimiento-de-almacenes">Proveedores y abastecimiento de almacenes</a></li>
+<li><a href="#24-contratos-imprimibles-con-clientes">Contratos imprimibles con clientes</a></li>
 </ol>
 <hr />
 <h1 id="1-antes-de-empezar">1. Antes de empezar</h1>
@@ -726,6 +742,17 @@ Esta tabla es la referencia para asignar roles con criterio.</p>
 <td>—</td>
 </tr>
 <tr>
+<td>Contabilidad NCIF/NIIF y asientos financieros</td>
+<td>✅</td>
+<td>✅</td>
+<td>solo ver</td>
+<td>✅</td>
+<td>✅</td>
+<td>solo ver</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
 <td>Tasas de cambio (Monedas)</td>
 <td>✅</td>
 <td>✅</td>
@@ -814,7 +841,7 @@ Esta tabla es la referencia para asignar roles con criterio.</p>
 <td>—</td>
 </tr>
 <tr>
-<td>Restaurar copias, descargar y recargar Excel</td>
+<td>Restaurar copias, descargar y restablecer datos</td>
 <td>✅</td>
 <td>—</td>
 <td>—</td>
@@ -848,6 +875,7 @@ Esta tabla es la referencia para asignar roles con criterio.</p>
 </tr>
 </tbody>
 </table>
+<p><strong>Regla práctica:</strong> el <strong>Vendedor</strong> registra ventas nuevas, consulta stock y atiende clientes, pero no puede modificar ni borrar movimientos anteriores; el <strong>Almacenero</strong> gestiona catálogo, existencias y movimientos; el <strong>Contador</strong> consulta informes y puede editar cuadres, pero no cerrar días; el <strong>Auditor</strong> consulta información operativa, financiera y de seguridad sin editar operaciones; el <strong>Económico</strong> trabaja con caja, cierres, tasas, informes y fichas IPV; el <strong>Supervisor</strong> coordina operaciones y cierres sin administrar usuarios; el <strong>Jefe</strong> supervisa y gestiona usuarios; el <strong>Administrador</strong> conserva las acciones críticas, como restaurar copias, reabrir días y limpiar almacenes.</p>
 <div class="callout tip">
 <p class="callout-t">💡 Consejo</p>
 <p>No comparta un mismo usuario entre varias personas: la auditoría dejaría de ser útil y
@@ -2397,8 +2425,19 @@ SALIDA y lea las observaciones.</p>
 <ol start="3">
 <li>Guardar.</li>
 </ol>
-<p>✅ El cliente aparece en la lista con su deuda actual y su límite. Desde su fila puede
-<strong>Editar</strong>, <strong>＋ Fiado</strong> (deuda manual) y ver su historial.</p>
+<p>✅ La lista identifica cada registro con una columna <strong>Id</strong> antes de <strong>Cliente</strong>. Bajo el
+encabezado <strong>Límite</strong> aparece la suma de límites configurados de los clientes activos (los
+límites en 0 significan «sin límite» y no aumentan la suma). Desde cada fila puede <strong>Editar</strong>,
+<strong>Fiar</strong> o archivar.</p>
+<h3 id="alta-de-varios-clientes">Alta de varios clientes</h3>
+<ol>
+<li>En <strong>Clientes</strong>, pulse <strong>＋ Alta múltiple</strong>.</li>
+<li>Complete varias filas y pulse <strong>＋ Añadir fila</strong> cuando necesite más; o descargue la
+   <strong>Plantilla CSV</strong>, llénela en una hoja de cálculo y use <strong>Importar CSV o Excel</strong>. También puede seleccionar directamente un archivo <code>.xlsx</code> o <code>.xls</code>; se leerá la primera hoja. La importación admite hasta 200 filas y las deja en el formulario para revisar antes de guardar.</li>
+<li>Revise el contenido cargado y pulse <strong>Guardar clientes válidos</strong>.</li>
+</ol>
+<p>El límite es 200 por lote. La aplicación valida todo antes de guardar: nombres vacíos,
+duplicados en el lote o ya existentes invalidan el lote completo.</p>
 <h2 id="83-crear-un-fiado-manual">8.3 Crear un fiado manual</h2>
 <p>Un fiado manual registra una deuda <strong>sin mover inventario</strong> (por ejemplo, un servicio o un
 cargo previo).</p>
@@ -2413,6 +2452,19 @@ cargo previo).</p>
 <strong>Venta rápida → Cobro: Fiado</strong>. Así se descuenta el stock y la deuda queda enlazada a la
 venta.</p>
 </div>
+<h3 id="registrar-varios-fiados-manuales">Registrar varios fiados manuales</h3>
+<ol>
+<li>Abra <strong>Clientes y fiados → Fiados y abonos</strong> y pulse <strong>＋ Alta múltiple</strong>.</li>
+<li>Complete filas de cliente, fecha, vencimiento opcional, importe USD y concepto; o descargue
+   la <strong>Plantilla CSV</strong> y rellénela. Puede importar CSV/TSV o Excel (<code>.xlsx</code>/<code>.xls</code>); en Excel
+   se procesa la primera hoja. El archivo debe identificar al cliente por su nombre exacto y
+   usar fecha <code>AAAA-MM-DD</code>.</li>
+<li>Revise todas las filas y pulse <strong>Guardar fiados</strong>. Se admiten hasta 200 por lote.</li>
+</ol>
+<p>El lote es atómico: si un cliente no está activo, una fecha está cerrada/no es válida, un
+importe no es positivo o algún fiado supera el límite disponible, no se guarda ninguno. Los
+fiados manuales no descuentan inventario; para registrar productos entregados a crédito use
+<strong>Venta rápida → Cobro: Fiado</strong>.</p>
 <h2 id="84-cobrar-un-abono">8.4 Cobrar un abono</h2>
 <ol>
 <li>Pestaña <strong>🧾 Fiados y abonos</strong> → fila del fiado → <strong>Abonar</strong>.</li>
@@ -2451,7 +2503,12 @@ usuario. Los estados son automáticos:</p>
 <p><strong>Reglas de protección</strong></p>
 <ul>
 <li>No se puede abonar <strong>más de lo pendiente</strong>.</li>
-<li>No se puede <strong>borrar un fiado que ya tiene abonos</strong>.</li>
+<li>No se puede <strong>eliminar un fiado que ya tiene abonos</strong>. Un fiado pendiente sin abonos
+  puede enviarse a papelera; no elimine el registro si necesita conservarlo como respaldo.</li>
+<li>Archivar un cliente <strong>no borra ni cancela</strong> su deuda: el registro de cliente se conserva,
+  los créditos y abonos quedan en el historial, y no podrá crearle nuevos fiados hasta
+  restaurarlo desde <strong>Ver archivados</strong>. Un usuario autorizado puede restaurarlo mientras no
+  exista otro cliente activo con igual nombre.</li>
 <li>Cada abono y cada fiado quedan registrados con su usuario (auditoría).</li>
 </ul>
 <h2 id="85-consultar-y-exportar">8.5 Consultar y exportar</h2>
@@ -3856,19 +3913,18 @@ base de datos, la cadena deja de encajar y NovaGest lo dice.</p>
    - <strong>✔ Registro íntegro.</strong> Dice cuántas líneas comprobó y muestra el <strong>sello actual</strong> (la
      última huella). Es la respuesta normal y no hay nada que hacer.
    - <strong>⚠ El registro no cuadra.</strong> Indica <strong>el número de la línea</strong> que no encaja y el motivo:
-     <em>los datos de la línea no coinciden con su hash</em> (alguien cambió un dato) o <em>la línea no
-     apunta al hash de la anterior</em> (se borró o se insertó una línea en medio).</li>
+     <em>los datos de la línea no coinciden con su hash</em> o <em>la línea no apunta al hash de la anterior</em>.
+     Esas señales requieren investigar: no identifican por sí solas la causa.</li>
 <li>El aviso también se anuncia al lector de pantalla y queda como notificación, para que no
    pase inadvertido.</li>
 </ol>
 <p><strong>Qué hacer si la cadena no cuadra</strong></p>
-<ol>
-<li><strong>No borre nada.</strong> Cada prueba que se toque puede perderse.</li>
-<li>Descargue una <strong>copia de seguridad</strong> desde <strong>Ajustes → Copias</strong> y guárdela aparte.</li>
-<li>Anote el número de línea que señala el aviso y la fecha/hora de esa fila.</li>
-<li>Avise al administrador y revise quién tuvo acceso al servidor ese día (usuarios de sistema,
-   accesos por escritorio remoto, carpetas compartidas).</li>
-</ol>
+<p>Detenga las operaciones sensibles y avise al administrador. No borre filas ni recalcule
+huellas. Preserve una copia consistente de la base completa y sus archivos SQLite, además
+de anclajes y copias anteriores, antes de modificar o actualizar el servidor. La copia
+normal <code>.bak</code> no contiene la tabla de seguridad <code>audit</code> ni sus anclajes. Para contención,
+preservación y diagnóstico aislado, consulte <a href="INCIDENTE_AUDITORIA_ENLACE.md">Incidente de auditoría</a>.
+El número mostrado es el ID de la primera fila que falla, no necesariamente la causa.</p>
 <div class="callout note">
 <p class="callout-t">ℹ Nota</p>
 <p>La comprobación <strong>no depende de la pantalla</strong>: también está en la API
@@ -3878,10 +3934,10 @@ puede automatizar desde el servidor con un script y avisar por correo si algún 
 <div class="callout important">
 <p class="callout-t">❗ Importante</p>
 <p><strong>Actualizar desde una versión anterior.</strong> Al arrancar, NovaGest añade dos columnas a la
-tabla de auditoría y calcula la huella de los eventos antiguos <strong>una sola vez</strong>; los que ya
-la tienen no se vuelven a calcular. No hay que hacer nada especial, pero conviene que la
-primera comprobación de la cadena se haga <strong>después</strong> de actualizar y con el servidor recién
-arrancado: ese es el punto de partida de confianza.</p>
+tabla de auditoría e intenta encadenar eventos antiguos cuando ambas columnas no existían.
+Un historial mixto o sin hashes con columnas ya existentes no se rellena automáticamente;
+requiere revisión. La cadena calculada durante la migración no demuestra la autenticidad
+histórica de los datos. Conserve una copia consistente antes de actualizar.</p>
 </div>
 <h2 id="145-anclar-el-sello-del-registro-s-12">14.5 Anclar el sello del registro (S-12)</h2>
 <p>La cadena del apartado anterior detecta que alguien cambie o borre una línea <strong>en medio</strong>. Pero
@@ -5197,6 +5253,81 @@ con el botón <strong>⌘K</strong> de la barra superior.</p>
 </tbody>
 </table>
 <hr />
+<h1 id="22-servicios-trabajos-y-documentos-comerciales">22. Servicios: trabajos y documentos comerciales</h1>
+<p><strong>🧭 Menú → Operación → Servicios</strong></p>
+<p>El catálogo de servicios puede funcionar sin inventario: registra alcance y precios, asigna
+cada trabajo a un cliente y lleva su estado (Planificado, En curso o Completado). Crear un
+trabajo no descuenta existencias.</p>
+<h2 id="221-crear-y-asignar-un-trabajo">22.1 Crear y asignar un trabajo</h2>
+<ol>
+<li>Cree o active un servicio desde <strong>Servicios → Nuevo servicio</strong>. Los borradores no deben
+   ofrecerse como tarifas aprobadas; complete alcance, moneda y precio antes de activarlo.</li>
+<li>En la ficha del servicio, use <strong>Asignar trabajo</strong> y seleccione un cliente activo.</li>
+<li>Registre horas (si aplican), alcance/entregables, cotización opcional y moneda.</li>
+<li>Actualice el estado según avance. La cotización impresa es orientativa, no prueba de pago
+   ni factura fiscal.</li>
+</ol>
+<h2 id="222-factura-comercial-cobros-y-ajustes">22.2 Factura comercial, cobros y ajustes</h2>
+<ol>
+<li>Desde un trabajo completado, elija <strong>Emitir factura comercial</strong>.</li>
+<li>Revise hasta cinco líneas, cantidades, moneda, descuento, fechas y notas; la aplicación
+   calcula el total y guarda una copia inmutable ligada al trabajo.</li>
+<li>Imprima/exporte el documento. La referencia es interna y no fiscal.</li>
+<li>Registre <strong>Pago conciliado</strong> solo cuando el dinero se recibió y verificó. Elegir una cuenta
+   no constituye evidencia de pago.</li>
+<li>Para ajustar, registre una <strong>Nota de crédito</strong> con motivo. El documento original se
+   conserva. La nota no es una anulación tributaria ni registra automáticamente un reembolso.</li>
+</ol>
+<p>⚠️ Los requisitos de factura, tributos, numeración, moneda, garantías y habilitación comercial
+dependen de la jurisdicción y actividad. Valide los documentos con un contador y asesor local
+antes de usarlos como comprobantes oficiales.</p>
+<hr />
+<h1 id="23-proveedores-y-abastecimiento-de-almacenes">23. Proveedores y abastecimiento de almacenes</h1>
+<p><strong>🧭 Menú → Operación → Proveedores</strong> (Web; perfiles con permiso de almacén)</p>
+<h2 id="231-registrar-proveedor">23.1 Registrar proveedor</h2>
+<ol>
+<li>Pulse <strong>＋ Proveedor</strong>.</li>
+<li>Complete nombre/razón social y, cuando corresponda, persona de contacto, teléfono, correo,
+   dirección y notas.</li>
+<li>Guarde. Puede corregir los datos con <strong>Editar</strong>. <strong>Archivar</strong> lo oculta del directorio
+   operativo, pero conserva sus recepciones históricas.</li>
+</ol>
+<p>Registre solo la información comercial necesaria y proteja los datos personales de contacto.
+El directorio no verifica licencias, origen legal, solvencia ni autorización del proveedor.</p>
+<h2 id="232-recibir-mercancía-en-un-almacén">23.2 Recibir mercancía en un almacén</h2>
+<ol>
+<li>Asegúrese de que existen el proveedor, el producto y el almacén activo de destino.</li>
+<li>Pulse <strong>📦 Recibir mercancía</strong>; seleccione proveedor, producto, almacén, fecha, cantidad,
+   costo unitario opcional y referencia de factura/entrega.</li>
+<li>Confirme <strong>Registrar recepción</strong>. Se crea un movimiento <strong>ENTRADA</strong> que aumenta las
+   existencias del almacén seleccionado, una línea en <strong>Recepciones abastecidas</strong> y una
+   entrada en el historial/auditoría.</li>
+<li>Compruebe el saldo desde <strong>Almacenes</strong> o <strong>Inventario</strong>, filtrando por almacén.</li>
+</ol>
+<p>La recepción actual registra un producto por operación. Para una factura con varios
+productos, repita por cada línea con la misma referencia y coteje cantidades y documentos.
+El costo registrado es informativo: no contabiliza deuda/pago al proveedor ni sustituye una
+factura fiscal, kardex reglamentario o expediente de compra. Corrija mediante movimientos
+autorizados con trazabilidad; conserve el documento fuente.</p>
+<hr />
+<h1 id="24-contratos-imprimibles-con-clientes">24. Contratos imprimibles con clientes</h1>
+<p><strong>🧭 Menú → Operación → Contratos imprimibles</strong></p>
+<p>La aplicación ofrece una plantilla general de compraventa/prestación de servicios para
+completar e imprimir. Permite identificar partes, objeto, precio/moneda, forma de pago,
+entrega, garantía/condiciones, pactos particulares y espacios para firmas. Puede seleccionar
+el nombre de un cliente guardado o introducirlo manualmente.</p>
+<p>Antes de imprimir, complete los datos reales, revise cada cláusula y emita los ejemplares que
+correspondan. La plantilla no firma electrónicamente, no guarda el documento como contrato
+en el registro de clientes y no verifica identidades, poderes, autorización del comercializador,
+moneda admitida, tributos, garantías ni formalidades sectoriales.</p>
+<p><strong>No es asesoramiento jurídico ni asegura cumplimiento legal en Cuba.</strong> Es un borrador
+operativo general: puede no aplicar a compraventas especiales, alimentos, vivienda,
+telecomunicaciones, servicios regulados, comercio electrónico, relaciones entre empresas,
+actores estatales/no estatales u operaciones en divisas. No incluya renuncias generales a
+derechos irrenunciables ni penalidades no revisadas. Solicite revisión de un profesional cubano
+antes de usarlo. La investigación de fuentes y sus límites está en
+<a href="CONTRATOS_CUBA.md"><code>CONTRATOS_CUBA.md</code></a>.</p>
+<hr />
 <h2 id="anexo-a-mapa-rápido-de-la-aplicación">Anexo A. Mapa rápido de la aplicación</h2>
 <table>
 <thead>
@@ -5381,11 +5512,11 @@ navegador, y los subtítulos están también en <code>assets/video/novagest-prom
 
 **NovaGest** · Gestiona. Crece. Avanza.
 
-Manual de Usuario · Versión 1.0.0 · Octubre de 2026
+Manual de Usuario · Versión 1.1.0 · Diciembre de 2026
 
 </div>
 <footer class="doc">
-  NovaGest · Gestiona. Crece. Avanza. · Manual de Usuario v1.0.0 · Documento generado desde
+  NovaGest · Gestiona. Crece. Avanza. · Manual de Usuario v1.1.0 · Documento generado desde
   <code>docs/MANUAL_USUARIO.md</code>
 </footer>
 </div>

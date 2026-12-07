@@ -2,7 +2,7 @@
 
 **Inventario · Punto de venta · Caja diaria · Informes**
 
-Aplicación Web (PWA) y aplicación Android · Versión 1.0.0
+Aplicación Web (PWA) y aplicación Android · Versión 1.1.0
 
 ---
 
@@ -21,13 +21,13 @@ Aplicación Web (PWA) y aplicación Android · Versión 1.0.0
 | Dato | Valor |
 |---|---|
 | Producto | NovaGest |
-| Versión documentada | 1.0.0 (ver `CHANGELOG.md`) |
+| Versión documentada | 1.1.0 (ver `CHANGELOG.md`) |
 | Aplicaciones cubiertas | Web (PWA) y Android, con servidor compartido |
 | Dirigido a | Dueños, administradores, jefes, supervisores, económicos, contadores, auditores, almaceneros y vendedores |
 | Tipo de documento | Manual de usuario operativo (paso a paso) |
 | Carácter | Software propietario — el uso requiere licencia (ver `LICENSE`) |
 | Idioma | Español |
-| Última revisión | Octubre de 2026 |
+| Última revisión | Diciembre de 2026 |
 
 > [!NOTE]
 > Este manual explica **cómo se usa** NovaGest el día a día. Los detalles técnicos de
@@ -81,6 +81,8 @@ introducción; **este manual es la referencia completa**.
 | ⇄ | Movimientos | Movimientos |
 | 🛒 | Venta rápida | Vender |
 | 🤝 | Clientes y fiados | Clientes y fiados |
+| 🚚 | Proveedores | (gestionado desde la Web) |
+| 📄 | Contratos imprimibles | (gestionado desde la Web) |
 | ☰ | Cuadre diario | Cuadre |
 | ▤ | Informe semanal | Reportes |
 | 📈 | Análisis y metas | Finanzas / Reportes |
@@ -119,6 +121,9 @@ introducción; **este manual es la referencia completa**.
 19. [Solución de problemas](#19-solución-de-problemas)
 20. [Rutinas recomendadas y listas de verificación](#20-rutinas-recomendadas-y-listas-de-verificación)
 21. [Glosario](#21-glosario)
+22. [Servicios: trabajos y documentos comerciales](#22-servicios-trabajos-y-documentos-comerciales)
+23. [Proveedores y abastecimiento de almacenes](#23-proveedores-y-abastecimiento-de-almacenes)
+24. [Contratos imprimibles con clientes](#24-contratos-imprimibles-con-clientes)
 
 ---
 
@@ -1209,8 +1214,20 @@ Dos pestañas: **🤝 Clientes** y **🧾 Fiados y abonos**.
 
 3. Guardar.
 
-✅ El cliente aparece en la lista con su deuda actual y su límite. Desde su fila puede
-**Editar**, **＋ Fiado** (deuda manual) y ver su historial.
+✅ La lista identifica cada registro con una columna **Id** antes de **Cliente**. Bajo el
+encabezado **Límite** aparece la suma de límites configurados de los clientes activos (los
+límites en 0 significan «sin límite» y no aumentan la suma). Desde cada fila puede **Editar**,
+**Fiar** o archivar.
+
+### Alta de varios clientes
+
+1. En **Clientes**, pulse **＋ Alta múltiple**.
+2. Complete varias filas y pulse **＋ Añadir fila** cuando necesite más; o descargue la
+   **Plantilla CSV**, llénela en una hoja de cálculo y use **Importar CSV o Excel**. También puede seleccionar directamente un archivo `.xlsx` o `.xls`; se leerá la primera hoja. La importación admite hasta 200 filas y las deja en el formulario para revisar antes de guardar.
+3. Revise el contenido cargado y pulse **Guardar clientes válidos**.
+
+El límite es 200 por lote. La aplicación valida todo antes de guardar: nombres vacíos,
+duplicados en el lote o ya existentes invalidan el lote completo.
 
 ## 8.3 Crear un fiado manual
 
@@ -1225,6 +1242,20 @@ cargo previo).
 > Si lo que quiere es **entregar productos a crédito**, no use el fiado manual: use
 > **Venta rápida → Cobro: Fiado**. Así se descuenta el stock y la deuda queda enlazada a la
 > venta.
+
+### Registrar varios fiados manuales
+
+1. Abra **Clientes y fiados → Fiados y abonos** y pulse **＋ Alta múltiple**.
+2. Complete filas de cliente, fecha, vencimiento opcional, importe USD y concepto; o descargue
+   la **Plantilla CSV** y rellénela. Puede importar CSV/TSV o Excel (`.xlsx`/`.xls`); en Excel
+   se procesa la primera hoja. El archivo debe identificar al cliente por su nombre exacto y
+   usar fecha `AAAA-MM-DD`.
+3. Revise todas las filas y pulse **Guardar fiados**. Se admiten hasta 200 por lote.
+
+El lote es atómico: si un cliente no está activo, una fecha está cerrada/no es válida, un
+importe no es positivo o algún fiado supera el límite disponible, no se guarda ninguno. Los
+fiados manuales no descuentan inventario; para registrar productos entregados a crédito use
+**Venta rápida → Cobro: Fiado**.
 
 ## 8.4 Cobrar un abono
 
@@ -1246,7 +1277,12 @@ usuario. Los estados son automáticos:
 **Reglas de protección**
 
 - No se puede abonar **más de lo pendiente**.
-- No se puede **borrar un fiado que ya tiene abonos**.
+- No se puede **eliminar un fiado que ya tiene abonos**. Un fiado pendiente sin abonos
+  puede enviarse a papelera; no elimine el registro si necesita conservarlo como respaldo.
+- Archivar un cliente **no borra ni cancela** su deuda: el registro de cliente se conserva,
+  los créditos y abonos quedan en el historial, y no podrá crearle nuevos fiados hasta
+  restaurarlo desde **Ver archivados**. Un usuario autorizado puede restaurarlo mientras no
+  exista otro cliente activo con igual nombre.
 - Cada abono y cada fiado quedan registrados con su usuario (auditoría).
 
 ## 8.5 Consultar y exportar
@@ -2981,6 +3017,97 @@ Con eso, quien atienda puede revisar la **Auditoría** y resolver sin adivinar.
 
 ---
 
+# 22. Servicios: trabajos y documentos comerciales
+
+**🧭 Menú → Operación → Servicios**
+
+El catálogo de servicios puede funcionar sin inventario: registra alcance y precios, asigna
+cada trabajo a un cliente y lleva su estado (Planificado, En curso o Completado). Crear un
+trabajo no descuenta existencias.
+
+## 22.1 Crear y asignar un trabajo
+
+1. Cree o active un servicio desde **Servicios → Nuevo servicio**. Los borradores no deben
+   ofrecerse como tarifas aprobadas; complete alcance, moneda y precio antes de activarlo.
+2. En la ficha del servicio, use **Asignar trabajo** y seleccione un cliente activo.
+3. Registre horas (si aplican), alcance/entregables, cotización opcional y moneda.
+4. Actualice el estado según avance. La cotización impresa es orientativa, no prueba de pago
+   ni factura fiscal.
+
+## 22.2 Factura comercial, cobros y ajustes
+
+1. Desde un trabajo completado, elija **Emitir factura comercial**.
+2. Revise hasta cinco líneas, cantidades, moneda, descuento, fechas y notas; la aplicación
+   calcula el total y guarda una copia inmutable ligada al trabajo.
+3. Imprima/exporte el documento. La referencia es interna y no fiscal.
+4. Registre **Pago conciliado** solo cuando el dinero se recibió y verificó. Elegir una cuenta
+   no constituye evidencia de pago.
+5. Para ajustar, registre una **Nota de crédito** con motivo. El documento original se
+   conserva. La nota no es una anulación tributaria ni registra automáticamente un reembolso.
+
+⚠️ Los requisitos de factura, tributos, numeración, moneda, garantías y habilitación comercial
+dependen de la jurisdicción y actividad. Valide los documentos con un contador y asesor local
+antes de usarlos como comprobantes oficiales.
+
+---
+
+# 23. Proveedores y abastecimiento de almacenes
+
+**🧭 Menú → Operación → Proveedores** (Web; perfiles con permiso de almacén)
+
+## 23.1 Registrar proveedor
+
+1. Pulse **＋ Proveedor**.
+2. Complete nombre/razón social y, cuando corresponda, persona de contacto, teléfono, correo,
+   dirección y notas.
+3. Guarde. Puede corregir los datos con **Editar**. **Archivar** lo oculta del directorio
+   operativo, pero conserva sus recepciones históricas.
+
+Registre solo la información comercial necesaria y proteja los datos personales de contacto.
+El directorio no verifica licencias, origen legal, solvencia ni autorización del proveedor.
+
+## 23.2 Recibir mercancía en un almacén
+
+1. Asegúrese de que existen el proveedor, el producto y el almacén activo de destino.
+2. Pulse **📦 Recibir mercancía**; seleccione proveedor, producto, almacén, fecha, cantidad,
+   costo unitario opcional y referencia de factura/entrega.
+3. Confirme **Registrar recepción**. Se crea un movimiento **ENTRADA** que aumenta las
+   existencias del almacén seleccionado, una línea en **Recepciones abastecidas** y una
+   entrada en el historial/auditoría.
+4. Compruebe el saldo desde **Almacenes** o **Inventario**, filtrando por almacén.
+
+La recepción actual registra un producto por operación. Para una factura con varios
+productos, repita por cada línea con la misma referencia y coteje cantidades y documentos.
+El costo registrado es informativo: no contabiliza deuda/pago al proveedor ni sustituye una
+factura fiscal, kardex reglamentario o expediente de compra. Corrija mediante movimientos
+autorizados con trazabilidad; conserve el documento fuente.
+
+---
+
+# 24. Contratos imprimibles con clientes
+
+**🧭 Menú → Operación → Contratos imprimibles**
+
+La aplicación ofrece una plantilla general de compraventa/prestación de servicios para
+completar e imprimir. Permite identificar partes, objeto, precio/moneda, forma de pago,
+entrega, garantía/condiciones, pactos particulares y espacios para firmas. Puede seleccionar
+el nombre de un cliente guardado o introducirlo manualmente.
+
+Antes de imprimir, complete los datos reales, revise cada cláusula y emita los ejemplares que
+correspondan. La plantilla no firma electrónicamente, no guarda el documento como contrato
+en el registro de clientes y no verifica identidades, poderes, autorización del comercializador,
+moneda admitida, tributos, garantías ni formalidades sectoriales.
+
+**No es asesoramiento jurídico ni asegura cumplimiento legal en Cuba.** Es un borrador
+operativo general: puede no aplicar a compraventas especiales, alimentos, vivienda,
+telecomunicaciones, servicios regulados, comercio electrónico, relaciones entre empresas,
+actores estatales/no estatales u operaciones en divisas. No incluya renuncias generales a
+derechos irrenunciables ni penalidades no revisadas. Solicite revisión de un profesional cubano
+antes de usarlo. La investigación de fuentes y sus límites está en
+[`CONTRATOS_CUBA.md`](CONTRATOS_CUBA.md).
+
+---
+
 ## Anexo A. Mapa rápido de la aplicación
 
 | Necesito… | Voy a… | Capítulo |
@@ -3066,6 +3193,6 @@ navegador, y los subtítulos están también en `assets/video/novagest-promo-720
 
 **NovaGest** · Gestiona. Crece. Avanza.
 
-Manual de Usuario · Versión 1.0.0 · Octubre de 2026
+Manual de Usuario · Versión 1.1.0 · Diciembre de 2026
 
 </div>

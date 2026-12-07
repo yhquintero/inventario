@@ -69,6 +69,8 @@ const routes = {
   movements: { title: "Movimientos", icon: "⇄", perm: "MOVEMENT_VIEW", group: "Operación", search: true },
   pos: { title: "Venta rápida", icon: "🛒", perm: "MOVEMENT_CREATE", group: "Operación", search: true },
   customers: { title: "Clientes y fiados", icon: "🤝", perm: "CUSTOMER_VIEW", group: "Operación", search: true },
+  suppliers: { title: "Proveedores", icon: "🚚", perm: "WAREHOUSE_VIEW", group: "Operación", search: true },
+  contracts: { title: "Contratos imprimibles", icon: "📄", perm: "CUSTOMER_VIEW", group: "Operación" },
   cuadre: { title: "Cuadre diario", icon: "☰", perm: "CUADRE_VIEW", group: "Operación" },
   weekly: { title: "Informe semanal", icon: "▤", perm: "WEEKLY_VIEW", group: "Análisis" },
   analytics: { title: "Análisis y metas", icon: "📈", perm: "REPORTS_VIEW", group: "Análisis" },
@@ -126,7 +128,7 @@ let ui = {
     genClient: "", genPhone: "", genTerm: "ANIO", genRequest: null,
   },
   verifyResult: null, verifyText: "", busy: false, modalReturn: null, _hadModal: false,
-  custTab: "clientes",
+  custTab: "clientes", customerShowArchived: false, bulkCustomerRows: 5, contractDraft: {},
   invoiceAccounts: [],
   forecastCobertura: null, forecastPlazo: null, forecastTodos: false,
   margenObjetivo: null, margenSoloBajos: false, margenHist: null,
@@ -3522,9 +3524,123 @@ function marginCardMarkup(filas = filasDeMargen({ soloBajos: false })) {
     </section>`;
 }
 
+function bulkCustomerRowMarkup() {
+  return `<tr><td><input name="name" placeholder="Nombre completo"></td><td><input name="phone" placeholder="Teléfono"></td><td><input name="email" type="email" placeholder="Correo"></td><td><input name="address" placeholder="Dirección"></td><td><input name="creditLimitUsd" type="number" min="0" step="any" value="0"></td><td><input name="notes" placeholder="Notas"></td></tr>`;
+}
+
+function parseDelimitedRows(text) {
+  text = String(text || "").replace(/^\uFEFF/, "");
+  const separators = [[",", 0], [";", 0], ["\t", 0]];
+  let inFirstLineQuote = false;
+  for (let i = 0; i < text.length && text[i] !== "\n" && text[i] !== "\r"; i++) {
+    if (text[i] === '"' && text[i + 1] === '"' && inFirstLineQuote) { i++; continue; }
+    if (text[i] === '"') inFirstLineQuote = !inFirstLineQuote;
+    else if (!inFirstLineQuote) { const sep = separators.find((x) => x[0] === text[i]); if (sep) sep[1]++; }
+  }
+  const delimiter = separators.sort((a, b) => b[1] - a[1])[0][0];
+  const rows = []; let row = [], cell = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"' && quoted && text[i + 1] === '"') { cell += '"'; i++; }
+    else if (ch === '"') quoted = !quoted;
+    else if (ch === delimiter && !quoted) { row.push(cell.trim()); cell = ""; }
+    else if ((ch === "\n" || ch === "\r") && !quoted) { if (ch === "\r" && text[i + 1] === "\n") i++; row.push(cell.trim()); if (row.some(Boolean)) rows.push(row); row = []; cell = ""; }
+    else cell += ch;
+  }
+  row.push(cell.trim()); if (row.some(Boolean)) rows.push(row);
+  return rows;
+}
+
+function parseCustomerCsv(text) { return parseCustomerRows(parseDelimitedRows(text)); }
+
+function parseCustomerRows(rows) {
+  if (!rows.length) return [];
+  const header = rows[0].map((x) => normName(x));
+  const hasHeader = header.some((x) => ["CLIENTE", "NOMBRE", "TELEFONO", "CORREO", "DIRECCION", "LIMITE USD", "LIMITE"].includes(x));
+  const data = hasHeader ? rows.slice(1) : rows;
+  const ix = (names, fallback) => { const found = header.findIndex((x) => names.includes(x)); return hasHeader && found >= 0 ? found : fallback; };
+  return data.map((r) => ({ name: r[ix(["CLIENTE", "NOMBRE", "NOMBRE COMPLETO", "EMPRESA"], 0)] || "", phone: r[ix(["TELEFONO", "WHATSAPP"], 1)] || "", email: r[ix(["CORREO", "EMAIL"], 2)] || "", address: r[ix(["DIRECCION"], 3)] || "", creditLimitUsd: String(r[ix(["LIMITE USD", "LIMITE", "LIMITE DE CREDITO"], 4)] || "0").replace(",", "."), notes: r[ix(["NOTAS", "OBSERVACIONES"], 5)] || "" }));
+}
+
+function excelDateToISO(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return new Date(Date.UTC(1899, 11, 30) + Math.floor(value) * 86400000).toISOString().slice(0, 10);
+  const text = String(value || "").trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : text;
+}
+
+function parseCreditRows(rows) {
+  if (!rows.length) return [];
+  const header = rows[0].map((x) => normName(x));
+  const hasHeader = header.some((x) => ["CLIENTE", "FECHA", "IMPORTE USD", "IMPORTE", "TOTAL USD"].includes(x));
+  const data = hasHeader ? rows.slice(1) : rows;
+  const ix = (names, fallback) => { const found = header.findIndex((x) => names.includes(x)); return hasHeader && found >= 0 ? found : fallback; };
+  return data.map((r) => ({ customerName: String(r[ix(["CLIENTE", "NOMBRE CLIENTE"], 0)] || "").trim(), date: excelDateToISO(r[ix(["FECHA"], 1)]), dueDate: excelDateToISO(r[ix(["VENCE", "FECHA VENCIMIENTO", "VENCIMIENTO"], 2)]), totalUsd: String(r[ix(["IMPORTE USD", "IMPORTE", "TOTAL USD", "TOTAL"], 3)] ?? "").replace(",", "."), concept: String(r[ix(["CONCEPTO", "DESCRIPCION", "DESCRIPCION"], 4)] || ""), notes: String(r[ix(["NOTAS", "OBSERVACIONES"], 5)] || "") }));
+}
+
+function bulkCreditRowMarkup(selectedId = "") {
+  const customers = store.activeCustomers();
+  return `<tr><td><select name="customerId"><option value="">— Selecciona —</option>${customers.map((c) => `<option value="${esc(c.id)}" ${c.id === selectedId ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></td><td><input name="date" type="date" value="${todayISO()}" max="${todayISO()}"></td><td><input name="dueDate" type="date"></td><td><input name="totalUsd" type="number" min="0.01" step="any"></td><td><input name="concept" placeholder="Concepto"></td><td><input name="notes" placeholder="Notas"></td></tr>`;
+}
+
+function bulkCreditModal() {
+  const customers = store.activeCustomers();
+  if (!customers.length) { toast("Primero crea un cliente.", "err"); return; }
+  ui.bulkCreditRows = Math.max(5, ui.bulkCreditRows || 5);
+  const rows = Array.from({ length: ui.bulkCreditRows }, () => bulkCreditRowMarkup()).join("");
+  modal("Alta múltiple de fiados manuales", `
+    <p class="hint">Máximo 200 fiados por lote. Se validan todas las filas, fechas y límites de crédito antes de guardar; si una falla, no se registra ninguna. No descuenta inventario.</p>
+    <div class="table-wrap"><table><thead><tr><th>Cliente *</th><th>Fecha *</th><th>Vence</th><th>Importe USD *</th><th>Concepto</th><th>Notas</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="row mt10"><button type="button" class="btn ghost small" data-act="bulk-credit-add-row">＋ Añadir fila</button><button type="button" class="btn ghost small" data-act="bulk-credit-template">⬇ Plantilla CSV</button><label class="btn ghost small" for="bulkCreditFile">Importar CSV o Excel</label><input id="bulkCreditFile" type="file" accept=".csv,.tsv,.txt,.xlsx,.xls" hidden></div>
+    <p class="hint">Archivo: columnas Cliente, Fecha (AAAA-MM-DD), Vence (opcional), Importe USD, Concepto y Notas. Excel toma la primera hoja. Las filas cargadas se pueden revisar antes de guardar.</p>
+    <div class="row mt14"><button class="btn">Guardar fiados</button><button type="button" class="btn ghost" data-act="close-modal">Cancelar</button></div>`, "bulkCreditForm");
+}
+
+function bulkCustomerModal() {
+  ui.bulkCustomerRows = Math.max(5, ui.bulkCustomerRows || 5);
+  const rows = Array.from({ length: ui.bulkCustomerRows }, bulkCustomerRowMarkup).join("");
+  modal("Alta múltiple de clientes", `
+    <p class="hint">Completa una o varias filas (máximo 200). El lote se valida completo: si hay nombres vacíos, repetidos o ya registrados, no se guardará ninguno.</p>
+    <div class="table-wrap"><table><thead><tr><th>Cliente *</th><th>Teléfono</th><th>Correo</th><th>Dirección</th><th>Límite USD</th><th>Notas</th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="row mt10"><button type="button" class="btn ghost small" data-act="bulk-add-row">＋ Añadir fila</button><button type="button" class="btn ghost small" data-act="bulk-csv-template">⬇ Plantilla CSV</button><label class="btn ghost small" for="bulkCsvFile">Importar CSV o Excel</label><input id="bulkCsvFile" type="file" accept=".csv,.tsv,.txt,.xlsx,.xls" hidden></div>
+    <p class="hint">CSV o Excel (.xlsx/.xls): columnas Cliente, Teléfono, Correo, Dirección, Límite USD y Notas. Se lee la primera hoja; revisa las filas antes de guardar.</p>
+    <div class="row mt14"><button class="btn">Guardar clientes válidos</button><button type="button" class="btn ghost" data-act="close-modal">Cancelar</button></div>`, "bulkCustomerForm");
+}
+
+function suppliersView() {
+  const editable = allowed("WAREHOUSE_EDIT");
+  const suppliers = store.activeSuppliers().filter((s) => !ui.q || has(s.name, ui.q) || has(s.phone, ui.q) || has(s.contact, ui.q));
+  const receipts = (store.state.supplierReceipts || []).filter((r) => !ui.q || has(r.supplierName, ui.q) || has(r.productName, ui.q) || has(r.reference, ui.q)).slice(0, 100);
+  const total = receipts.reduce((a, r) => a + (Number(r.totalUsd) || 0), 0);
+  return `<div class="kpis">${kpi("Proveedores activos", suppliers.length, "Contactos comerciales", "blue")}${kpi("Recepciones", receipts.length, "Últimos 100 registros", "teal")}${kpi("Valor registrado", usd(total), "Costo declarado en USD", "gold")}</div>
+    <div class="card"><div class="card-h"><span class="k">Directorio de proveedores</span><div class="row">${editable ? `<button class="btn ghost" data-act="new-supplier">＋ Proveedor</button><button class="btn" data-act="new-receipt">📦 Recibir mercancía</button>` : ""}</div></div>
+    <div class="table-wrap"><table><thead><tr><th>Proveedor</th><th>Contacto</th><th>Teléfono / correo</th><th>Dirección</th>${editable ? "<th></th>" : ""}</tr></thead><tbody>${suppliers.map((s) => `<tr><td><b>${esc(s.name)}</b>${s.notes ? `<div class="hint">${esc(s.notes)}</div>` : ""}</td><td>${esc(s.contact || "—")}</td><td>${esc(s.phone || "—")}<div class="hint">${esc(s.email || "")}</div></td><td>${esc(s.address || "—")}</td>${editable ? `<td class="nowrap"><button class="icon-btn" data-edit-supplier="${s.id}" title="Editar">✎</button><button class="icon-btn danger" data-archive-supplier="${s.id}" title="Archivar">🗑</button></td>` : ""}</tr>`).join("") || `<tr><td colspan="5" class="empty">Todavía no hay proveedores. Registra un proveedor y luego recibe mercancía en un almacén.</td></tr>`}</tbody></table></div></div>
+    <div class="card"><div class="card-h"><span class="k">Recepciones abastecidas</span><span class="hint">Cada recepción registra entrada de stock y movimiento auditable</span></div><div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Proveedor / documento</th><th>Producto</th><th>Almacén</th><th class="r">Cantidad</th><th class="r">Costo USD</th><th>Usuario</th></tr></thead><tbody>${receipts.map((r) => `<tr><td>${formatDate(r.date)}</td><td><b>${esc(r.supplierName)}</b><div class="hint">${esc(r.reference || "Sin referencia")}</div></td><td>${esc(r.productName)}</td><td>${esc(r.warehouseName)}</td><td class="mono r">${qty(r.quantity)}</td><td class="mono r">${usd(r.totalUsd)}</td><td>${esc(r.createdBy || "")}</td></tr>`).join("") || `<tr><td colspan="7" class="empty">No hay recepciones registradas.</td></tr>`}</tbody></table></div></div>`;
+}
+
+function supplierModal(s = null) {
+  const x = s || {};
+  modal(s ? "Editar proveedor" : "Nuevo proveedor", `<div class="form-grid"><label class="span-2">Nombre o razón social *<input name="name" required value="${esc(x.name || "")}"></label><label>Persona de contacto<input name="contact" value="${esc(x.contact || "")}"></label><label>Teléfono<input name="phone" value="${esc(x.phone || "")}"></label><label>Correo<input name="email" type="email" value="${esc(x.email || "")}"></label><label class="span-2">Dirección<input name="address" value="${esc(x.address || "")}"></label><label class="span-2">Notas<input name="notes" value="${esc(x.notes || "")}"></label></div><div class="row mt14"><button class="btn">Guardar proveedor</button><button type="button" class="btn ghost" data-act="close-modal">Cancelar</button></div>`, "supplierForm", `data-id="${x.id || ""}"`);
+}
+
+function supplierReceiptModal() {
+  const suppliers = store.activeSuppliers(), products = store.activeProducts(), warehouses = store.warehousesActive();
+  if (!suppliers.length || !products.length || !warehouses.length) { toast("Registra al menos un proveedor, un producto y un almacén activo.", "err"); return; }
+  modal("Recibir mercancía de proveedor", `<div class="form-grid"><label class="span-2">Proveedor<select name="supplierId" required>${suppliers.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("")}</select></label><label class="span-2">Producto<select name="productId" required>${products.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select></label><label>Almacén<select name="warehouseId">${warehouses.map((w) => `<option value="${w.id}" ${w.id === store.activeWarehouseId() ? "selected" : ""}>${esc(w.name)}</option>`).join("")}</select></label><label>Fecha<input name="date" type="date" value="${todayISO()}" max="${todayISO()}" required></label><label>Cantidad recibida<input name="quantity" type="number" step="any" min="0.0001" required></label><label>Costo unitario<input name="unitCostUsd" type="number" step="any" min="0" value="0"></label><label>Factura / referencia<input name="reference" maxlength="100"></label><label class="span-2">Notas<input name="notes" maxlength="500"></label></div><p class="hint">Al confirmar, se registra un movimiento de ENTRADA en el almacén elegido, además del proveedor, documento y costo declarados. Esta pantalla no registra pagos al proveedor.</p><div class="row mt14"><button class="btn">Registrar recepción</button><button type="button" class="btn ghost" data-act="close-modal">Cancelar</button></div>`, "supplierReceiptForm");
+}
+
+function contractsView() {
+  const d = ui.contractDraft || {};
+  const customerOptions = store.activeCustomers().map((c) => `<option value="${esc(c.name)}">${esc(c.name)}</option>`).join("");
+  return `<div class="banner warning"><b>Plantilla orientativa, no asesoría ni validación jurídica.</b> Antes de usarla, adapte y revise con un profesional cubano según el tipo de operación, actor económico, moneda, licencia y reglas específicas. Imprimir no equivale a firma electrónica certificada.</div>
+    <details class="card no-print"><summary><b>Base normativa consultada · corte 6 dic 2026</b></summary><p>El Decreto 167/2026 (arts. 4, 7 y 24) aporta principios de protección e información al consumidor en comercio interior. La Ley 59/1987 (Código Civil) es la base civil general, pero su PDF oficial disponible está actualizado a 2022 y el DL 130/2026 ordenó publicar texto concordado. El DL 304/2012 y Decreto 310/2012 tratan contratación económica y tipos contractuales; no se aplican automáticamente a toda relación minorista de consumo. La Ley 149/2022 rige protección de datos personales. La Ley 141/2021 aborda procesos y competencia judicial.</p><ul><li><a href="https://www.gacetaoficial.gob.cu/sites/default/files/goc-2026-o69_0.pdf" target="_blank" rel="noopener">Decreto 167/2026 · Gaceta Oficial</a></li><li><a href="https://www.gacetaoficial.gob.cu/sites/default/files/goc-2026-o74.pdf" target="_blank" rel="noopener">Decreto-Ley 130/2026 · modificación parcial del Código Civil</a></li><li><a href="https://www.gacetaoficial.gob.cu/sites/default/files/codigo_civil_actualizado_0.pdf" target="_blank" rel="noopener">Código Civil · edición oficial actualizada a 2022 (no concordada con DL 130/2026)</a></li><li><a href="https://www.gacetaoficial.gob.cu/es/decreto-ley-304-de-2012-de-consejo-de-estado" target="_blank" rel="noopener">Decreto-Ley 304/2012</a> · <a href="https://www.gacetaoficial.gob.cu/es/decreto-310-de-2012-de-consejo-de-ministros" target="_blank" rel="noopener">Decreto 310/2012</a></li><li><a href="https://www.gacetaoficial.gob.cu/es/ley-149-de-2022-de-asamblea-nacional-del-poder-popular" target="_blank" rel="noopener">Ley 149/2022 · Datos personales</a> · <a href="https://www.gacetaoficial.gob.cu/sites/default/files/goc-2021-o138_0.pdf" target="_blank" rel="noopener">Ley 141/2021 · Código de Procesos</a></li></ul><p>La investigación tiene límites y advierte normas sectoriales y posibles desarrollos posteriores: consulta <b>docs/CONTRATOS_CUBA.md</b> y solicita revisión jurídica antes de usar.</p></details>
+    <form id="contractForm" class="card no-print"><div class="card-h"><span class="k">Preparar contrato de venta o servicio a consumidor</span><button class="btn gold" type="submit">🖨 Vista previa e imprimir</button></div><div class="form-grid"><label>Vendedor / negocio *<input name="seller" required value="${esc(d.seller || store.state.settings.businessName || "")}"></label><label>Identificación y domicilio del vendedor<input name="sellerId" value="${esc(d.sellerId || "")}"></label><label>Cliente / consumidor *<input name="buyer" list="contractCustomers" required value="${esc(d.buyer || "")}"><datalist id="contractCustomers">${customerOptions}</datalist></label><label>Identificación y domicilio del cliente<input name="buyerId" value="${esc(d.buyerId || "")}"></label><label class="span-2">Bien o servicio contratado *<input name="object" required value="${esc(d.object || "")}"></label><label>Precio total y moneda *<input name="price" required value="${esc(d.price || "")}" placeholder="Monto y moneda acordada"></label><label>Pago, fecha y lugar de entrega<input name="payment" value="${esc(d.payment || "")}"></label><label>Plazo / fecha de entrega o prestación<input name="delivery" value="${esc(d.delivery || "")}"></label><label>Garantía o condiciones técnicas (si aplica)<input name="warranty" value="${esc(d.warranty || "No aplica / describir alcance y plazo")}"></label><label class="span-2">Condiciones particulares acordadas<textarea name="special" rows="3">${esc(d.special || "")}</textarea></label><label class="span-2">Lugar y fecha de firma<input name="placeDate" value="${esc(d.placeDate || "")}"></label></div><p class="hint">Recoja solo datos necesarios. Informe al cliente de la finalidad y custodia de datos personales. No incluya cláusulas de renuncia general a derechos irrenunciables.</p></form>
+    <article class="contract-print card"><h1>ACUERDO DE COMPRAVENTA / PRESTACIÓN DE SERVICIOS</h1><p>Plantilla editable de referencia · NovaGest</p><p>En ${esc(d.placeDate || "____________________________")}, comparecen <b>${esc(d.seller || "____________________________")}</b>, identificación/domicilio: ${esc(d.sellerId || "____________________________")}, en lo adelante el comercializador, y <b>${esc(d.buyer || "____________________________")}</b>, identificación/domicilio: ${esc(d.buyerId || "____________________________")}, en lo adelante el consumidor, quienes acuerdan:</p><ol><li><b>Objeto y alcance.</b> El comercializador vende/realiza: <b>${esc(d.object || "____________________________")}</b>. Alcance, cantidad, características y exclusiones: ${esc(d.special || "según descripción y condiciones acordadas por escrito")}.</li><li><b>Precio y pago.</b> Precio total: <b>${esc(d.price || "____________________________")}</b>. Forma, calendario y comprobantes: ${esc(d.payment || "____________________________")}. Todo cambio de precio o alcance requiere aceptación expresa de ambas partes.</li><li><b>Entrega o prestación.</b> Fecha/plazo y lugar: ${esc(d.delivery || "____________________________")}. Se dejará constancia de la entrega o conformidad, sin que ello limite derechos que reconozca la legislación.</li><li><b>Calidad, seguridad y reclamaciones.</b> El comercializador informa las características esenciales, condiciones de uso y restricciones conocidas, y atiende reclamaciones por los canales y conforme a las garantías y remedios que resulten aplicables. Garantía/condición pactada, si procede: ${esc(d.warranty || "____________________________")}.</li><li><b>Incumplimiento y solución.</b> Las partes comunicarán de buena fe cualquier incidencia y procurarán solución directa; quedan a salvo las vías administrativas y judiciales competentes y los derechos que no puedan renunciarse.</li><li><b>Datos personales.</b> Los datos se tratarán solo para gestionar esta relación, con acceso limitado y conforme a la legislación vigente; el titular puede ejercer los derechos reconocidos por la normativa aplicable. No se usarán para fines incompatibles sin base legal.</li><li><b>Fuerza mayor y cambios.</b> La parte afectada informará oportunamente y acreditará las circunstancias; se acordarán medidas razonables, sin excluir responsabilidades o derechos imperativos.</li><li><b>Integridad y ejemplares.</b> El acuerdo y sus anexos contienen lo pactado; cualquier modificación se documentará y aceptará por las partes. Se emiten dos ejemplares de igual tenor.</li></ol><p>Firmas:</p><div class="contract-signatures"><div>____________________________<br>${esc(d.seller || "Comercializador")}</div><div>____________________________<br>${esc(d.buyer || "Consumidor")}</div></div><p class="hint">Modelo general sujeto a revisión jurídica y a reglas especiales del producto, servicio y actor económico. No sustituye factura, garantía oficial, licencia, consentimiento o formalidades legalmente exigidas.</p></article>`;
+}
+
 function customersView() {
   const canEdit = allowed("CUSTOMER_EDIT");
-  const customers = store.activeCustomers().filter((c) => !ui.q || has(c.name, ui.q) || has(c.phone || "", ui.q));
+  const customers = (ui.customerShowArchived ? (store.state.customers || []).filter((c) => !!c.deletedAt) : store.activeCustomers()).filter((c) => !ui.q || has(c.name, ui.q) || has(c.phone || "", ui.q));
+  const limitsTotal = store.activeCustomers().reduce((sum, c) => sum + Math.max(0, Number(c.creditLimitUsd) || 0), 0);
   const credits = store.activeCredits().filter((c) => !ui.q || has(c.customerName, ui.q) || has(c.concept || "", ui.q))
     .sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
   const total = store.totalReceivable();
@@ -3553,18 +3669,19 @@ function customersView() {
         <td class="hint">${c.dueDate ? formatDate(c.dueDate) : "—"}</td>
         ${canEdit ? `<td class="nowrap">${pend > 0 ? `<button class="btn small" data-pay-credit="${c.id}">Abonar</button>` : ""} ${!(c.payments || []).length ? `<button class="icon-btn danger" data-del-credit="${c.id}" title="Eliminar fiado sin abonos">🗑</button>` : ""}</td>` : ""}
       </tr>`; }).join("") || `<tr><td colspan="9" class="empty">Aún no hay fiados. Crea uno con «Nuevo fiado» o vende a fiado desde Venta rápida.</td></tr>`}</tbody></table></div>
-      ${canEdit ? `<div class="row mt12"><button class="btn" data-act="new-credit">＋ Nuevo fiado manual</button><button class="btn ghost" data-act="export-credits">⬇ CSV de fiados</button><button class="btn ghost" data-act="export-xlsx" data-xlsx="credits">⬇ Excel de fiados</button></div>` : ""}
+      ${canEdit ? `<div class="row mt12"><button class="btn" data-act="new-credit">＋ Nuevo fiado manual</button><button class="btn ghost" data-act="bulk-credits">＋ Alta múltiple</button><button class="btn ghost" data-act="export-credits">⬇ CSV de fiados</button><button class="btn ghost" data-act="export-xlsx" data-xlsx="credits">⬇ Excel de fiados</button></div>` : ""}
     ` : `
-      <div class="toolbar"><div></div><div class="row">${canEdit ? `<button class="btn" data-act="new-customer">＋ Nuevo cliente</button><button class="btn ghost" data-act="new-credit">＋ Nuevo fiado</button>` : ""}<button class="btn ghost" data-act="export-customers">⬇ CSV clientes</button><button class="btn ghost" data-act="export-xlsx" data-xlsx="customers">⬇ Excel clientes</button></div></div>
-      <div class="card table-wrap flush"><table><thead><tr><th>Cliente</th><th>Contacto</th><th class="r">Límite</th><th class="r">Debe</th><th>Estado</th>${canEdit ? "<th></th>" : ""}</tr></thead>
+      <div class="toolbar"><div></div><div class="row">${canEdit ? `<button class="btn" data-act="new-customer">＋ Nuevo cliente</button><button class="btn ghost" data-act="bulk-customers">＋ Alta múltiple</button><button class="btn ghost" data-act="new-credit">＋ Nuevo fiado</button>` : ""}<button class="btn ghost" data-act="export-customers">⬇ CSV clientes</button><button class="btn ghost" data-act="export-xlsx" data-xlsx="customers">⬇ Excel clientes</button></div></div>
+      <div class="card table-wrap flush"><table><thead><tr><th>Id</th><th>Cliente</th><th>Contacto</th><th class="r">Límite<div class="hint">Total USD: ${usd(limitsTotal)}</div></th><th class="r">Debe</th><th>Estado</th>${canEdit ? "<th></th>" : ""}</tr></thead>
       <tbody>${customers.map((c) => { const bal = store.customerBalance(c.id); const over = c.creditLimitUsd && bal > c.creditLimitUsd; return `<tr>
-        <td><strong>${esc(c.name)}</strong>${c.notes ? `<div class="hint">${esc(c.notes)}</div>` : ""}${c.address ? `<div class="hint">${esc(c.address)}</div>` : ""}</td>
+        <td class="mono hint" title="${esc(c.id)}">${esc(c.id.slice(-8).toUpperCase())}</td><td><strong>${esc(c.name)}</strong>${c.notes ? `<div class="hint">${esc(c.notes)}</div>` : ""}${c.address ? `<div class="hint">${esc(c.address)}</div>` : ""}</td>
         <td class="hint">${esc(c.phone || "")}${c.email ? `<div>${esc(c.email)}</div>` : ""}</td>
         <td class="mono r">${c.creditLimitUsd ? usd(c.creditLimitUsd) : "—"}</td>
         <td class="mono r"><b>${usd(bal)}</b></td>
         <td>${bal <= 0 ? `<span class="tag entrada">Al día</span>` : over ? `<span class="tag salida">Sobre el límite</span>` : `<span class="tag gestor">Con deuda</span>`}</td>
-        ${canEdit ? `<td class="nowrap"><button class="icon-btn" data-edit-customer="${c.id}" title="Editar cliente">✎</button><button class="btn ghost small" data-credit-for="${c.id}">Fiar</button><button class="icon-btn danger" data-del-customer="${c.id}" title="Eliminar (sin deuda)">🗑</button></td>` : ""}
-      </tr>`; }).join("") || `<tr><td colspan="6" class="empty">Aún no hay clientes. Crea el primero para vender a fiado.</td></tr>`}</tbody></table></div>
+        ${canEdit ? `<td class="nowrap">${c.deletedAt ? `<button class="btn small" data-restore-customer="${c.id}">Restaurar</button>` : `<button class="icon-btn" data-edit-customer="${c.id}" title="Editar cliente">✎</button><button class="btn ghost small" data-credit-for="${c.id}">Fiar</button><button class="icon-btn danger" data-del-customer="${c.id}" title="Archivar (conserva deudas e historial)">🗑</button>`}</td>` : ""}
+      </tr>`; }).join("") || `<tr><td colspan="7" class="empty">${ui.customerShowArchived ? "No hay clientes archivados." : "Aún no hay clientes. Crea el primero para vender a fiado."}</td></tr>`}</tbody></table></div>
+      <div class="row mt10">${canEdit ? `<button class="btn ghost small" data-act="toggle-customer-archived">${ui.customerShowArchived ? "Ver clientes activos" : "Ver archivados"}</button>` : ""}</div>
       <p class="hint mt10">El fiado de Venta rápida descuenta stock igual que el contado y crea aquí la deuda. Los abonos quedan con fecha, importe, forma de pago y quién los cobró. El total por cobrar también se ve en Venta rápida.</p>
     `}`;
 }
@@ -4001,8 +4118,8 @@ function loadXLSX() {
 }
 
 /* ============================ ALMACENES ============================ */
-const WH_KIND = { CREACION: "Creación", VALORES: "Valores", TRASPASO: "Traspaso", AJUSTE: "Ajuste", ELIMINACION: "Eliminación", DESHACER: "Deshacer", LIMPIEZA: "Limpieza" };
-const WH_KIND_TAG = { CREACION: "entrada", VALORES: "venta", TRASPASO: "gestor", AJUSTE: "mov", ELIMINACION: "salida", DESHACER: "tienda" };
+const WH_KIND = { CREACION: "Creación", VALORES: "Valores", TRASPASO: "Traspaso", AJUSTE: "Ajuste", ABASTECIMIENTO: "Abastecimiento", ELIMINACION: "Eliminación", DESHACER: "Deshacer", LIMPIEZA: "Limpieza" };
+const WH_KIND_TAG = { CREACION: "entrada", VALORES: "venta", TRASPASO: "gestor", AJUSTE: "mov", ABASTECIMIENTO: "entrada", ELIMINACION: "salida", DESHACER: "tienda" };
 const fieldLabel = (k) => (k === "created" ? "producto nuevo" : VALUE_FIELDS.find((f) => f.key === k)?.short || k);
 const fmtVal = (v) => (v === null || v === undefined || v === "" ? "—" : esc(String(v)));
 
@@ -4962,7 +5079,7 @@ function readFichaEditor() {
 
 /* ============================ RENDER ============================ */
 function page() {
-  const views = { operations: operationsView, finanzas: finanzasView, margins: marginsView, forecast: forecastView, monthly: monthlyView, verificar: verifyView, license: licenseManageView, pos: posView, customers: customersView, analytics: analyticsView, fichas: fichasView, inventory: inventoryView, services: servicesView, warehouses: warehousesView, importValues: importValuesView, movements: movementsView, cuadre: cuadreView, weekly: weeklyView, reports: reportsView, history: historyView, finance: financeView, trash: trashView, users: usersView, audit: auditView, backup: backupView, settings: settingsView };
+  const views = { operations: operationsView, finanzas: finanzasView, margins: marginsView, forecast: forecastView, monthly: monthlyView, verificar: verifyView, license: licenseManageView, pos: posView, customers: customersView, suppliers: suppliersView, contracts: contractsView, analytics: analyticsView, fichas: fichasView, inventory: inventoryView, services: servicesView, warehouses: warehousesView, importValues: importValuesView, movements: movementsView, cuadre: cuadreView, weekly: weeklyView, reports: reportsView, history: historyView, finance: financeView, trash: trashView, users: usersView, audit: auditView, backup: backupView, settings: settingsView };
   return (views[ui.route] || homeView)();
 }
 
@@ -5717,6 +5834,86 @@ function bindApp() {
     if (r.error) return toast(r.error, "err");
     ui.modal = null; toast(e.target.dataset.id ? "Cliente actualizado" : "Cliente creado", "ok");
   });
+  $("#bulkCustomerForm")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const rows = [...e.target.querySelectorAll("tbody tr")].map((tr) => Object.fromEntries([...tr.querySelectorAll("input")].map((input) => [input.name, input.value]))).filter((r) => Object.values(r).some((v) => String(v || "").trim()));
+    const r = store.saveCustomersBatch(rows);
+    if (r.error) return toast(r.error, "err");
+    ui.modal = null; toast(`${r.count} clientes creados`, "ok");
+  });
+  $("#bulkCreditForm")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const rows = [...e.target.querySelectorAll("tbody tr")].map((tr) => Object.fromEntries([...tr.querySelectorAll("input,select")].map((field) => [field.name, field.value])).filter(([name]) => name));
+    const used = rows.filter((r) => String(r.customerId || r.totalUsd || r.concept || r.notes || r.dueDate || "").trim());
+    const result = store.createCreditsBatch(used);
+    if (result.error) return toast(result.error, "err");
+    ui.modal = null; ui.custTab = "fiados"; toast(`${result.count} fiados registrados · ${usd(result.total)}`, "ok");
+  });
+  $("#bulkCsvFile")?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0]; if (!file) return;
+    try {
+      const isExcel = /\.xlsx?$/i.test(file.name);
+      let rows;
+      if (isExcel) {
+        const XLSX = await loadXLSX();
+        const workbook = XLSX.read(await file.arrayBuffer(), { raw: true });
+        const firstSheet = workbook.SheetNames?.[0];
+        if (!firstSheet) throw new Error("El libro Excel no contiene hojas.");
+        rows = parseCustomerRows(XLSX.utils.sheet_to_json(workbook.Sheets[firstSheet], { header: 1, raw: true, defval: "" }));
+      } else rows = parseCustomerCsv(await file.text());
+      rows = rows.filter((r) => String(r.name || "").trim());
+      if (!rows.length || rows.length > 200) return toast(rows.length ? "El archivo supera el máximo de 200 clientes." : "No se encontraron filas con nombre.", "err");
+      const form = $("#bulkCustomerForm"); const tbody = form?.querySelector("tbody"); if (!tbody) return;
+      tbody.innerHTML = rows.map(() => bulkCustomerRowMarkup()).join("");
+      [...tbody.querySelectorAll("tr")].forEach((tr, i) => [...tr.querySelectorAll("input")].forEach((input) => { input.value = rows[i][input.name] ?? ""; }));
+      toast(`${rows.length} filas cargadas; revisa antes de guardar`, "ok", false);
+    } catch (error) { toast(error?.message || "No se pudo leer el archivo.", "err"); }
+    finally { e.target.value = ""; }
+  });
+  $("#bulkCreditFile")?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0]; if (!file) return;
+    try {
+      const isExcel = /\.xlsx?$/i.test(file.name);
+      let sourceRows;
+      if (isExcel) {
+        const XLSX = await loadXLSX();
+        const workbook = XLSX.read(await file.arrayBuffer(), { raw: true });
+        const firstSheet = workbook.SheetNames?.[0];
+        if (!firstSheet) throw new Error("El libro Excel no contiene hojas.");
+        sourceRows = XLSX.utils.sheet_to_json(workbook.Sheets[firstSheet], { header: 1, raw: true, defval: "" });
+      } else sourceRows = parseDelimitedRows(await file.text());
+      const rows = parseCreditRows(sourceRows).filter((r) => r.customerName || r.totalUsd || r.concept || r.notes);
+      if (!rows.length || rows.length > 200) return toast(rows.length ? "El archivo supera el máximo de 200 fiados." : "No se encontraron filas de fiados.", "err");
+      const customers = store.activeCustomers();
+      const form = $("#bulkCreditForm"); const tbody = form?.querySelector("tbody"); if (!tbody) return;
+      tbody.innerHTML = rows.map(() => bulkCreditRowMarkup()).join("");
+      let unknown = 0;
+      [...tbody.querySelectorAll("tr")].forEach((tr, i) => {
+        const customer = customers.find((c) => normName(c.name) === normName(rows[i].customerName));
+        if (!customer) unknown++;
+        [...tr.querySelectorAll("input,select")].forEach((field) => {
+          if (field.name === "customerId") field.value = customer?.id || "";
+          else field.value = rows[i][field.name] ?? "";
+        });
+      });
+      toast(unknown ? `${rows.length} filas cargadas; ${unknown} cliente(s) no reconocido(s), asígnalos y revisa antes de guardar.` : `${rows.length} filas cargadas; revisa antes de guardar.`, unknown ? "err" : "ok", false);
+    } catch (error) { toast(error?.message || "No se pudo leer el archivo.", "err"); }
+    finally { e.target.value = ""; }
+  });
+  $("#supplierForm")?.addEventListener("submit", (e) => {
+    e.preventDefault(); const fd = new FormData(e.target);
+    const r = store.saveSupplier({ id: e.target.dataset.id || undefined, name: fd.get("name"), contact: fd.get("contact"), phone: fd.get("phone"), email: fd.get("email"), address: fd.get("address"), notes: fd.get("notes") });
+    if (r.error) return toast(r.error, "err"); ui.modal = null; toast("Proveedor guardado", "ok");
+  });
+  $("#supplierReceiptForm")?.addEventListener("submit", (e) => {
+    e.preventDefault(); const fd = new FormData(e.target);
+    const r = store.receiveFromSupplier({ supplierId: fd.get("supplierId"), productId: fd.get("productId"), warehouseId: fd.get("warehouseId"), date: fd.get("date"), quantity: fd.get("quantity"), unitCostUsd: fd.get("unitCostUsd"), reference: fd.get("reference"), notes: fd.get("notes") });
+    if (r.error) return toast(r.error, "err"); ui.modal = null; toast(`Recepción registrada · total ${usd(r.totalUsd)}`, "ok");
+  });
+  $("#contractForm")?.addEventListener("submit", (e) => {
+    e.preventDefault(); ui.contractDraft = Object.fromEntries(new FormData(e.target).entries()); render();
+    setTimeout(() => { document.documentElement.classList.add("print-contract"); window.print(); setTimeout(() => document.documentElement.classList.remove("print-contract"), 500); }, 80);
+  });
   $("#creditForm")?.addEventListener("submit", (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
@@ -6060,8 +6257,11 @@ function onClick(e) {
   else if (d.editCustomer) { customerModal(store.customerById(d.editCustomer)); render(); }
   else if (d.creditFor) { creditModal(d.creditFor); render(); }
   else if (d.payCredit) { const cr = store.creditById(d.payCredit); if (cr) { creditPaymentModal(cr); render(); } }
-  else if (d.delCustomer) { const c = store.customerById(d.delCustomer); if (c) confirmModal(`¿Eliminar al cliente <b>${esc(c.name)}</b>? Solo se puede si no debe nada.`, () => result(store.deleteCustomer(c.id), "Cliente eliminado")); }
-  else if (d.delCredit) confirmModal("¿Eliminar este fiado? No tiene abonos registrados.", () => result(store.deleteCredit(d.delCredit), "Fiado eliminado"));
+  else if (d.delCustomer) { const c = store.customerById(d.delCustomer); if (c) confirmModal(`¿Archivar a <b>${esc(c.name)}</b>? Se conservarán sus fiados, abonos y auditoría; no podrá recibir nuevos fiados hasta restaurarlo.`, () => result(store.deleteCustomer(c.id), "Cliente archivado")); }
+  else if (d.restoreCustomer) result(store.restoreCustomer(d.restoreCustomer), "Cliente restaurado");
+  else if (d.editSupplier) { supplierModal(store.supplierById(d.editSupplier)); render(); }
+  else if (d.archiveSupplier) { const s = store.supplierById(d.archiveSupplier); if (s) confirmModal(`¿Archivar al proveedor <b>${esc(s.name)}</b>? Su historial de recepciones se conservará.`, () => result(store.archiveSupplier(s.id), "Proveedor archivado")); }
+    else if (d.delCredit) confirmModal("¿Eliminar este fiado? No tiene abonos registrados.", () => result(store.deleteCredit(d.delCredit), "Fiado eliminado"));
   else if (d.createServiceJob) {
     if (!allowed("INVENTORY_EDIT")) return toast("Tu rol no puede gestionar trabajos de servicios.", "err");
     const service = (store.state.services || []).find((item) => item.id === d.createServiceJob && !item.deletedAt);
@@ -6550,6 +6750,15 @@ function onClick(e) {
   else if (act === "ficha-add-item") { readFichaEditor(); ui.fichaEdit?.items.push({ materialId: "", description: "", quantity: "", unit: "unidad", unitCost: "" }); render(); }
   else if (act === "ficha-cancel") { ui.fichaEdit = null; render(); }
   else if (act === "new-customer") { customerModal(null); render(); }
+  else if (act === "bulk-customers") { bulkCustomerModal(); render(); }
+  else if (act === "bulk-credits") { bulkCreditModal(); render(); }
+  else if (act === "bulk-add-row") { const tbody = $("#bulkCustomerForm tbody"); if (tbody && tbody.rows.length < 200) tbody.insertAdjacentHTML("beforeend", bulkCustomerRowMarkup()); else toast("Máximo 200 filas por lote.", "err"); }
+  else if (act === "bulk-credit-add-row") { const tbody = $("#bulkCreditForm tbody"); if (tbody && tbody.rows.length < 200) tbody.insertAdjacentHTML("beforeend", bulkCreditRowMarkup()); else toast("Máximo 200 filas por lote.", "err"); }
+  else if (act === "bulk-csv-template") { const csv = 'Cliente,Teléfono,Correo,Dirección,Límite USD,Notas\n"Ejemplo Cliente",5350000000,cliente@example.com,"Calle 1",250,"Referencia"\n'; const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], {type:"text/csv;charset=utf-8"})); a.download = "plantilla-clientes.csv"; a.click(); URL.revokeObjectURL(a.href); }
+  else if (act === "bulk-credit-template") { const csv = `Cliente,Fecha,Vence,Importe USD,Concepto,Notas\n"Ejemplo Cliente",${todayISO()},,25.50,"Venta anotada","Referencia"\n`; const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], {type:"text/csv;charset=utf-8"})); a.download = "plantilla-fiados.csv"; a.click(); URL.revokeObjectURL(a.href); }
+  else if (act === "toggle-customer-archived") { ui.customerShowArchived = !ui.customerShowArchived; render(); }
+  else if (act === "new-supplier") { supplierModal(); render(); }
+  else if (act === "new-receipt") { supplierReceiptModal(); render(); }
   else if (act === "new-credit") { creditModal(ui.posCustomer || ""); render(); }
   else if (act === "export-customers") exportCustomers();
   else if (act === "export-credits") exportCredits();

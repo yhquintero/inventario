@@ -273,13 +273,13 @@ def build() -> Path:
   <h1>Manual de Usuario<br />NovaGest</h1>
   <p class="lead">Inventario · Punto de venta · Caja diaria · Informes<br />Aplicación Web (PWA) y aplicación Android</p>
   <div class="tags">
-    <span class="tag">Versión 1.0.0</span>
+    <span class="tag">Versión 1.1.0</span>
     <span class="tag">Paso a paso</span>
     <span class="tag">Web + Android</span>
     <span class="tag">Con capturas</span>
     <span class="tag">Listo para imprimir</span>
   </div>
-  <p class="meta">Documento para dueños, administradores y personal operativo · Octubre de 2026<br />
+  <p class="meta">Documento para dueños, administradores y personal operativo · Diciembre de 2026<br />
   Generado desde <code>docs/MANUAL_USUARIO.md</code> · Software propietario: el uso requiere licencia</p>
 </header>
 """
@@ -309,6 +309,9 @@ def build() -> Path:
     <li><a href="#19-solución-de-problemas">Solución de problemas</a></li>
     <li><a href="#20-rutinas-recomendadas-y-listas-de-verificación">Rutinas y listas de verificación</a></li>
     <li><a href="#21-glosario">Glosario</a></li>
+    <li><a href="#22-servicios-trabajos-y-documentos-comerciales">Servicios: trabajos y documentos comerciales</a></li>
+    <li><a href="#23-proveedores-y-abastecimiento-de-almacenes">Proveedores y abastecimiento de almacenes</a></li>
+    <li><a href="#24-contratos-imprimibles-con-clientes">Contratos imprimibles con clientes</a></li>
     <li><a href="#anexo-a-mapa-rápido-de-la-aplicación">Anexo A. Mapa rápido</a></li>
     <li><a href="#anexo-b-capturas-de-referencia">Anexo B. Capturas de referencia</a></li>
     <li><a href="#anexo-c-documentos-relacionados">Anexo C. Documentos relacionados</a></li>
@@ -321,13 +324,13 @@ def build() -> Path:
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Manual de Usuario — NovaGest 1.0.0</title>
+<title>Manual de Usuario — NovaGest 1.1.0</title>
 <meta name="description" content="Manual de usuario completo de NovaGest: inventario multialmacén, punto de venta, caja diaria e informes, en Web y Android." />
 <style>{CSS}</style>
 </head>
 <body>
 <div class="toolbar">
-  <span><b>NovaGest</b> · Manual de Usuario · v1.0.0</span>
+  <span><b>NovaGest</b> · Manual de Usuario · v1.1.0</span>
   <button type="button" onclick="window.print()">Imprimir o guardar como PDF</button>
 </div>
 <div class="wrap">
@@ -335,7 +338,7 @@ def build() -> Path:
 {toc}
 {body}
 <footer class="doc">
-  NovaGest · Gestiona. Crece. Avanza. · Manual de Usuario v1.0.0 · Documento generado desde
+  NovaGest · Gestiona. Crece. Avanza. · Manual de Usuario v1.1.0 · Documento generado desde
   <code>docs/MANUAL_USUARIO.md</code>
 </footer>
 </div>
