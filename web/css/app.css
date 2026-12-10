@@ -2170,3 +2170,340 @@ body:has(.modal-back) .ng-coach { display: none; }
   .btn.scale:active { transform: none; }
   .empty-premium:hover { transform: none; }
 }
+
+/* ════════════════════════════════════════════════════════════════════════════════
+   UI/UX NIVEL 2 — CICLO 2 (VX-11 a VX-25)
+   Aspecto visual de clase mundial para posicionar NovaGest como Top 1.
+   ══════════════════════════════════════════════════════════════════════════════ */
+
+/* ── VX-11 · Transiciones compartidas Motion (lista → detalle) ─── */
+.motion-shared {
+  transition: all 0.4s cubic-bezier(0.23, 1, 0.32, 1);
+}
+.motion-shared.expanded {
+  position: fixed;
+  top: 0; left: 0; right: 0; bottom: 0;
+  z-index: 1000;
+  border-radius: 0 !important;
+  box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--primary) 10%, transparent);
+}
+.motion-shared.collapsing {
+  transition: all 0.3s cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+/* ── VX-12 · Física de resorte en FAB "Cobrar" y "Imprimir" ─── */
+.fab-spring {
+  transition: transform 0.25s cubic-bezier(0.175, 0.885, 0.32, 1.275), box-shadow 0.2s;
+}
+.fab-spring:active {
+  transform: scale(0.9);
+  box-shadow: 0 0 0 12px color-mix(in srgb, var(--primary) 30%, transparent);
+}
+.fab-spring.pulsing {
+  animation: fab-pulse 2s ease-in-out infinite;
+}
+@keyframes fab-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 40%, transparent); }
+  50% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--primary) 20%, transparent); }
+}
+
+/* ── VX-13 · Gráficos Canvas con profundidad ─── */
+.canvas-depth {
+  filter: drop-shadow(0 4px 12px color-mix(in srgb, var(--primary) 35%, transparent));
+}
+.canvas-depth .bar-progressive {
+  transition: height 0.5s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.canvas-glow {
+  position: relative;
+}
+.canvas-glow::after {
+  content: "";
+  position: absolute;
+  top: -4px; left: -4px; right: -4px; bottom: -4px;
+  border-radius: inherit;
+  background: linear-gradient(135deg, var(--primary), var(--neon-cyan));
+  opacity: 0;
+  transition: opacity 0.3s;
+  pointer-events: none;
+  z-index: -1;
+  filter: blur(8px);
+}
+.canvas-glow:hover::after { opacity: 0.6; }
+
+/* ── VX-14 · Tema dinámico Material You (clases aplicadas por JS) ─── */
+.material-you {
+  transition: background-color 0.3s, color 0.3s, border-color 0.3s;
+}
+.material-you-dynamic {
+  background: color-mix(in srgb, var(--primary) 8%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--primary) 25%, transparent);
+}
+
+/* ── VX-15 · Widget de inicio v2 (mini-gráfica 7 días) ─── */
+.widget-mini {
+  position: relative;
+  width: 100%;
+  height: 44px;
+  background: var(--surface-2);
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.widget-mini .widget-spark {
+  position: absolute;
+  bottom: 4px; left: 4px; right: 4px; top: 4px;
+  pointer-events: none;
+}
+.widget-mini .widget-today {
+  position: absolute;
+  bottom: 2px; right: 6px;
+  font-size: 10px; font-weight: 700;
+  color: var(--ink);
+  background: var(--surface);
+  padding: 1px 6px; border-radius: 6px;
+}
+
+/* ── VX-16 · Notificaciones con progreso ─── */
+.notif-progress {
+  position: fixed;
+  top: 24px; right: 24px;
+  z-index: 100;
+  width: 320px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 20px 50px rgba(0,0,0,.25);
+  padding: 12px 16px;
+  animation: notif-slide 0.3s cubic-bezier(.2,1,.3,1) both;
+}
+.notif-progress .notif-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  margin-top: 8px;
+  overflow: hidden;
+}
+.notif-progress .notif-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--primary), var(--neon-cyan));
+  width: 0%;
+  transition: width 0.3s;
+}
+@keyframes notif-slide {
+  from { transform: translateX(120%); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+/* ── VX-17 · Íconos adaptativos animados ─── */
+.icon-adaptive {
+  display: inline-grid;
+  place-items: center;
+  width: 40px; height: 40px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 20px;
+  transition: transform 0.2s, background-color 0.2s, border-color 0.2s;
+}
+.icon-adaptive.animating {
+  animation: icon-spin 1s linear infinite;
+}
+.icon-adaptive.success {
+  background: var(--ok);
+  color: #fff;
+  border-color: var(--ok);
+  animation: icon-bounce 0.5s cubic-bezier(.2,1,.3,1) both;
+}
+@keyframes icon-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@keyframes icon-bounce {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.15); }
+}
+
+/* ── VX-18 · Feedback háptico visual (sin audio, solo visual) ─── */
+.haptic-tap {
+  transform: scale(0.94);
+  transition: transform 0.1s;
+}
+.haptic-long {
+  transform: scale(0.9);
+  opacity: 0.7;
+  transition: transform 0.15s, opacity 0.15s;
+}
+
+/* ── VX-19 · KPIs con tendencia deslizables ─── */
+.kpi-trend {
+  position: relative;
+  overflow: hidden;
+}
+.kpi-trend .trend-line {
+  position: absolute;
+  bottom: 6px; left: 6px; right: 6px;
+  height: 2px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--primary) 30%, transparent);
+}
+.kpi-trend .trend-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--primary), var(--neon-cyan));
+  width: 0%;
+  transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.kpi-trend.trend-up .trend-fill { background: var(--ok); }
+.kpi-trend.trend-down .trend-fill { background: var(--danger); }
+
+/* ── VX-20 · Vista "Nebula en vivo" ─── */
+.nebula-live {
+  position: relative;
+  overflow: hidden;
+}
+.nebula-live .nebula-point {
+  position: absolute;
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: var(--neon-cyan);
+  box-shadow: 0 0 10px var(--neon-cyan);
+  opacity: 0;
+  animation: nebula-pulse 2s ease-in-out infinite;
+}
+.nebula-live .nebula-sweep {
+  position: absolute;
+  top: 0; left: -100%; right: 0; bottom: 0;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--neon-cyan) 40%, transparent), transparent);
+  animation: nebula-sweep 3s linear infinite;
+  pointer-events: none;
+}
+@keyframes nebula-pulse {
+  0%, 100% { opacity: 0.4; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.4); }
+}
+@keyframes nebula-sweep { from { left: -100%; } to { left: 100%; } }
+
+/* ── VX-21 · Tablas con "heat rows" ─── */
+.heat-row {
+  transition: background-color 0.3s;
+}
+.heat-row.level-1 { background: color-mix(in srgb, var(--heat-1) 30%, transparent); }
+.heat-row.level-2 { background: color-mix(in srgb, var(--heat-2) 40%, transparent); }
+.heat-row.level-3 { background: color-mix(in srgb, var(--heat-3) 50%, transparent); }
+.heat-row.level-4 { background: color-mix(in srgb, var(--heat-4) 60%, transparent); }
+.heat-row.level-5 { background: color-mix(in srgb, var(--danger) 70%, transparent); }
+.heat-cell {
+  position: relative;
+}
+.heat-cell .heat-badge {
+  position: absolute;
+  top: 2px; right: 4px;
+  font-size: 9px; font-weight: 700;
+  padding: 1px 4px; border-radius: 3px;
+  background: var(--danger);
+  color: #fff;
+}
+
+/* ── VX-22 · Command palette mejorada ─── */
+.command-palette {
+  position: fixed;
+  top: 20%; left: 50%;
+  transform: translateX(-50%) scale(0.95);
+  z-index: 200;
+  width: min(600px, 90vw);
+  max-height: 70vh;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 30px 80px rgba(0,0,0,.35);
+  opacity: 0;
+  visibility: hidden;
+  transition: transform 0.2s, opacity 0.2s, visibility 0.2s;
+}
+.command-palette.open {
+  transform: translateX(-50%) scale(1);
+  opacity: 1;
+  visibility: visible;
+}
+.command-palette input {
+  width: 100%;
+  border: none;
+  background: var(--surface-2);
+  padding: 12px 16px;
+  font-size: 16px;
+  color: var(--ink);
+  border-bottom: 1px solid var(--line);
+  border-radius: 16px 16px 0 0;
+}
+.command-palette input::placeholder { color: var(--muted); }
+.command-palette .cmd-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  cursor: pointer;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 30%, transparent);
+}
+.command-palette .cmd-item:hover {
+  background: var(--primary-soft);
+  color: var(--on-primary);
+}
+.command-palette .cmd-item .cmd-kbd {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 11px;
+  background: var(--surface-2);
+  padding: 2px 6px; border-radius: 4px;
+}
+
+/* ── VX-23 · Modo kiosco cinematográfico ─── */
+.kiosko-cinema {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+}
+.kiosko-cinema .kpi-carousel {
+  display: flex;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  gap: 16px;
+  padding: 20px;
+}
+.kiosko-cinema .kpi-card {
+  min-width: 200px;
+  scroll-snap-align: start;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 16px;
+  box-shadow: var(--shadow);
+}
+.kiosko-cinema .kpi-exit {
+  position: absolute;
+  top: 20px; right: 20px;
+  z-index: 1000;
+}
+
+/* ── VX-24 · Esquemas de tema extra (clases aplicadas por JS) ─── */
+.palette-extra {
+  transition: background-color 0.4s, color 0.4s, border-color 0.4s;
+}
+
+/* ── VX-25 · Accesibilidad neón (contraste 4.5 AA) ─── */
+.accent-neon {
+  color: var(--neon-cyan);
+  font-weight: 700;
+}
+.accent-neon.border {
+  border: 2px solid var(--neon-cyan);
+}
+.accent-neon.bg {
+  background: var(--neon-cyan);
+  color: #000;
+}
+@media (forced-colors: active) {
+  .accent-neon { forced-color-adjust: auto; }
+  .accent-neon.border { border-color: Highlight; }
+  .accent-neon.bg { background: Highlight; color: HighlightText; }
+}

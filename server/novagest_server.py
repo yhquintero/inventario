@@ -16,6 +16,7 @@ SESSION_MAX_HOURS (12), BACKUP_HOUR (2), BACKUP_KEEP (30).
 import base64, datetime as dt, gzip, hashlib, hmac, json, math, os, re, secrets, shutil, sqlite3, struct, sys, threading, time
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
 from urllib.parse import urlparse, parse_qs, quote
 import urllib.request
 import unicodedata
@@ -77,6 +78,62 @@ BACKUP_KEEP = int(os.environ.get("BACKUP_KEEP", "30"))
 ISSUER = "NovaGest"
 ROLES = ("ADMINISTRADOR", "JEFE", "SUPERVISOR", "ECONOMICO", "CONTADOR", "AUDITOR", "ALMACENERO", "VENDEDOR")
 ADMINS = {"ADMINISTRADOR", "JEFE"}
+
+# ══════════════════════════════════════════════════════════════════════════════
+# CACHÉ DE CONSULTAS FRECUENTES (IN-02, ciclo 2)
+# Almacena en memoria los resultados de consultas de lectura frecuente
+# (productos, almacenes, clientes, sesiones activas) con TTL para evitar
+# golpes repetidos a SQLite en el mostrador.
+# ══════════════════════════════════════════════════════════════════════════════
+_cache: dict[str, tuple[float, Any]] = {}   # clave -> (expiracion_ts, valor)
+_CACHE_TTL_DEFAULT = int(os.environ.get("CACHE_TTL_SECONDS", "30"))  # 30 s por defecto
+_CACHE_MAX_ENTRIES = int(os.environ.get("CACHE_MAX_ENTRIES", "500"))
+
+
+def cache_get(clave: str) -> Any | None:
+    """Devuelve el valor en caché si existe y no expiró, o None."""
+    entrada = _cache.get(clave)
+    if entrada is None:
+        return None
+    expira, valor = entrada
+    if time.time() > expira:
+        del _cache[clave]
+        return None
+    return valor
+
+
+def cache_set(clave: str, valor: Any, ttl: int | None = None) -> None:
+    """Guarda un valor en caché con TTL. Limpia entradas viejas si se supera el máximo."""
+    global _cache
+    if len(_cache) >= _CACHE_MAX_ENTRIES:
+        # Elimina el 20% de las entradas más antiguas
+        claves_ordenadas = sorted(_cache.items(), key=lambda kv: kv[1][0])
+        borrar = claves_ordenadas[: max(1, len(claves_ordenadas) // 5)]
+        for k, _ in borrar:
+            del _cache[k]
+    _cache[clave] = (time.time() + (ttl or _CACHE_TTL_DEFAULT), valor)
+
+
+def cache_clear(patron: str | None = None) -> int:
+    """Limpia entradas de caché. Si se da patrón (substring), solo las que coincidan.
+    Devuelve el número de entradas eliminadas."""
+    global _cache
+    if patron is None:
+        n = len(_cache)
+        _cache = {}
+        return n
+    claves = [k for k in _cache if patron in k]
+    for k in claves:
+        del _cache[k]
+    return len(claves)
+
+
+# Estado de modo degradado (IN-04): si la BD falla, el servidor responde en modo
+# solo lectura con los últimos datos conocidos en caché.
+MODO_DEGRADADO = False
+MODO_DEGRADADO_HASTA = 0.0
+
+# ══════════════════════════════════════════════════════════════════════════════
 
 # ------------------------------------------------------------------ licencia de uso
 APP_VERSION = "1.1.0"
