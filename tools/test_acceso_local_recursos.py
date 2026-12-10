@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """
-Verificación de acceso completamente local y recursos descargables — NovaGest.
+Verificacion de acceso completamente local y recursos descargables — NovaGest.
 
-Comprueba que Web, Servidor y App móvil puedan operar sin conexión a Internet,
+Comprueba que Web, Servidor y App movil puedan operar sin conexion a Internet,
 y que las fuentes (.woff2), hojas de estilo (.css) y scripts (.js) se sirvan
 desde el origen local y sean descargables por clientes de la red LAN.
 
 Uso:
     python3 tools/test_acceso_local_recursos.py
 
-Código de salida 0 = todo en verde. Código distinto de 0 = fallos listados.
+Codigo de salida 0 = todo en verde. Codigo distinto de 0 = fallos listados.
 """
 
 from __future__ import annotations
@@ -18,11 +18,10 @@ import hashlib
 import mimetypes
 import sys
 from pathlib import Path
-from urllib.parse import urljoin
 
 try:
     import requests  # type: ignore
-except ImportError:  # pragma: no cover - permite ejecutar sin requests para check estático
+except ImportError:  # pragma: no cover - permite ejecutar sin requests para check estatico
     requests = None
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -93,10 +92,10 @@ pruebas = 0
 def ok(nombre: str, condicion: bool, detalle: str = "") -> None:
     global pruebas
     pruebas += 1
-    estado = "✔" if condicion else "✖"
-    print(f"  {estado} {nombre}" + (f" — {detalle}" if detalle else ""))
+    estado = "OK" if condicion else "X"
+    print(f"  [{estado}] {nombre}" + (f" - {detalle}" if detalle else ""))
     if not condicion:
-        fallos.append(f"{nombre}{' — ' + detalle if detalle else ''}")
+        fallos.append(f"{nombre}{' - ' + detalle if detalle else ''}")
 
 
 def sha256_archivo(ruta: Path) -> str:
@@ -114,35 +113,35 @@ def mime_de(ruta_rel: str) -> str:
 
 
 def check_estatico() -> None:
-    print("\n═══ 1. RECURSOS DESCARGABLES LOCALES (archivos presentes en disco) ═══")
+    print("\n=== 1. RECURSOS DESCARGABLES LOCALES (archivos presentes en disco) ===")
     ok("directorio web existe", WEB.is_dir(), str(WEB))
 
-    print("\n  ▸ Fuentes tipográficas (\"letras\") — servidas desde origen local:")
+    print("\n  > Fuentes tipograficas (letras) - servidas desde origen local:")
     for f in FUENTES_ESPERADAS:
         p = WEB / f
-        ok(f"fuente {f}", p.is_file(), f"{p.stat().st_size / 1024:.1f} KB · {sha256_archivo(p)}" if p.is_file() else "ausente")
+        ok(f"fuente {f}", p.is_file(), f"{p.stat().st_size / 1024:.1f} KB - {sha256_archivo(p)}" if p.is_file() else "ausente")
 
-    print("\n  ▸ Hojas de estilo (.css) — servidas desde origen local:")
+    print("\n  > Hojas de estilo (.css) - servidas desde origen local:")
     for c in CSS_ESPERADOS:
         ok(f"estilo {c}", existe_local(c), f"{mime_de(c)}" if existe_local(c) else "ausente")
 
-    print("\n  ▸ Scripts (.js) — servidos desde origen local:")
+    print("\n  > Scripts (.js) - servidas desde origen local:")
     for j in JS_ESPERADOS:
         ok(f"script {j}", existe_local(j), f"{mime_de(j)}" if existe_local(j) else "ausente")
 
-    print("\n  ▸ PWA — manifiesto y service worker:")
+    print("\n  > PWA - manifiesto y service worker:")
     ok("manifiesto web", existe_local(MANIFIESTO_ESPERADO), f"{mime_de(MANIFIESTO_ESPERADO)}")
     ok("service worker", existe_local(SW_ESPERADO), f"{mime_de(SW_ESPERADO)}")
 
-    print("\n  ▸ HTML de entrada:")
+    print("\n  > HTML de entrada:")
     for h in HTML_ESPERADOS:
-        ok(f"página {h}", existe_local(h), f"{mime_de(h)}" if existe_local(h) else "ausente")
+        ok(f"pagina {h}", existe_local(h), f"{mime_de(h)}" if existe_local(h) else "ausente")
 
-    print("\n  ▸ Íconos PWA:")
+    print("\n  > Iconos PWA:")
     for icono in ["public/icon-192.png", "public/icon-512.png", "public/icon-app.png"]:
         ok(f"icono {icono}", existe_local(icono), f"{mime_de(icono)}" if existe_local(icono) else "ausente")
 
-    print("\n  ▸ Verificación de referencias locales en index.html (sin CDN externo):")
+    print("\n  > Verificacion de referencias locales en index.html (sin CDN externo):")
     idx = (WEB / "index.html").read_text(encoding="utf-8")
     externos = []
     for token in ("https://", "http://", "cdnjs", "googleapis", "gstatic", "unpkg", "cdn.jsdelivr"):
@@ -150,7 +149,7 @@ def check_estatico() -> None:
             externos.append(token)
     ok("index.html sin referencias a CDN externos", len(externos) == 0, ", ".join(externos) if externos else "ninguna")
 
-    print("\n  ▸ Verificación de referencias locales en app.css (sin url() externa):")
+    print("\n  > Verificacion de referencias locales en app.css (sin url() externa):")
     css = (WEB / "css/app.css").read_text(encoding="utf-8")
     externos_css = []
     for token in ("https://", "http://", "fonts.googleapis", "fonts.gstatic"):
@@ -160,15 +159,15 @@ def check_estatico() -> None:
 
 
 def check_clases_css_nuevas() -> None:
-    print("\n═══ 2. CLASES CSS DE UI/UX PROFESIONAL (mejoras aplicadas) ═══")
+    print("\n=== 2. CLASES CSS DE UI/UX PROFESIONAL (mejoras aplicadas) ===")
     css = (WEB / "css/app.css").read_text(encoding="utf-8")
     clases = [
-        (".skeleton", "skeleton con shimmer índigo (W-19)"),
-        (".kpi.count-up", "micro-interacción KPI count-up (W-20)"),
+        (".skeleton", "skeleton con shimmer indigo (W-19)"),
+        (".kpi.count-up", "micro-interaccion KPI count-up (W-20)"),
         (".kpi.confetti", "confetti de cuadre perfecto (W-20)"),
         (".card-glow", "gradiente animado en borde de tarjeta (W-21)"),
         (".status-badge", "estado online/offline/syncing visible (X-04)"),
-        (".offline-banner", "banner de sin conexión (X-04)"),
+        (".offline-banner", "banner de sin conexion (X-04)"),
         (".queue-badge", "insignia de cola de cambios sin subir (X-04)"),
     ]
     for selector, desc in clases:
@@ -176,7 +175,7 @@ def check_clases_css_nuevas() -> None:
 
 
 def check_sw_cache_local() -> None:
-    print("\n═══ 3. SERVICE WORKER — CACHÉ DE SHELL 100 % LOCAL ═══")
+    print("\n=== 3. SERVICE WORKER - CACHE DE SHELL 100 % LOCAL ===")
     sw = (WEB / SW_ESPERADO).read_text(encoding="utf-8")
     locales = [
         "./css/app.css",
@@ -188,39 +187,39 @@ def check_sw_cache_local() -> None:
         "./js/theme.js",
     ]
     for l in locales:
-        ok(f"SW precacha {l}", l in sw, "servido sin conexión")
+        ok(f"SW precacha {l}", l in sw, "servido sin conexion")
 
 
 def check_red_local_http(base_url: str) -> None:
     """Si requests está disponible y se pasa una URL, verifica descarga real por HTTP local."""
     if requests is None:
-        print("\n═══ 4. PRUEBA HTTP RED LOCAL (omitida: `requests` no instalado) ═══")
-        ok("módulo requests disponible", False, "instala `pip install requests` para pruebas de red real")
+        print("\n=== 4. PRUEBA HTTP RED LOCAL (omitida: requests no instalado) ===")
+        ok("modulo requests disponible", False, "instala pip install requests para pruebas de red real")
         return
 
-    print(f"\n═══ 4. PRUEBA HTTP RED LOCAL contra {base_url} ═══")
+    print(f"\n=== 4. PRUEBA HTTP RED LOCAL contra {base_url} ===")
     recursos = [
-        ("/", "text/html", "página de entrada"),
+        ("/", "text/html", "pagina de entrada"),
         ("/css/app.css", "text/css", "hoja de estilos principal"),
         ("/js/app.js", "application/javascript", "script principal de la app"),
-        ("/public/fonts/inter-latin-wght-normal.woff2", "font/woff2", "fuente tipográfica Inter"),
+        ("/public/fonts/inter-latin-wght-normal.woff2", "font/woff2", "fuente tipografica Inter"),
         ("/sw.js", "application/javascript", "service worker"),
         ("/manifest.webmanifest", "application/manifest+json", "manifiesto PWA"),
     ]
     for ruta, tipo_esperado, desc in recursos:
-        url = urljoin(base_url, ruta)
+        url = base_url.rstrip("/") + "/" + ruta.lstrip("/")
         try:
             r = requests.get(url, timeout=8)
-            ok(f"GET {ruta}", r.status_code == 200, f"{desc} · {r.headers.get('Content-Type', '?')}")
+            ok(f"GET {ruta}", r.status_code == 200, f"{desc} - {r.headers.get('Content-Type', '?')}")
             if r.status_code == 200 and tipo_esperado:
                 ct = r.headers.get("Content-Type", "")
                 ok(f"Content-Type {ruta}", tipo_esperado.split(";")[0] in ct, f"recibido: {ct}")
         except Exception as exc:  # noqa: BLE001
-            ok(f"GET {ruta}", False, f"{desc} · error: {exc}")
+            ok(f"GET {ruta}", False, f"{desc} - error: {exc}")
 
 
 def main() -> int:
-    print("NovaGest — Verificación de acceso local y recursos descargables")
+    print("NovaGest - Verificacion de acceso local y recursos descargables")
     print("=" * 70)
 
     check_estatico()
@@ -232,11 +231,11 @@ def main() -> int:
         check_red_local_http(sys.argv[1])
 
     print("\n" + "=" * 70)
-    print(f"Pruebas ejecutadas: {pruebas} · Fallos: {len(fallos)}")
+    print(f"Pruebas ejecutadas: {pruebas}  Fallos: {len(fallos)}")
     if fallos:
         print("\nFALLOS:")
         for f in fallos:
-            print(f"  ✖ {f}")
+            print(f"  X {f}")
         return 1
     print("\nTodo en verde: acceso local y recursos descargables verificados.")
     return 0
