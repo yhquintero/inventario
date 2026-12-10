@@ -4698,7 +4698,7 @@ function confetti(msg) {
   cv.className = "confetti";
   cv.width = innerWidth; cv.height = innerHeight;
   document.body.appendChild(cv);
-  if (msg) { const b = document.createElement("div"); b.className = "celebrate"; b.innerHTML = msg; document.body.appendChild(b); setTimeout(() => b.remove(), 2600); }
+  if (msg) { const b = document.createElement("div"); b.className = "celebrate"; b.innerHTML = esc(msg); document.body.appendChild(b); setTimeout(() => b.remove(), 2600); }
   let ctx = null;
   try { ctx = cv.getContext("2d"); } catch {}
   if (!ctx) { cv.remove(); return; }

@@ -29,7 +29,7 @@ export const esc = (t) =>
     .replace(/'/g, "&#39;");
 
 function setHtml(el, html) {
-  if (el) el.innerHTML = String(html ?? "");
+  if (el) el.innerHTML = esc(String(html ?? ""));
 }
 
 const COLUMNA_TIPO_COSTO = {

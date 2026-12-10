@@ -233,39 +233,71 @@ def resolve_db_path(data_dir):
 
 
 DB_PATH = resolve_db_path(DATA)
-_lock = threading.RLock()
+# Conexión global para inicialización, backup y operaciones de arranque.
+CON = sqlite3.connect(DB_PATH, timeout=30, check_same_thread=False)
+CON.row_factory = sqlite3.Row
+try:
+    _m = CON.execute("PRAGMA journal_mode").fetchone()[0]
+    if str(_m).lower() != "wal":
+        CON.execute("PRAGMA journal_mode=WAL")
+except sqlite3.OperationalError:
+    pass
+CON.execute("PRAGMA synchronous=NORMAL")
+CON.execute("PRAGMA cache_size=-64000")
+CON.execute("PRAGMA temp_store=MEMORY")
+CON.execute("PRAGMA mmap_size=268435456")
+CON.execute("PRAGMA foreign_keys=ON")
+CON.commit()
+
+# Lock solo para escritura (DML). Las lecturas usan conexión propia por hilo.
+_write_lock = threading.Lock()
+_thread_local = threading.local()
 
 
 def db():
-    con = sqlite3.connect(DB_PATH, timeout=10, check_same_thread=False)
-    con.row_factory = sqlite3.Row
-    # Varios procesos de la misma instalación (servidor, consola, copias) abren
-    # la base a la vez. `journal_mode` es una escritura de cabecera: si todos la
-    # piden a la vez al arrancar, uno recibe «database is locked» aunque el modo
-    # ya esté puesto. Solo se cambia si de verdad no está en WAL, y se tolera que
-    # otro proceso lo esté cambiando en ese instante: el modo es del fichero, no
-    # de la conexión, así que el siguiente arranque lo encontrará hecho.
-    try:
-        modo = con.execute("PRAGMA journal_mode").fetchone()[0]
-        if str(modo).lower() != "wal":
-            con.execute("PRAGMA journal_mode=WAL")
-    except sqlite3.OperationalError:
-        pass
-    con.execute("PRAGMA foreign_keys=ON")
+    """Devuelve una conexión SQLite propia por hilo con PRAGMA optimizados.
+
+    Cada hilo tiene su propia conexión, así no hay lock global en lecturas.
+    Las escrituras se serializan con _write_lock para evitar «database is locked».
+    """
+    con = getattr(_thread_local, "con", None)
+    if con is None:
+        con = sqlite3.connect(DB_PATH, timeout=30, check_same_thread=False)
+        con.row_factory = sqlite3.Row
+        try:
+            modo = con.execute("PRAGMA journal_mode").fetchone()[0]
+            if str(modo).lower() != "wal":
+                con.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.OperationalError:
+            pass
+        con.execute("PRAGMA synchronous=NORMAL")
+        con.execute("PRAGMA cache_size=-64000")
+        con.execute("PRAGMA temp_store=MEMORY")
+        con.execute("PRAGMA mmap_size=268435456")
+        con.execute("PRAGMA foreign_keys=ON")
+        _thread_local.con = con
     return con
 
 
-CON = db()
+_ESCRITURA_RE = re.compile(r"^\s*(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER|BEGIN|COMMIT|ROLLBACK)\b", re.IGNORECASE)
 
 
 def q(sql, args=(), one=False):
-    with _lock:
-        cur = CON.execute(sql, args)
+    """Ejecuta una consulta usando la conexión propia del hilo.
+
+    Detecta automáticamente sentencias de escritura (INSERT/UPDATE/DELETE, etc.)
+    y hace commit. Las lecturas no bloquean escrituras ni viceversa.
+    """
+    con = db()
+    es_escritura = bool(_ESCRITURA_RE.match(sql or ""))
+    if es_escritura:
+        with _write_lock:
+            cur = con.execute(sql, args)
+            rows = cur.fetchall() if cur.description is not None else []
+            con.commit()
+    else:
+        cur = con.execute(sql, args)
         rows = cur.fetchall() if cur.description is not None else []
-        # SELECTs must not commit a transaction opened by another operation. DML
-        # through q() is still committed immediately for backwards compatibility.
-        if cur.description is None and CON.in_transaction:
-            CON.commit()
     return (rows[0] if rows else None) if one else rows
 
 
@@ -283,28 +315,29 @@ def _b64url_decode(s: str) -> bytes:
 
 
 def get_license_secret() -> bytes:
-    # Prioridad: LICENSE_SECRET > LICENSE_KEY > BACKUP_KEY > archivo local > generado
+    # Prioridad: LICENSE_SECRET > LICENSE_KEY > BACKUP_KEY (variables de entorno).
+    # En producción los secretos NUNCA deben viajar en archivos del disco.
     for env_key in ("LICENSE_SECRET", "LICENSE_KEY", "BACKUP_KEY"):
         v = os.environ.get(env_key)
         if not v:
             continue
         v = v.strip()
-        # Si es una clave Fernet (44 chars base64), la usamos tal cual como secreto
         try:
-            # Intenta decodificar como base64 urlsafe, si funciona y tiene 32 bytes, es Fernet key raw
             raw = base64.urlsafe_b64decode(v + "=" * (-len(v) % 4))
             if len(raw) == 32:
                 return raw
         except Exception:
             pass
+        print(f"[SEGURIDAD] Usando secreto de licencia desde variable de entorno {env_key}.", flush=True)
         return v.encode()
-    # Archivo local
+    # Fallback solo para compatibilidad con instalaciones existentes: Advertencia clara.
     if os.path.exists(LICENSE_FILE):
+        print(f"[ADVERTENCIA] Secreto de licencia leído desde archivo {LICENSE_FILE}. "
+              f"Configure LICENSE_SECRET/LICENSE_KEY/BACKUP_KEY como variable de entorno para producción.", flush=True)
         try:
             data = open(LICENSE_FILE, "rb").read().strip()
         except OSError as exc:
             raise RuntimeError("No se puede leer el secreto persistente de licencia") from exc
-        # Si el archivo contiene base64 de 32 bytes, decodifica.
         try:
             raw = base64.urlsafe_b64decode(data + b"=" * (-len(data) % 4))
             if len(raw) == 32:
@@ -315,6 +348,8 @@ def get_license_secret() -> bytes:
             raise RuntimeError("El archivo de secreto de licencia está vacío")
         return data
     # Generar nuevo secreto solo si puede persistirse; nunca firmar con una clave efímera.
+    print(f"[ADVERTENCIA] Generando nuevo secreto de licencia (no hay LICENSE_* ni archivo). "
+          f"Configure LICENSE_SECRET como variable de entorno para producción.", flush=True)
     os.makedirs(DATA, exist_ok=True)
     secret = secrets.token_bytes(32)
     try:
@@ -705,6 +740,22 @@ def init_db():
         hash TEXT,
         PRIMARY KEY(section, rid));
     CREATE INDEX IF NOT EXISTS state_records_ver ON state_records(ver);
+    -- Índices de rendimiento para consultas frecuentes del mostrador (IN-01)
+    CREATE INDEX IF NOT EXISTS idx_movements_product ON movements(productId);
+    CREATE INDEX IF NOT EXISTS idx_movements_date ON movements(date);
+    CREATE INDEX IF NOT EXISTS idx_movements_type ON movements(type);
+    CREATE INDEX IF NOT EXISTS idx_movements_deleted ON movements(deletedAt);
+    CREATE INDEX IF NOT EXISTS idx_movements_warehouse ON movements(warehouseId);
+    CREATE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode);
+    CREATE INDEX IF NOT EXISTS idx_products_warehouse ON products(warehouseId);
+    CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token_hash);
+    CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_sessions_last_seen ON sessions(last_seen);
+    CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit(ts);
+    CREATE INDEX IF NOT EXISTS idx_audit_user ON audit(user);
+    CREATE INDEX IF NOT EXISTS idx_audit_action ON audit(action);
+    CREATE INDEX IF NOT EXISTS idx_cuadres_date ON cuadres(date);
+    CREATE INDEX IF NOT EXISTS idx_closed_days_date ON closed_days(date);
     CREATE TABLE IF NOT EXISTS print_log(
         id INTEGER PRIMARY KEY,
         ts INTEGER,
