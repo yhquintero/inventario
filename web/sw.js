@@ -50,7 +50,8 @@
    v70: guarda de integridad de datos en el servidor, informe de integridad en Seguridad,
         identificadores criptográficos y defensas de navegador contra scripts inyectados.
    v69: Nebula Quantum Financial Cockpit (NCIF Cuba + NIIF/IFRS), seguridad ECC P-256 y retiro de importador de libros personales Excel.
-   v97: paletas/modos globales en el Panel, acceso destacado al importador Transfermóvil y parser en el shell offline. */
+   v97: paletas/modos globales en el Panel, acceso destacado al importador Transfermóvil y parser en el shell offline.
+   v98: W-26 etiquetas de precio con código de barras Code 128 imprimibles A4 (24 y 40), módulo labels.js y vista labels.html. */
 const CACHE = "novagest-v99";
 const SHELL = [
   "./js/fpa.js",
@@ -59,8 +60,8 @@ const SHELL = [
   "./js/app.js", "./js/boot-diagnostics.js", "./js/recovery.js", "./js/store.js", "./js/service-catalog.js", "./js/api.js", "./js/calc.js", "./js/charts.js", "./js/ticket.js", "./js/merge.js", "./js/ux.js", "./js/coach.js", "./public/tutor-orbit.svg", "./js/favorites.js", "./js/modal-layout.js", "./js/quick-sale.js", "./js/xlsx-export.js", "./js/alerts.js", "./js/kiosk.js",
   "./js/csv-safe.js", "./js/monthly.js", "./js/search.js", "./js/forecast.js", "./js/margin.js", "./js/rate-chart.js",
   "./js/theme.js", "./js/analytics-ext.js", "./js/ipv.js", "./js/legal.js", "./js/consent.js",
-  "./js/license.js", "./js/seed-data.js", "./js/defensas.js",
-  "./financiero.html", "./fin-pago.html", "./css/financiero.css", "./js/financiero.js", "./js/fin-pago.js", "./js/transfermovil.js",
+  "./js/license.js", "./js/seed-data.js", "./js/defensas.js", "./js/labels.js",
+  "./financiero.html", "./fin-pago.html", "./labels.html", "./css/financiero.css", "./css/labels.css", "./js/financiero.js", "./js/fin-pago.js", "./js/transfermovil.js",
   "./vendor/qrcode.mjs",
   "./public/icon-app.png", "./public/icon-192.png", "./public/icon-512.png",
   "./public/fonts/inter-latin-wght-normal.woff2", "./public/fonts/inter-latin-ext-wght-normal.woff2",

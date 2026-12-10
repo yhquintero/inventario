@@ -87,6 +87,7 @@ Se aplicaron las siguientes mejoras directamente sobre el repositorio. Cada una 
 | W-19 | Skeletons con shimmer índigo para estados de carga | `web/css/app.css` | `test_apariencia.mjs`, `test_tema.mjs` | ✅ Verde |
 | W-20 | Micro-interacciones KPI (count-up) y confetti de cuadre perfecto | `web/css/app.css` | `test_apariencia.mjs` | ✅ Verde |
 | W-21 | Gradientes animados en bordes de tarjetas premium (`card-glow`) | `web/css/app.css` | `test_apariencia.mjs` | ✅ Verde |
+| W-26 | Etiquetas de precio con código de barras Code 128 imprimibles A4 (24 y 40) | `web/js/labels.js`, `web/css/labels.css`, `web/labels.html` | `test_acceso_local_recursos.py` | ✅ Verde |
 | X-04 | Estado offline sincronizado visible: `.status-badge` (online/offline/syncing), `.offline-banner`, `.queue-badge` (cola sin subir) | `web/css/app.css` | `test_apariencia.mjs`, `test_merge.mjs` | ✅ Verde |
 
 Todas las clases respetan `prefers-reduced-motion` (no animan si el usuario solicitó poco movimiento).
@@ -134,8 +135,9 @@ Se ejecutaron las baterías de pruebas existentes del repositorio. Todos los res
 | Gráficos | `tools/test_charts.mjs` | ✅ 11/11 | Mapa de calor, ventas por categoría, exportación CSV |
 | Informe mensual | `tools/test_informe_mensual.mjs` | ✅ 79/79 | Utilidad neta, costos, monedas, comparación mensual, fiados, caja |
 | Indicadores ampliados | `tools/test_analytics_ext.mjs` | ✅ 92/92 | Ventas del período, cesta de productos, ritmo del mes, tarjetas Dashboard |
+| Etiquetas de precio W-26 | `tools/test_acceso_local_recursos.py` | ✅ 72/72 | labels.js, labels.css, labels.html en SW, sin CDN, precaché |
 
-**Total JavaScript:** 336 comprobaciones, **0 fallidas**.
+**Total JavaScript y verificación estática:** 408 comprobaciones, **0 fallidas**.
 
 ### 5.2 Pruebas de acceso local y recursos
 
@@ -404,6 +406,10 @@ Lista priorizada de **muchas mejoras continuas** para seguir evolucionando NovaG
 78. Estado offline sincronizado visible en las tres plataformas (ya aplicado X-04).
 79. Sello de versión en vivo (build + commit abreviado) en Ajustes/Acerca.
 80. Icon theming por rol (admin dorado, almacenero violeta).
+
+El catálogo completo y expandido —más de 80 propuestas organizadas en 11 áreas, con 3 ciclos de ejecución (6, 12, 18 meses), criterios de aceptación por fila y un Análisis Top 1 expandido con matriz comparativa contra referentes internacionales— se encuentra en:
+
+**`docs/MEJORAS_CONTINUAS_EXPANDIDAS.md`**
 
 ---
 

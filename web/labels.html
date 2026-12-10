@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0e1330" />
+    <title>Etiquetas de precio · NovaGest</title>
+    <link rel="icon" href="./public/icon-app.png" />
+    <link rel="stylesheet" href="./css/app.css" />
+    <link rel="stylesheet" href="./css/labels.css" />
+  </head>
+  <body>
+    <div class="app">
+      <div class="shell">
+        <aside class="rail">
+          <div class="logo">
+            <img src="./public/icon-app.png" alt="" />
+            <strong>NovaGest</strong>
+            <div class="hint">Etiquetas</div>
+          </div>
+          <nav>
+            <div class="nav-group">Navegación</div>
+            <a href="./#inventory" class="active">← Volver a Inventario</a>
+          </nav>
+        </aside>
+        <main class="main">
+          <div class="topbar">
+            <div class="tb-title">
+              <h2>Etiquetas de precio con código de barras</h2>
+            </div>
+          </div>
+          <div class="content">
+            <div class="labels-page">
+              <div class="labels-header">
+                <div>
+                  <h1>Etiquetas imprimibles (A4)</h1>
+                  <p style="margin:4px 0 0; font-size:13px; color:var(--muted);">
+                    Selecciona productos, elige formato 24 o 40 etiquetas e imprime. Código de barras Code 128 legible por lector y cámara.
+                  </p>
+                </div>
+                <div class="labels-controls">
+                  <div class="labels-grid-controls">
+                    <label style="margin:0; font-size:12px; color:var(--muted);">Formato:</label>
+                    <select id="labelFormat" class="sel">
+                      <option value="24">24 etiquetas (4×6) — grandes</option>
+                      <option value="40">40 etiquetas (5×8) — pequeñas</option>
+                    </select>
+                  </div>
+                  <button class="btn export-labels" id="printLabels">🖨 Imprimir etiquetas</button>
+                </div>
+              </div>
+
+              <div class="labels-table-wrap">
+                <table class="labels-table">
+                  <thead>
+                    <tr>
+                      <th style="width:34px;"><input type="checkbox" id="selectAll" class="labels-checkbox" /></th>
+                      <th>Producto</th>
+                      <th style="width:120px;">SKU</th>
+                      <th style="width:120px;">Código de barras</th>
+                      <th style="width:110px; text-align:right;">Precio</th>
+                      <th style="width:100px; text-align:center;">Stock</th>
+                    </tr>
+                  </thead>
+                  <tbody id="labelsBody"></tbody>
+                </table>
+              </div>
+
+              <div class="labels-empty" id="labelsEmpty" style="display:none;">
+                No hay productos para etiquetar. Ve a Inventario y carga productos primero.
+              </div>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+
+    <script type="module">
+      import { renderLabelsSheet, printLabels, LABEL_FORMATS } from './js/labels.js';
+
+      const formatSelect = document.getElementById('labelFormat');
+      const printBtn = document.getElementById('printLabels');
+      const selectAll = document.getElementById('selectAll');
+      const tbody = document.getElementById('labelsBody');
+      const empty = document.getElementById('labelsEmpty');
+
+      // Cargar productos desde el estado de la app (si existe window.novagestState)
+      let products = [];
+      try {
+        const st = window.novagestState || JSON.parse(localStorage.getItem('novagest.state') || '{}');
+        const inv = st.inventory || st.productos || [];
+        products = inv.map(p => ({
+          name: p.nombre || p.name || 'Sin nombre',
+          sku: p.sku || p.codigo || '',
+          barcode: p.codigoBarras || p.barcode || p.sku || p.codigo || '',
+          price: p.precioVenta || p.price || 0,
+          stock: p.existencia || p.stock || 0,
+        }));
+      } catch { /* datos no disponibles aún */ }
+
+      function renderTable(list) {
+        tbody.innerHTML = '';
+        if (!list || list.length === 0) {
+          empty.style.display = 'block';
+          return;
+        }
+        empty.style.display = 'none';
+        list.forEach((p, i) => {
+          const tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td><input type="checkbox" class="labels-checkbox" value="${i}" /></td>
+            <td>${p.name}</td>
+            <td><span class="labels-barcode-preview">${p.sku || '—'}</span></td>
+            <td><span class="labels-barcode-preview">${p.barcode || '—'}</span></td>
+            <td style="text-align:right;"><span class="labels-barcode-preview">${p.price}</span></td>
+            <td style="text-align:center;"><span class="labels-barcode-preview">${p.stock}</span></td>
+          `;
+          tbody.appendChild(tr);
+        });
+      }
+
+      renderTable(products);
+
+      selectAll.addEventListener('change', () => {
+        const boxes = tbody.querySelectorAll('.labels-checkbox');
+        boxes.forEach(b => b.checked = selectAll.checked);
+      });
+
+      printBtn.addEventListener('click', () => {
+        const boxes = tbody.querySelectorAll('.labels-checkbox:checked');
+        if (boxes.length === 0) {
+          alert('Selecciona al menos un producto para etiquetar.');
+          return;
+        }
+        const selected = Array.from(boxes).map(b => products[Number(b.value)]);
+        const fmt = formatSelect.value;
+        printLabels(selected, fmt);
+      });
+    </script>
+  </body>
+</html>

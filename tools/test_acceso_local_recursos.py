@@ -36,6 +36,7 @@ CSS_ESPERADOS = [
     "css/financiero.css",
     "css/recovery.css",
     "css/access-diagnostics.css",
+    "css/labels.css",
 ]
 JS_ESPERADOS = [
     "js/app.js",
@@ -81,6 +82,7 @@ HTML_ESPERADOS = [
     "fin-pago.html",
     "recovery.html",
     "access-diagnostics.html",
+    "labels.html",
 ]
 SW_ESPERADO = "sw.js"
 MANIFIESTO_ESPERADO = "manifest.webmanifest"
