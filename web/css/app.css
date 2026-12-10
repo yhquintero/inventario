@@ -682,7 +682,7 @@ input[readonly] { background: var(--surface-2); }
 .summary b { color: var(--ink); }
 .banner { background: var(--gold-soft); color: var(--ink); border: 1px solid color-mix(in srgb, var(--gold) 35%, transparent); padding: 11px 16px; border-radius: 12px; margin-bottom: 14px; }
 .banner.info { background: var(--primary-soft); border-color: color-mix(in srgb, var(--primary) 35%, transparent); }
-.empty { text-align: center; color: var(--muted); padding: 30px !important; }
+.empty { text-align: center; color: var(--muted); padding: 30px; }
 
 /* tables */
 .table-wrap { overflow: auto; }
@@ -868,7 +868,7 @@ tr.muted td { opacity: .55; }
 .dashboard-category-amount { flex-direction: column; align-items: flex-end; gap: 2px; white-space: nowrap; }
 .dashboard-category-amount .mono { font-size: 11px; }
 .dashboard-category-amount .hint { font-size: 10px; }
-.dashboard-empty { padding: 22px 8px !important; }
+.dashboard-empty { padding: 22px 8px; }
 @media (max-width: 860px) {
   .dashboard-chart-header { flex-direction: column; }
   .dashboard-chart-heading { width: 100%; }
@@ -1027,7 +1027,7 @@ body::after { content: ""; position: fixed; inset: auto auto -25% 15%; width: 70
 .palette-back { position: fixed; inset: 0; z-index: 95; background: rgba(5,12,24,.5); backdrop-filter: blur(4px); display: flex; justify-content: center; padding-top: 12vh; }
 .palette { width: min(620px, 94vw); background: var(--surface); border-radius: 16px; box-shadow: 0 30px 80px rgba(0,0,0,.4); overflow: hidden; animation: rise .2s both; align-self: flex-start; border: 1px solid var(--line); }
 .palette-in { display: flex; gap: 10px; align-items: center; padding: 14px 16px; border-bottom: 1px solid var(--line); }
-.palette-in input { flex: 1; border: 0; box-shadow: none !important; font-size: 16px; padding: 4px 0; background: transparent; }
+.palette-in input { flex: 1; border: 0; box-shadow: none; font-size: 16px; padding: 4px 0; background: transparent; }
 kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line); border-radius: 5px; padding: 2px 6px; color: var(--muted); }
 .palette-list { max-height: 50vh; overflow: auto; padding: 6px; }
 .pi { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 10px; cursor: pointer; }

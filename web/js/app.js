@@ -48,6 +48,34 @@ import {
   themeLabel, watchSystemTheme, writeTextSize,
 } from "./theme.js";
 
+// ═══════════════════════════════════════════════════════════════════════════════
+// Ciclo 2 — Módulos de vistas modularizadas (web/js/views/)
+// ══════════════════════════════════════════════════════════════════════════════
+import {
+  rememberSidebarScroll, restoreSidebarScroll, paletaActual, categoryIcon, announce,
+  setBusy, toast, applyTheme, resolveThemeLocal, vigilarTemaDelSistema, setTexto,
+  navTo, lastDataDate, thumb, kioscoActivo, safeStorage, pintarKiosco, setKiosco,
+  kioskBarMarkup, hasSimulatedData, demoEntriesLive, shell,
+} from "./views/core.js";
+
+import {
+  motionExpand, motionCollapse,
+  fabSpring, fabStopPulse,
+  canvasDepth, canvasGlow, barProgressive,
+  materialYou, materialYouDynamic,
+  widgetMini,
+  notifProgreso, notifActualizar,
+  iconAdaptive, iconSpin, iconSuccess,
+  hapticTap, hapticLong, hapticStop,
+  kpiTrend,
+  nebulaLive,
+  heatRow, heatBadge,
+  commandPalette,
+  kioskoCinema,
+  paletteExtra,
+  accentNeon, verificarContraste,
+} from "./views/nebula-ui.js";
+
 const $ = (sel, root = document) => root.querySelector(sel);
 const app = document.getElementById("app");
 try {

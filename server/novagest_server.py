@@ -308,6 +308,7 @@ CON.commit()
 
 # Lock solo para escritura (DML). Las lecturas usan conexión propia por hilo.
 _write_lock = threading.Lock()
+_lock = threading.RLock()  # Reentrante para permitir bloqueos anidados (_CHAIN_LOCK → _lock)
 _thread_local = threading.local()
 
 
@@ -798,20 +799,14 @@ def init_db():
         PRIMARY KEY(section, rid));
     CREATE INDEX IF NOT EXISTS state_records_ver ON state_records(ver);
     -- Índices de rendimiento para consultas frecuentes del mostrador (IN-01)
-    CREATE INDEX IF NOT EXISTS idx_movements_product ON movements(productId);
-    CREATE INDEX IF NOT EXISTS idx_movements_date ON movements(date);
-    CREATE INDEX IF NOT EXISTS idx_movements_type ON movements(type);
-    CREATE INDEX IF NOT EXISTS idx_movements_deleted ON movements(deletedAt);
-    CREATE INDEX IF NOT EXISTS idx_movements_warehouse ON movements(warehouseId);
-    CREATE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode);
-    CREATE INDEX IF NOT EXISTS idx_products_warehouse ON products(warehouseId);
+    -- NOTA: los índices sobre tablas creadas en financiero.init_db() (movements, products, cuadres)
+    -- se crean después de esa llamada (ver líneas posteriores).
     CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token_hash);
     CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
     CREATE INDEX IF NOT EXISTS idx_sessions_last_seen ON sessions(last_seen);
     CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit(ts);
     CREATE INDEX IF NOT EXISTS idx_audit_user ON audit(user);
     CREATE INDEX IF NOT EXISTS idx_audit_action ON audit(action);
-    CREATE INDEX IF NOT EXISTS idx_cuadres_date ON cuadres(date);
     CREATE INDEX IF NOT EXISTS idx_closed_days_date ON closed_days(date);
     CREATE TABLE IF NOT EXISTS print_log(
         id INTEGER PRIMARY KEY,
@@ -854,6 +849,25 @@ def init_db():
     CREATE TABLE IF NOT EXISTS device_reports(session_id TEXT PRIMARY KEY, client_version TEXT, state_version INTEGER, pending INTEGER, reported_at INTEGER);
     """)
     financiero.init_db(CON)  # tablas fin_* del módulo económico-financiero
+
+    # Crear índices de rendimiento sobre tablas creadas en financiero.init_db() (IN-01)
+    _indices_post_init = [
+        ("idx_movements_product", "CREATE INDEX IF NOT EXISTS idx_movements_product ON movements(productId)"),
+        ("idx_movements_date", "CREATE INDEX IF NOT EXISTS idx_movements_date ON movements(date)"),
+        ("idx_movements_type", "CREATE INDEX IF NOT EXISTS idx_movements_type ON movements(type)"),
+        ("idx_movements_deleted", "CREATE INDEX IF NOT EXISTS idx_movements_deleted ON movements(deletedAt)"),
+        ("idx_movements_warehouse", "CREATE INDEX IF NOT EXISTS idx_movements_warehouse ON movements(warehouseId)"),
+        ("idx_products_barcode", "CREATE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode)"),
+        ("idx_products_warehouse", "CREATE INDEX IF NOT EXISTS idx_products_warehouse ON products(warehouseId)"),
+        ("idx_cuadres_date", "CREATE INDEX IF NOT EXISTS idx_cuadres_date ON cuadres(date)"),
+    ]
+    for _nombre, _sql in _indices_post_init:
+        try:
+            CON.execute(_sql)
+        except sqlite3.OperationalError as _e:
+            print(f"[AVISO] No se pudo crear índice {_nombre}: {_e}", flush=True)
+    CON.commit()
+
     legacy_auditoria = migrar_auditoria()
     encadenar_auditoria(legacy_auditoria)
     migrar_anclajes()
@@ -4802,38 +4816,113 @@ financiero.registrar(
 )
 
 
-def _validar_certificado_https(cert_path: str, key_path: str) -> tuple[bool, str]:
+def _validar_certificado_https(cert_path: str, key_path: str) -> tuple[bool, str, dict]:
     """Valida que el certificado y la clave HTTPS existan, sean ECC P-256/P-384 y coincidan.
-    Devuelve (es_valido, mensaje_descriptivo)."""
+    Devuelve (es_valido, mensaje_descriptivo, info_del_certificado)."""
     from pathlib import Path
     if not Path(cert_path).is_file():
-        return False, f"Certificado no encontrado: {cert_path}"
+        return False, f"Certificado no encontrado: {cert_path}", {}
     if not Path(key_path).is_file():
-        return False, f"Clave privada no encontrada: {key_path}"
+        return False, f"Clave privada no encontrada: {key_path}", {}
     try:
         info = tls_ecc.inspect_tls_cert(cert_path)
         if not info.get("presente"):
-            return False, f"No se pudo leer el certificado: {cert_path}"
+            return False, f"No se pudo leer el certificado: {cert_path}", info
         if info.get("error"):
-            return False, f"Certificado inválido: {info['error']}"
+            return False, f"Certificado inválido: {info['error']}", info
         if not info.get("esCurvaEliptica"):
-            return False, f"El certificado no es ECC (es {info.get('algoritmo', '?')}); HTTPS requiere ECDSA P-256/P-384"
+            return False, f"El certificado no es ECC (es {info.get('algoritmo', '?')}); HTTPS requiere ECDSA P-256/P-384", info
         ahora = dt.datetime.now(dt.timezone.utc)
         exp = dt.datetime.fromisoformat(info["expiraIso"])
         if not exp > ahora:
-            return False, f"Certificado caducado (expiró {info['expiraIso']})"
+            return False, f"Certificado caducado (expiró {info['expiraIso']})", info
         if exp - ahora < dt.timedelta(days=7):
-            return False, f"Advertencia: certificado expira pronto ({info['expiraIso']})"
-        # Verificar que la clave privada coincida con el certificado
+            return False, f"Advertencia: certificado expira pronto ({info['expiraIso']})", info
+        # Verificar que la clave privada coincida con el certificado construyendo el contexto SSL
         try:
             ctx_test = tls_ecc.create_ecc_ssl_context(cert_path, key_path)
         except ValueError as ve:
-            return False, f"Clave privada no coincide con el certificado o certificado inválido: {ve}"
+            return False, f"Clave privada no coincide con el certificado o certificado inválido: {ve}", info
         except Exception as exc:
-            return False, f"No se pudo construir el contexto SSL: {exc}"
-        return True, f"Certificado ECC válido ({info.get('algoritmo', 'ECC')}, expira {info['expiraIso'][:10]})"
+            return False, f"No se pudo construir el contexto SSL: {exc}", info
+        return True, f"Certificado ECC válido ({info.get('algoritmo', 'ECC')}, expira {info['expiraIso'][:10]})", info
     except Exception as exc:
-        return False, f"Error validando certificado: {exc}"
+        return False, f"Error validando certificado: {exc}", {}
+
+
+def _regenerar_certificado_https(certs_dir: str, cert_path: str, key_path: str) -> tuple[bool, str]:
+    """Intenta regenerar un certificado ECDSA P-256 válido en la ruta indicada.
+    Devuelve (exito, mensaje)."""
+    try:
+        from pathlib import Path
+        carpeta = Path(certs_dir)
+        carpeta.mkdir(parents=True, exist_ok=True)
+        resultado = tls_ecc.ensure_ecc_tls_cert(certs_dir)
+        nuevo_cert = resultado.get("cert", cert_path)
+        nuevo_key = resultado.get("key", key_path)
+        # Copiar a las rutas esperadas si son diferentes
+        if str(nuevo_cert) != cert_path:
+            import shutil
+            shutil.copy2(nuevo_cert, cert_path)
+        if str(nuevo_key) != key_path:
+            import shutil
+            shutil.copy2(nuevo_key, key_path)
+        # Validar el nuevo certificado
+        ok, msg, info = _validar_certificado_https(cert_path, key_path)
+        if ok:
+            return True, f"Certificado regenerado: {msg}"
+        return False, f"Certificado regenerado pero no válido: {msg}"
+    except Exception as exc:
+        return False, f"No se pudo regenerar el certificado: {exc}"
+
+
+def _arrancar_servidor_httpd(httpd, port: int, use_https: bool, cert_path: str, key_path: str) -> bool:
+    """Intenta envolver el socket con SSL si se pide HTTPS. Devuelve True si el servidor quedó listo."""
+    global HTTPS
+    if not use_https:
+        return True
+    # Validar certificado existente
+    ok, msg, info = _validar_certificado_https(cert_path, key_path)
+    if ok:
+        print(f"[TLS] {msg}", flush=True)
+        try:
+            ctx = tls_ecc.create_ecc_ssl_context(cert_path, key_path)
+            httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+            return True
+        except Exception as exc:
+            print(f"[TLS] No se pudo envolver el socket: {exc}", flush=True)
+    else:
+        print(f"[TLS] Certificado no válido: {msg}", flush=True)
+
+    # Intentar regenerar el certificado automáticamente
+    certs_dir = os.path.dirname(cert_path) or "certs"
+    print("[TLS] Intentando regenerar certificado ECDSA P-256 automáticamente...", flush=True)
+    ok2, msg2 = _regenerar_certificado_https(certs_dir, cert_path, key_path)
+    if ok2:
+        print(f"[TLS] {msg2}", flush=True)
+        try:
+            ctx = tls_ecc.create_ecc_ssl_context(cert_path, key_path)
+            httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+            return True
+        except Exception as exc:
+            print(f"[TLS] No se pudo envolver el socket tras regenerar: {exc}", flush=True)
+    else:
+        print(f"[TLS] {msg2}", flush=True)
+
+    # Si se exige HTTPS, no arrancar
+    if os.environ.get("REQUIRE_HTTPS", "0") == "1":
+        print("=" * 78, flush=True)
+        print("REQUIRE_HTTPS=1: no se arranca sin certificado TLS válido.", flush=True)
+        print("=" * 78, flush=True)
+        raise SystemExit(2)
+
+    # Fallback a HTTP
+    print("=" * 78, flush=True)
+    print("AVISO: fallback a HTTP plano (sin cifrado TLS).", flush=True)
+    print("Configure SSL_CERT/SSL_KEY con un certificado ECDSA válido para habilitar HTTPS.", flush=True)
+    print("=" * 78, flush=True)
+    HTTPS = False
+    return True
 
 
 def main():
@@ -4844,41 +4933,19 @@ def main():
     port = int(os.environ.get("PORT", "8080"))
     httpd = BoundedThreadingHTTPServer(("0.0.0.0", port), Api)
 
-    if HTTPS:
-        ok, msg = _validar_certificado_https(CERT, KEY)
-        if not ok:
-            print("=" * 78, flush=True)
-            print("ERROR CRÍTICO TLS: no se puede iniciar el servidor HTTPS.", flush=True)
-            print(f"  Motivo: {msg}", flush=True)
-            print("  Soluciones:", flush=True)
-            print("    1. Ejecutar server\\iniciar-https.ps1 para regenerar el certificado ECDSA P-256", flush=True)
-            print("    2. O configurar SSL_CERT/SSL_KEY con un certificado ECDSA válido", flush=True)
-            print("    3. O usar SSL_AUTO_ECC=1 para autogenerar certificado local", flush=True)
-            print("    4. O ejecutar sin HTTPS (quitar SSL_CERT/SSL_KEY) para modo desarrollo", flush=True)
-            print("=" * 78, flush=True)
-            if os.environ.get("REQUIRE_HTTPS", "0") == "1":
-                raise SystemExit(2)
-            # Fallback a HTTP si no se exige HTTPS
-            HTTPS = False
-        else:
-            print(f"[TLS] {msg}", flush=True)
-            ctx = tls_ecc.create_ecc_ssl_context(CERT, KEY)
-            httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
-    else:
-        print("=" * 78, flush=True)
-        print("AVISO DE SEGURIDAD (H1, auditoría 2026): el servidor arranca en HTTP PLANO.", flush=True)
-        print("Las sesiones y contraseñas viajan sin cifrar en la red. Configure SSL_CERT/SSL_KEY", flush=True)
-        print("o SSL_AUTO_ECC=1 (ECDSA P-256), o use REQUIRE_HTTPS=1 para exigir TLS.", flush=True)
-        print("=" * 78, flush=True)
-        if os.environ.get("REQUIRE_HTTPS", "0") == "1":
-            print("REQUIRE_HTTPS=1: no se arranca sin certificado TLS.", flush=True)
-            raise SystemExit(2)
+    if not _arrancar_servidor_httpd(httpd, port, HTTPS, CERT, KEY):
+        raise SystemExit(2)
 
     cert_meta = tls_ecc.inspect_tls_cert(CERT) if HTTPS and CERT else {}
     ecc_tag = f" · TLS {cert_meta.get('algoritmo', 'activo')}" if HTTPS else ""
     proto = "https" if HTTPS else "http"
     print(f"NovaGest en {proto}://0.0.0.0:{port}{ecc_tag} · datos en {DATA} · arranque {SERVER_INSTANCE_ID}", flush=True)
-    httpd.serve_forever()
+
+    try:
+        httpd.serve_forever()
+    except Exception as exc:
+        print(f"[ERROR] El servidor se detuvo inesperadamente: {exc}", flush=True)
+        raise
 
 
 if __name__ == "__main__":
