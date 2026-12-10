@@ -4745,16 +4745,69 @@ financiero.registrar(
 )
 
 
+def _validar_certificado_https(cert_path: str, key_path: str) -> tuple[bool, str]:
+    """Valida que el certificado y la clave HTTPS existan, sean ECC P-256/P-384 y coincidan.
+    Devuelve (es_valido, mensaje_descriptivo)."""
+    from pathlib import Path
+    if not Path(cert_path).is_file():
+        return False, f"Certificado no encontrado: {cert_path}"
+    if not Path(key_path).is_file():
+        return False, f"Clave privada no encontrada: {key_path}"
+    try:
+        info = tls_ecc.inspect_tls_cert(cert_path)
+        if not info.get("presente"):
+            return False, f"No se pudo leer el certificado: {cert_path}"
+        if info.get("error"):
+            return False, f"Certificado inválido: {info['error']}"
+        if not info.get("esCurvaEliptica"):
+            return False, f"El certificado no es ECC (es {info.get('algoritmo', '?')}); HTTPS requiere ECDSA P-256/P-384"
+        ahora = dt.datetime.now(dt.timezone.utc)
+        exp = dt.datetime.fromisoformat(info["expiraIso"])
+        if not exp > ahora:
+            return False, f"Certificado caducado (expiró {info['expiraIso']})"
+        if exp - ahora < dt.timedelta(days=7):
+            return False, f"Advertencia: certificado expira pronto ({info['expiraIso']})"
+        # Verificar que la clave privada coincida con el certificado
+        try:
+            ctx_test = tls_ecc.create_ecc_ssl_context(cert_path, key_path)
+        except ValueError as ve:
+            return False, f"Clave privada no coincide con el certificado o certificado inválido: {ve}"
+        except Exception as exc:
+            return False, f"No se pudo construir el contexto SSL: {exc}"
+        return True, f"Certificado ECC válido ({info.get('algoritmo', 'ECC')}, expira {info['expiraIso'][:10]})"
+    except Exception as exc:
+        return False, f"Error validando certificado: {exc}"
+
+
 def main():
+    global HTTPS
     init_db()
     migrate_state()
     threading.Thread(target=backup_loop, daemon=True).start()
     port = int(os.environ.get("PORT", "8080"))
     httpd = BoundedThreadingHTTPServer(("0.0.0.0", port), Api)
+
     if HTTPS:
-        ctx = tls_ecc.create_ecc_ssl_context(CERT, KEY)
-        httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
-    if not HTTPS:
+        ok, msg = _validar_certificado_https(CERT, KEY)
+        if not ok:
+            print("=" * 78, flush=True)
+            print("ERROR CRÍTICO TLS: no se puede iniciar el servidor HTTPS.", flush=True)
+            print(f"  Motivo: {msg}", flush=True)
+            print("  Soluciones:", flush=True)
+            print("    1. Ejecutar server\\iniciar-https.ps1 para regenerar el certificado ECDSA P-256", flush=True)
+            print("    2. O configurar SSL_CERT/SSL_KEY con un certificado ECDSA válido", flush=True)
+            print("    3. O usar SSL_AUTO_ECC=1 para autogenerar certificado local", flush=True)
+            print("    4. O ejecutar sin HTTPS (quitar SSL_CERT/SSL_KEY) para modo desarrollo", flush=True)
+            print("=" * 78, flush=True)
+            if os.environ.get("REQUIRE_HTTPS", "0") == "1":
+                raise SystemExit(2)
+            # Fallback a HTTP si no se exige HTTPS
+            HTTPS = False
+        else:
+            print(f"[TLS] {msg}", flush=True)
+            ctx = tls_ecc.create_ecc_ssl_context(CERT, KEY)
+            httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+    else:
         print("=" * 78, flush=True)
         print("AVISO DE SEGURIDAD (H1, auditoría 2026): el servidor arranca en HTTP PLANO.", flush=True)
         print("Las sesiones y contraseñas viajan sin cifrar en la red. Configure SSL_CERT/SSL_KEY", flush=True)
@@ -4763,9 +4816,11 @@ def main():
         if os.environ.get("REQUIRE_HTTPS", "0") == "1":
             print("REQUIRE_HTTPS=1: no se arranca sin certificado TLS.", flush=True)
             raise SystemExit(2)
+
     cert_meta = tls_ecc.inspect_tls_cert(CERT) if HTTPS and CERT else {}
     ecc_tag = f" · TLS {cert_meta.get('algoritmo', 'activo')}" if HTTPS else ""
-    print(f"NovaGest en {'https' if HTTPS else 'http'}://0.0.0.0:{port}{ecc_tag} · datos en {DATA} · arranque {SERVER_INSTANCE_ID}", flush=True)
+    proto = "https" if HTTPS else "http"
+    print(f"NovaGest en {proto}://0.0.0.0:{port}{ecc_tag} · datos en {DATA} · arranque {SERVER_INSTANCE_ID}", flush=True)
     httpd.serve_forever()
 
 
