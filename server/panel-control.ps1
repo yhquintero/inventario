@@ -2185,16 +2185,22 @@ function Leer-MensajesTrabajador {
 # =====================================================================
 function Start-Trabajador {
     try {
+        # Limpiar trabajador anterior si existe
+        if ($script:trabajador) {
+            Stop-Trabajador -EsperaMs 1000
+        }
         $rs = [runspacefactory]::CreateRunspace()
         $rs.ApartmentState = [System.Threading.ApartmentState]::MTA
         $rs.ThreadOptions = [System.Management.Automation.Runspaces.PSThreadOptions]::ReuseThread
+        $rs.MaxThreads = 1
         $rs.Open()
         $rs.SessionStateProxy.SetVariable('compartido', $script:compartido)
         $ps = [powershell]::Create()
         $ps.Runspace = $rs
         $codigo = $script:CodigoComun.ToString() + [Environment]::NewLine + 'Start-BucleTrabajador -C $compartido'
         [void]$ps.AddScript($codigo)
-        $script:trabajador = @{ Runspace = $rs; PowerShell = $ps; Async = $ps.BeginInvoke() }
+        # Limpiar streams de error periódicamente para evitar acumulación de memoria
+        $script:trabajador = @{ Runspace = $rs; PowerShell = $ps; Async = $ps.BeginInvoke(); UltimaLimpieza = [DateTime]::Now }
         return $true
     } catch {
         $script:trabajador = $null
@@ -2212,8 +2218,15 @@ function Stop-Trabajador {
         if (-not $t.Async.IsCompleted) { [void]$t.Async.AsyncWaitHandle.WaitOne($EsperaMs) }
         if (-not $t.Async.IsCompleted) { [void]$t.PowerShell.BeginStop($null, $null) }
     } catch { }
-    try { if ($t.Async.IsCompleted) { $t.PowerShell.Dispose(); $t.Runspace.Dispose() } } catch { }
+    try {
+        # Limpiar streams antes de desechar
+        if ($t.PowerShell.Streams.Error.Count -gt 0) { $t.PowerShell.Streams.Error.Clear() }
+        if ($t.PowerShell.Streams.Warning.Count -gt 0) { $t.PowerShell.Streams.Warning.Clear() }
+        $t.PowerShell.Dispose(); $t.Runspace.Dispose()
+    } catch { }
     $script:trabajador = $null
+    [System.GC]::Collect()
+    [System.GC]::WaitForPendingFinalizers()
 }
 
 function Test-Trabajador {
@@ -2231,12 +2244,27 @@ function Test-Trabajador {
         return
     }
     $estadoInv = $t.PowerShell.InvocationStateInfo.State
-    if ($estadoInv -eq [System.Management.Automation.PSInvocationState]::Running) { return }
+    if ($estadoInv -eq [System.Management.Automation.PSInvocationState]::Running) {
+        # Limpiar streams de error periódicamente para evitar Out of Memory
+        $ahora = [DateTime]::Now
+        if (([int]($ahora - $t.UltimaLimpieza).TotalSeconds) -ge 30) {
+            try {
+                if ($t.PowerShell.Streams.Error.Count -gt 0) { $t.PowerShell.Streams.Error.Clear() }
+                if ($t.PowerShell.Streams.Warning.Count -gt 0) { $t.PowerShell.Streams.Warning.Clear() }
+                $t.UltimaLimpieza = $ahora
+            } catch {}
+        }
+        return
+    }
     $motivo = ''
     try { if ($t.PowerShell.InvocationStateInfo.Reason) { $motivo = $t.PowerShell.InvocationStateInfo.Reason.Message } } catch { }
     try { if (-not $motivo -and $t.PowerShell.Streams.Error.Count -gt 0) { $motivo = [string]$t.PowerShell.Streams.Error[0] } } catch { }
     Escribir-Registro "El proceso de control se detuvo ($estadoInv). $motivo" -Tipo 'Error'
-    try { $t.PowerShell.Dispose(); $t.Runspace.Dispose() } catch { }
+    try {
+        if ($t.PowerShell.Streams.Error.Count -gt 0) { $t.PowerShell.Streams.Error.Clear() }
+        $t.PowerShell.Dispose(); $t.Runspace.Dispose()
+    } catch { }
+    [System.GC]::Collect()
     $script:trabajador = $null
     $script:compartido.Salir = $false
     $script:compartido.Ocupado = ''

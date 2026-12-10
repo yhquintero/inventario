@@ -133,7 +133,78 @@ def cache_clear(patron: str | None = None) -> int:
 MODO_DEGRADADO = False
 MODO_DEGRADADO_HASTA = 0.0
 
-# ══════════════════════════════════════════════════════════════════════════════
+# ═════════════════════════════════════════════════════════════════════════════
+# MÉTRICAS DE LATENCIA Y RESPUESTAS (ciclo 2)
+# Mide p50/p95/p99 de latencia y tasas 4xx/5xx por ruta para /api/metrics.
+# ═════════════════════════════════════════════════════════════════════════════
+from collections import deque
+_METRICAS_LATENCIA: dict[str, deque] = {}   # ruta -> deque de latencias en ms
+_METRICAS_RESPUESTAS: dict[str, dict[int, int]] = {}   # ruta -> {codigo_http: conteo}
+_METRICAS_LOCK = threading.Lock()
+_METRICAS_MAX_MUESTRAS = 5000   # muestras máximas por ruta
+
+
+def _medir_latencia(ruta: str, metodo: str, codigo: int, latencia_ms: float):
+    """Registra una métrica de latencia y código de respuesta."""
+    clave = f"{metodo} {ruta}"
+    with _METRICAS_LOCK:
+        if clave not in _METRICAS_LATENCIA:
+            _METRICAS_LATENCIA[clave] = deque(maxlen=_METRICAS_MAX_MUESTRAS)
+            _METRICAS_RESPUESTAS[clave] = {}
+        _METRICAS_LATENCIA[clave].append(latencia_ms)
+        _METRICAS_RESPUESTAS[clave][codigo] = _METRICAS_RESPUESTAS[clave].get(codigo, 0) + 1
+
+
+def _percentil(valores: list[float], p: int) -> float:
+    """Calcula el percentil p de una lista de valores."""
+    if not valores:
+        return 0.0
+    s = sorted(valores)
+    k = (len(s) - 1) * p / 100
+    f = int(k)
+    c = f + 1
+    if c >= len(s):
+        return float(s[-1])
+    d = k - f
+    return float(s[f] * (1 - d) + s[c] * d)
+
+
+def obtener_metricas_latencia() -> dict:
+    """Devuelve un resumen de métricas de latencia y códigos de respuesta."""
+    with _METRICAS_LOCK:
+        resultado = {}
+        for clave, muestras in _METRICAS_LATENCIA.items():
+            if not muestras:
+                continue
+            lista = list(muestras)
+            respuestas = _METRICAS_RESPUESTAS.get(clave, {})
+            total = sum(respuestas.values())
+            errores_4xx = sum(v for c, v in respuestas.items() if 400 <= c < 500)
+            errores_5xx = sum(v for c, v in respuestas.items() if 500 <= c < 600)
+            resultado[clave] = {
+                "muestras": len(lista),
+                "latenciaMs": {
+                    "p50": round(_percentil(lista, 50), 2),
+                    "p95": round(_percentil(lista, 95), 2),
+                    "p99": round(_percentil(lista, 99), 2),
+                    "promedio": round(sum(lista) / len(lista), 2),
+                },
+                "respuestas": {
+                    "total": total,
+                    "tasa4xxPct": round(errores_4xx / total * 100, 2) if total else 0.0,
+                    "tasa5xxPct": round(errores_5xx / total * 100, 2) if total else 0.0,
+                },
+            }
+        return resultado
+
+
+def resetear_metricas_latencia():
+    """Reinicia las métricas de latencia (para pruebas o reinicio periódico)."""
+    with _METRICAS_LOCK:
+        _METRICAS_LATENCIA.clear()
+        _METRICAS_RESPUESTAS.clear()
+
+# ═════════════════════════════════════════════════════════════════════════════
 
 # ------------------------------------------------------------------ licencia de uso
 APP_VERSION = "1.1.0"
@@ -2145,6 +2216,14 @@ class Api(BaseHTTPRequestHandler):
         self.end_headers()
         if getattr(self, "command", "GET") != "HEAD":
             self.wfile.write(encoded if encoded is not None else body)
+        # Medir latencia para métricas (ciclo 2)
+        try:
+            t0 = getattr(self, "_t0_medicion", None)
+            if t0 is not None:
+                latencia_ms = (time.perf_counter() - t0) * 1000
+                _medir_latencia(urlparse(self.path).path, getattr(self, "command", "GET"), code, latencia_ms)
+        except Exception:
+            pass
 
     def send_bytes(self, code, datos, tipo, nombre=None):
         """Respuesta binaria (token de sellado de tiempo, S-13)."""
@@ -2237,6 +2316,7 @@ class Api(BaseHTTPRequestHandler):
         # La ruta anterior se mantiene para clientes en caché y comparte el mismo límite.
         if path == "/api/exchange/diviza":
             path = "/api/exchange/divisa"
+        self._t0_medicion = time.perf_counter()
         if not path.startswith("/api/"):
             return self.static(path, head_only=(method == "HEAD")) if method in ("GET", "HEAD") else self.err(405, "Método no permitido")
         effective_method = "GET" if method == "HEAD" else method
@@ -2254,6 +2334,10 @@ class Api(BaseHTTPRequestHandler):
         # para una Web embebida legítima).
         if effective_method != "GET" and not self.origen_propio():
             return self.send_json(403, {"error": "Origen no permitido para modificar datos.", "code": "BAD_ORIGIN"})
+        # Modo degradado (S-05): solo lectura cuando el servidor está en modo degradado.
+        # El endpoint /api/modo-degradado está excluido para poder desactivarlo.
+        if MODO_DEGRADADO and effective_method != "GET" and path != "/api/modo-degradado":
+            return self.send_json(503, {"error": "Servidor en modo degradado: solo lectura disponible.", "code": "MODO_DEGRADADO"})
         # Límite de peticiones por IP: rutas sensibles tienen su propio tope (RATE_LIMITS)
         # y el resto de mutaciones (POST/PUT/DELETE) lleva un tope por defecto (H8, auditoría 2026).
         limit = RATE_LIMITS.get((effective_method, path)) or ((int(os.environ.get("RATE_MUT_MAX", "120")), 60) if effective_method != "GET" else None)
@@ -4309,20 +4393,52 @@ def changelog(h, u, _):
 
 @route("GET", "/api/metrics", roles=ADMINS | {"ECONOMICO", "CONTADOR", "AUDITOR", "SUPERVISOR"})
 def metrics(h, u, _):
-    """Métricas 100% locales y agregadas (sin datos personales ni envíos fuera)."""
+    """Métricas 100% locales y agregadas (sin datos personales ni envíos fuera).
+    
+    Incluye métricas de latencia (p50/p95/p99) y tasas 4xx/5xx por ruta
+    para monitoreo de rendimiento del servidor.
+    """
     r = q("SELECT version, data, updated_at FROM app_state WHERE id=1", one=True)
     st = json.loads(r["data"]) if r and r["data"] else {}
     conteos = {k: len(st.get(k) or []) for k in ("products", "movements", "customers", "credits", "fichas", "ipvControls", "warehouses")}
     copias = [f for f in os.listdir(BACKUPS) if f.endswith(".bak")] if os.path.isdir(BACKUPS) else []
     lic = get_active_license_info()
+    metricas_latencia = obtener_metricas_latencia()
     h.send_json(200, {
-        "appVersion": "1.0.0", "stateVersion": r["version"] if r else 0,
+        "appVersion": "1.1.0", "stateVersion": r["version"] if r else 0,
         "conteos": conteos,
         "usuariosPorRol": {row["role"]: row["n"] for row in q("SELECT role, COUNT(*) n FROM users WHERE active=1 GROUP BY role")},
         "copias": {"total": len(copias), "ultima": max(copias) if copias else None},
         "bdBytes": os.path.getsize(DB_PATH) if os.path.exists(DB_PATH) else 0,
         "licencia": {"tipo": (lic.get("payload") or {}).get("type"), "valida": bool(lic.get("valid"))},
+        "latencia": metricas_latencia,
+        "modoDegradado": MODO_DEGRADADO,
     })
+
+
+@route("POST", "/api/modo-degradado", roles={"ADMINISTRADOR"})
+def modo_degradado(h, u, _):
+    """Activa o desactiva el modo degradado del servidor (S-05, ciclo 2).
+    
+    En modo degradado, la Web entra en modo lectura con datos locales y
+    banner claro cuando el servidor no responde. Este endpoint permite
+    activarlo/desactivarlo manualmente para pruebas o mantenimiento.
+    """
+    global MODO_DEGRADADO, MODO_DEGRADADO_HASTA
+    b = h.body()
+    activar = bool(b.get("activar", False))
+    minutos = int(b.get("minutos", 0) or 0)
+    
+    if activar:
+        MODO_DEGRADADO = True
+        MODO_DEGRADADO_HASTA = now() + minutos * 60 if minutos > 0 else 0.0
+        audit(u["username"], "MODO_DEGRADADO_ACTIVADO", f"minutos={minutos}", h.ip())
+        return h.send_json(200, {"ok": True, "modoDegradado": True, "hasta": MODO_DEGRADADO_HASTA})
+    else:
+        MODO_DEGRADADO = False
+        MODO_DEGRADADO_HASTA = 0.0
+        audit(u["username"], "MODO_DEGRADADO_DESACTIVADO", "", h.ip())
+        return h.send_json(200, {"ok": True, "modoDegradado": False})
 
 
 PRINT_KINDS = {"ticket", "reimpresion", "prueba"}
