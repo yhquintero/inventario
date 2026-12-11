@@ -53,8 +53,10 @@
    v97: paletas/modos globales en el Panel, acceso destacado al importador Transfermóvil y parser en el shell offline.
    v98: W-26 etiquetas de precio con código de barras Code 128 imprimibles A4 (24 y 40), módulo labels.js y vista labels.html.
 v99: Ciclo 2 - Módulos de vistas modularizadas (web/js/views/core.js, web/js/views/nebula-ui.js).
-v100: Arreglo de carga: service worker precacha views/core.js y views/nebula-ui.js para evitar "Cargando NovaGest…" infinito. */
-const CACHE = "novagest-v100";
+v100: Arreglo de carga: service worker precacha views/core.js y views/nebula-ui.js para evitar "Cargando NovaGest…" infinito.
+ v101: Ciclo 2 - core.js expone solo utilidades reales (iconos de categoría, scroll lateral, almacenamiento y tema) y app.js las importa sin duplicarlas.
+ v102: el cockpit financiero vuelve a renderizar su HTML (setHtml ya no escapa las plantillas dos veces). */
+const CACHE = "novagest-v102";
 const SHELL = [
   "./js/fpa.js",
   "./access-diagnostics.html", "./css/access-diagnostics.css", "./js/access-diagnostics.js",

@@ -29,7 +29,9 @@ export const esc = (t) =>
     .replace(/'/g, "&#39;");
 
 function setHtml(el, html) {
-  if (el) el.innerHTML = esc(String(html ?? ""));
+  // `html` ya viene compuesto por las plantillas con `esc()` aplicado a los datos
+  // dinámicos; escapar aquí otra vez mostraría las etiquetas como texto.
+  if (el) el.innerHTML = String(html ?? "");
 }
 
 const COLUMNA_TIPO_COSTO = {
