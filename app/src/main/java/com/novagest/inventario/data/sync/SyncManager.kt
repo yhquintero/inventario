@@ -701,9 +701,11 @@ class SyncManager @Inject constructor(
             set("comisionCup", p.comisionCup); set("minStock", p.minStock); set("observaciones", p.observaciones); set("barcode", p.barcode)
             if (changed) { o.put("updatedAt", now); changes += "producto ${p.name}" }
         }
-        // Productos que ya no existen en el teléfono = eliminados definitivamente (con sus movimientos)
+        // Productos que ya no existen en el teléfono = eliminados definitivamente (con sus movimientos).
+        // Sin tombstone explícito no se puede distinguir un borrado real de una base local
+        // vacía o parcial: con cero productos locales se conserva el estado del servidor.
         val liveRemote = remoteOfLocal.values.toSet()
-        val purged = jProducts.objects().filter { it.str("id") !in liveRemote }.map { it.str("id") }.toSet()
+        val purged = if (localProducts.isEmpty()) emptySet() else jProducts.objects().filter { it.str("id") !in liveRemote }.map { it.str("id") }.toSet()
         val trashed = localProducts.filter { !it.active }.mapNotNull { it.remoteId }.toSet()
         if (purged.isNotEmpty()) {
             val keepP = JSONArray(); jProducts.objects().filter { it.str("id") !in purged }.forEach { keepP.put(it) }; state.put("products", keepP)

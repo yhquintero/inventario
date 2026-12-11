@@ -74,6 +74,10 @@ NATURALEZAS = {
 class _DiaCerrado(Exception):
     """El día se cerró entre la comprobación previa y la transacción contable."""
 
+
+class _PeriodoCerrado(Exception):
+    """El período contable está cerrado o bloqueado."""
+
 # Nodos jerárquicos superiores + cuentas de movimiento duales NCIF Cuba / NIIF Internacional
 GRUPOS_JERARQUICOS = [
     ("1", "ACTIVO", "ACTIVO", None, 1, None, None, None),
@@ -160,7 +164,61 @@ _MIGRACIONES_COLUMNAS = {
         "PRAGMA table_info(fin_asientos)",
         "ALTER TABLE fin_asientos ADD COLUMN reversa_a INTEGER",
     ),
+    ("fin_asientos", "hash_prev"): (
+        "PRAGMA table_info(fin_asientos)",
+        "ALTER TABLE fin_asientos ADD COLUMN hash_prev TEXT",
+    ),
+    ("fin_asientos", "hash_libro"): (
+        "PRAGMA table_info(fin_asientos)",
+        "ALTER TABLE fin_asientos ADD COLUMN hash_libro TEXT",
+    ),
 }
+
+
+def _hash_asiento_canonico(asiento: dict[str, Any], lineas: list[tuple], hash_prev: str) -> str:
+    """Hash determinista de un asiento y sus líneas para la cadena de integridad del libro."""
+    payload = {
+        "prev": hash_prev or "",
+        "fecha": str(asiento.get("fecha") or ""),
+        "descripcion": str(asiento.get("descripcion") or ""),
+        "referencia": str(asiento.get("referencia") or ""),
+        "origen": str(asiento.get("origen") or ""),
+        "origen_ref": asiento.get("origen_ref"),
+        "moneda": str(asiento.get("moneda") or ""),
+        "tasa_cambio": round(float(asiento.get("tasa_cambio") or 1.0), 8),
+        "reversa_a": asiento.get("reversa_a"),
+        "lineas": sorted([
+            [int(c), int(k) if k is not None else None, round(float(d), 2), round(float(hb), 2)]
+            for c, k, d, hb in lineas
+        ]),
+    }
+    crudo = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(crudo.encode("utf-8")).hexdigest()
+
+
+def _encadenar_libro(con: sqlite3.Connection) -> int:
+    """Completa la cadena de hash de asientos heredados (solo filas sin hash)."""
+    prev = ""
+    completados = 0
+    for row in con.execute("SELECT * FROM fin_asientos ORDER BY id").fetchall():
+        a = dict(row)
+        lineas = con.execute(
+            "SELECT cuenta_id, centro_id, debe, haber FROM fin_lineas WHERE asiento_id=? ORDER BY id",
+            (a["id"],),
+        ).fetchall()
+        esperado = _hash_asiento_canonico(
+            a, [(l[0], l[1], l[2], l[3]) for l in lineas], prev,
+        )
+        if a.get("hash_libro"):
+            prev = a["hash_libro"]
+            continue
+        con.execute(
+            "UPDATE fin_asientos SET hash_prev=?, hash_libro=? WHERE id=?",
+            (prev, esperado, a["id"]),
+        )
+        prev = esperado
+        completados += 1
+    return completados
 
 
 def _ensure_column(con: sqlite3.Connection, table: str, col: str, _ddl: str = "") -> None:
@@ -186,6 +244,7 @@ def init_db(con: sqlite3.Connection) -> None:
       referencia TEXT DEFAULT '', origen TEXT DEFAULT 'MANUAL', origen_ref TEXT,
       moneda TEXT DEFAULT 'USD', tasa_cambio REAL DEFAULT 1.0,
       reversado_por INTEGER, reversa_a INTEGER,
+      hash_prev TEXT, hash_libro TEXT,
       created_at INTEGER, created_by TEXT);
     CREATE TABLE IF NOT EXISTS fin_lineas(
       id INTEGER PRIMARY KEY, asiento_id INTEGER NOT NULL REFERENCES fin_asientos(id) ON DELETE CASCADE,
@@ -218,6 +277,12 @@ def init_db(con: sqlite3.Connection) -> None:
       cuenta_id INTEGER NOT NULL REFERENCES fin_cuentas(id), centro_id INTEGER REFERENCES fin_centros(id),
       monto REAL NOT NULL, moneda TEXT DEFAULT 'USD',
       UNIQUE(tipo_periodo,periodo,cuenta_id,centro_id));
+    CREATE TABLE IF NOT EXISTS fin_restaura(
+      id INTEGER PRIMARY KEY CHECK(id=1), permitir INTEGER NOT NULL DEFAULT 0);
+    INSERT OR IGNORE INTO fin_restaura(id, permitir) VALUES(1, 0);
+    CREATE TABLE IF NOT EXISTS fin_periodos(
+      periodo TEXT PRIMARY KEY, estado TEXT NOT NULL DEFAULT 'ABIERTO',
+      cerrado_por TEXT, cerrado_at INTEGER, motivo TEXT DEFAULT '', asiento_id INTEGER);
     """)
     _ensure_column(con, "fin_cuentas", "elemento_ncif", "TEXT")
     _ensure_column(con, "fin_cuentas", "flujo_categoria", "TEXT")
@@ -228,10 +293,46 @@ def init_db(con: sqlite3.Connection) -> None:
     _ensure_column(con, "fin_asientos", "tasa_cambio", "REAL DEFAULT 1.0")
     _ensure_column(con, "fin_asientos", "reversado_por", "INTEGER")
     _ensure_column(con, "fin_asientos", "reversa_a", "INTEGER")
+    _ensure_column(con, "fin_asientos", "hash_prev", "TEXT")
+    _ensure_column(con, "fin_asientos", "hash_libro", "TEXT")
     con.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_fin_asientos_origen_ref "
         "ON fin_asientos(origen_ref) WHERE origen_ref IS NOT NULL AND origen_ref != ''"
     )
+
+    # Cadena de integridad: rellenar asientos heredados antes de activar los triggers.
+    con.execute("UPDATE fin_restaura SET permitir=1 WHERE id=1")
+    _encadenar_libro(con)
+    con.execute("UPDATE fin_restaura SET permitir=0 WHERE id=1")
+    con.executescript("""
+    CREATE TRIGGER IF NOT EXISTS fin_asientos_inmutable_delete
+    BEFORE DELETE ON fin_asientos
+    WHEN (SELECT permitir FROM fin_restaura WHERE id=1) = 0
+    BEGIN SELECT RAISE(ABORT, 'El libro contable es inmutable: use la reversión'); END;
+
+    CREATE TRIGGER IF NOT EXISTS fin_lineas_inmutable_delete
+    BEFORE DELETE ON fin_lineas
+    WHEN (SELECT permitir FROM fin_restaura WHERE id=1) = 0
+    BEGIN SELECT RAISE(ABORT, 'El libro contable es inmutable: use la reversión'); END;
+
+    CREATE TRIGGER IF NOT EXISTS fin_lineas_inmutable_update
+    BEFORE UPDATE ON fin_lineas
+    WHEN (SELECT permitir FROM fin_restaura WHERE id=1) = 0
+    BEGIN SELECT RAISE(ABORT, 'El libro contable es inmutable: use la reversión'); END;
+
+    CREATE TRIGGER IF NOT EXISTS fin_asientos_inmutable_update
+    BEFORE UPDATE ON fin_asientos
+    WHEN (SELECT permitir FROM fin_restaura WHERE id=1) = 0
+     AND NOT (
+       OLD.id=NEW.id AND OLD.fecha IS NEW.fecha AND OLD.descripcion IS NEW.descripcion
+       AND OLD.referencia IS NEW.referencia AND OLD.origen IS NEW.origen
+       AND OLD.origen_ref IS NEW.origen_ref AND OLD.moneda IS NEW.moneda
+       AND OLD.tasa_cambio IS NEW.tasa_cambio AND OLD.reversa_a IS NEW.reversa_a
+       AND OLD.hash_prev IS NEW.hash_prev AND OLD.hash_libro IS NEW.hash_libro
+       AND OLD.created_at IS NEW.created_at AND OLD.created_by IS NEW.created_by
+     )
+    BEGIN SELECT RAISE(ABORT, 'El libro contable es inmutable: use la reversión'); END;
+    """)
 
     if not con.execute("SELECT 1 FROM fin_cuentas LIMIT 1").fetchone():
         for cod, nom, nat, padre, corr, tc, elem, flujo in GRUPOS_JERARQUICOS:
@@ -712,6 +813,13 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
     def _dia_cerrado(fecha_iso: str) -> bool:
         return bool(q("SELECT 1 FROM closed_days WHERE date=?", (fecha_iso,), one=True))
 
+    def _periodo_de(fecha_iso: str) -> str:
+        return str(fecha_iso or "")[:7]
+
+    def _estado_periodo(periodo: str) -> str:
+        row = q("SELECT estado FROM fin_periodos WHERE periodo=?", (periodo,), one=True)
+        return str(row["estado"]).upper() if row and row["estado"] else "ABIERTO"
+
     def _ip_of(h) -> str:
         return h.ip() if hasattr(h, "ip") else ""
 
@@ -756,7 +864,12 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
                 actual[k] = money(val)
         actual["marco"] = marco
         actual["tipo_entidad"] = tipo
-        actual["moneda_funcional"] = str(b.get("moneda_funcional") or actual["moneda_funcional"]).strip().upper()[:8]
+        nueva_funcional = str(b.get("moneda_funcional") or actual["moneda_funcional"]).strip().upper()[:8]
+        if not re.fullmatch(r"[A-Z]{2,8}", nueva_funcional or ""):
+            return h.err(400, "Moneda funcional inválida (código ISO de 2 a 8 letras)")
+        if nueva_funcional != str(actual.get("moneda_funcional") or "").strip().upper() and q("SELECT 1 FROM fin_asientos LIMIT 1", one=True):
+            return h.err(409, "No se puede cambiar la moneda funcional con asientos registrados; requiere una migración contable formal")
+        actual["moneda_funcional"] = nueva_funcional
         actual["moneda_nacional"] = str(b.get("moneda_nacional") or actual["moneda_nacional"]).strip().upper()[:8]
         q("INSERT OR REPLACE INTO fin_perfil(id, data) VALUES(1, ?)", (json.dumps(actual, ensure_ascii=False),))
         audit(u["username"], "fin_perfil_actualizar", f"{marco} · {tipo}", _ip_of(h))
@@ -871,13 +984,25 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
     def asientos_get(h, u, ident):
         p = _qp(h)
         cond, args = _filtro_fecha(p.get("desde"), p.get("hasta"))
+        if p.get("origen"):
+            cond += " AND a.origen=?"
+            args.append(p["origen"])
+        if p.get("texto"):
+            cond += " AND (a.descripcion LIKE ? OR a.referencia LIKE ?)"
+            args.extend([f"%{p['texto']}%", f"%{p['texto']}%"])
+        if p.get("cuenta"):
+            cond += " AND EXISTS(SELECT 1 FROM fin_lineas l WHERE l.asiento_id=a.id AND l.cuenta_id=?)"
+            args.append(p["cuenta"])
+        if p.get("centro"):
+            cond += " AND EXISTS(SELECT 1 FROM fin_lineas l WHERE l.asiento_id=a.id AND l.centro_id=?)"
+            args.append(p["centro"])
         try:
             limit = max(1, min(int(p.get("limit") or 1000), 5000))
             offset = max(0, int(p.get("offset") or 0))
         except ValueError:
             limit, offset = 1000, 0
         asientos = [dict(r) for r in q(
-            f"SELECT * FROM fin_asientos WHERE 1=1{cond} ORDER BY fecha DESC, id DESC LIMIT ? OFFSET ?",
+            f"SELECT a.* FROM fin_asientos a WHERE 1=1{cond} ORDER BY a.fecha DESC, a.id DESC LIMIT ? OFFSET ?",
             [*args, limit, offset],
         )]
         if asientos:
@@ -901,7 +1026,7 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
     def _crear_asiento_interno(
         h, u, fecha: str, descripcion: str, lineas: list[dict[str, Any]],
         referencia: str = "", origen: str = "MANUAL", origen_ref: str | None = None,
-        moneda: str = "USD", tasa_cambio: float = 1.0, reversa_a: int | None = None,
+        moneda: str = "", tasa_cambio: float = 1.0, reversa_a: int | None = None,
     ):
         if not isinstance(lineas, list) or len(lineas) < 2:
             return None, (400, "Un asiento necesita al menos 2 líneas")
@@ -930,8 +1055,30 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
         except (TypeError, ValueError, OverflowError):
             return None, (400, "Fecha, cuentas o importes del asiento no son válidos")
 
+        # FIN-02: el libro se lleva en una única moneda funcional. Si el comprobante
+        # viene en otra moneda, sus importes ya deben estar convertidos y la tasa
+        # aplicada tiene que ser explícita; nunca se asume 1:1 ni se inventa una tasa.
+        perfil = _cargar_perfil(q)
+        funcional = str(perfil.get("moneda_funcional") or "USD").strip().upper()[:8]
+        moneda_s = str(moneda or funcional).strip().upper()[:8]
+        try:
+            tasa = float(tasa_cambio if tasa_cambio is not None else 1.0)
+        except (TypeError, ValueError, OverflowError):
+            return None, (400, "Tasa de cambio inválida")
+        if not math.isfinite(tasa) or tasa <= 0:
+            return None, (400, "Tasa de cambio inválida")
+        if moneda_s != funcional and abs(tasa - 1.0) < 1e-12:
+            return None, (400, f"El libro se lleva en {funcional}: indique la tasa de conversión explícita (distinta de 1) para {moneda_s} o registre el asiento en {funcional}")
+
         if _dia_cerrado(fecha_s):
             return None, (423, f"El día {fecha_s} está cerrado; no se pueden registrar ni alterar asientos en esa fecha")
+
+        periodo_s = _periodo_de(fecha_s)
+        estado_p = _estado_periodo(periodo_s)
+        if estado_p in ("CERRADO", "BLOQUEADO"):
+            return None, (423, f"El período {periodo_s} está {estado_p.lower()}; reabra el período o registre el asiento en una fecha abierta")
+        if estado_p == "CERRANDO" and str(origen or "").upper() != "CIERRE_PERIODO":
+            return None, (423, f"El período {periodo_s} se está cerrando; reintente en unos segundos")
 
         if any(not q("SELECT 1 FROM fin_cuentas WHERE id=? AND activa=1", (cuenta,), one=True) for cuenta, *_ in normalizadas):
             return None, (400, "Una cuenta no existe o está inactiva")
@@ -950,13 +1097,25 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
             # entre la comprobación previa y la apertura de la transacción (TOCTOU).
             if cur.execute("SELECT 1 FROM closed_days WHERE date=?", (fecha_s,)).fetchone():
                 raise _DiaCerrado(fecha_s)
+            est = cur.execute("SELECT estado FROM fin_periodos WHERE periodo=?", (periodo_s,)).fetchone()
+            est = str(est[0]).upper() if est and est[0] else "ABIERTO"
+            if est in ("CERRADO", "BLOQUEADO") or (est == "CERRANDO" and str(origen or "").upper() != "CIERRE_PERIODO"):
+                raise _PeriodoCerrado(periodo_s)
+            cab = {
+                "fecha": fecha_s, "descripcion": str(descripcion or "")[:500],
+                "referencia": str(referencia or "")[:80], "origen": str(origen or "MANUAL")[:32],
+                "origen_ref": origen_ref, "moneda": moneda_s,
+                "tasa_cambio": tasa, "reversa_a": reversa_a,
+            }
+            prev_row = cur.execute("SELECT hash_libro FROM fin_asientos ORDER BY id DESC LIMIT 1").fetchone()
+            hash_prev = (prev_row[0] if prev_row and prev_row[0] else "")
+            hash_libro = _hash_asiento_canonico(cab, normalizadas, hash_prev)
             cur.execute(
                 """INSERT INTO fin_asientos
-                   (fecha,descripcion,referencia,origen,origen_ref,moneda,tasa_cambio,reversa_a,created_at,created_by)
-                   VALUES (?,?,?,?,?,?,?,?,?,?)""",
-                (fecha_s, str(descripcion or "")[:500], str(referencia or "")[:80],
-                 str(origen or "MANUAL")[:32], origen_ref, str(moneda or "USD")[:8],
-                 float(tasa_cambio or 1.0), reversa_a, now(), u["username"]),
+                   (fecha,descripcion,referencia,origen,origen_ref,moneda,tasa_cambio,reversa_a,hash_prev,hash_libro,created_at,created_by)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (fecha_s, cab["descripcion"], cab["referencia"], cab["origen"], origen_ref,
+                 cab["moneda"], cab["tasa_cambio"], reversa_a, hash_prev, hash_libro, now(), u["username"]),
             )
             aid = cur.lastrowid
             for cuenta, centro, debe_l, haber_l in normalizadas:
@@ -972,6 +1131,8 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
             aid = transaction(insertar)
         except _DiaCerrado:
             return None, (423, f"El día {fecha_s} está cerrado; no se pueden registrar ni alterar asientos en esa fecha")
+        except _PeriodoCerrado:
+            return None, (423, f"El período {periodo_s} está cerrado o bloqueado; no se pueden registrar asientos en esa fecha")
         except sqlite3.IntegrityError:
             return None, (409, "Este comprobante u operación ya fue contabilizado")
         audit(u["username"], "fin_asiento_crear", f"#{aid} {fecha_s} ({origen}) debe={debe:.2f}", _ip_of(h))
@@ -987,7 +1148,7 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
             lineas=b.get("lineas"),
             referencia=b.get("referencia", ""),
             origen="MANUAL",
-            moneda=b.get("moneda", "USD"),
+            moneda=b.get("moneda"),
             tasa_cambio=b.get("tasa_cambio", 1.0),
         )
         if err:
@@ -1030,6 +1191,223 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
         # la reversión, que deja rastro y mantiene íntegros reversa_a/reversado_por.
         return h.err(409, "Los asientos contabilizados no se pueden borrar; use la reversión para corregirlos")
 
+    @route("GET", "/api/fin/libro/verificar", roles=roles_read)
+    def libro_verificar(h, u, ident):
+        """Recalcula la cadena de hash del libro y señala el primer asiento roto."""
+        prev, roturas, total = "", [], 0
+        for a in q("SELECT * FROM fin_asientos ORDER BY id"):
+            total += 1
+            lineas = q(
+                "SELECT cuenta_id, centro_id, debe, haber FROM fin_lineas WHERE asiento_id=? ORDER BY id",
+                (a["id"],),
+            )
+            esperado = _hash_asiento_canonico(
+                dict(a),
+                [(l["cuenta_id"], l["centro_id"], l["debe"], l["haber"]) for l in lineas],
+                prev,
+            )
+            if (a["hash_prev"] or "") != prev:
+                roturas.append({"asiento_id": a["id"], "fecha": a["fecha"], "motivo": "Enlace previo roto"})
+            elif (a["hash_libro"] or "") != esperado:
+                roturas.append({"asiento_id": a["id"], "fecha": a["fecha"], "motivo": "Hash del asiento no coincide"})
+            prev = a["hash_libro"] or esperado
+        return h.send_json(200, {"ok": not roturas, "total": total, "roturas": roturas})
+
+    # ---------------- Períodos Contables: cierre, bloqueo y reapertura auditada (FIN-06 / CON-04) ----------------
+    def _rango_periodo(periodo: str) -> tuple[str, str]:
+        inicio = date.fromisoformat(periodo + "-01")
+        siguiente = date(inicio.year + (1 if inicio.month == 12 else 0), (inicio.month % 12) + 1, 1)
+        return inicio.isoformat(), (siguiente - timedelta(days=1)).isoformat()
+
+    @route("GET", "/api/fin/periodos", roles=roles_read)
+    def periodos_get(h, u, ident):
+        resumen = {
+            r["periodo"]: dict(r)
+            for r in q(
+                "SELECT substr(a.fecha,1,7) periodo, COUNT(DISTINCT a.id) asientos,"
+                " COALESCE(SUM(l.debe),0) debe, COALESCE(SUM(l.haber),0) haber"
+                " FROM fin_asientos a LEFT JOIN fin_lineas l ON l.asiento_id=a.id"
+                " GROUP BY substr(a.fecha,1,7)"
+            )
+        }
+        for row in q("SELECT * FROM fin_periodos"):
+            resumen.setdefault(row["periodo"], {"periodo": row["periodo"], "asientos": 0, "debe": 0, "haber": 0}).update({
+                "estado": row["estado"],
+                "cerrado_por": row["cerrado_por"],
+                "cerrado_at": row["cerrado_at"],
+                "motivo": row["motivo"],
+                "asiento_cierre": row["asiento_id"],
+            })
+        for valor in resumen.values():
+            valor.setdefault("estado", "ABIERTO")
+            valor["debe"] = money(valor.get("debe") or 0)
+            valor["haber"] = money(valor.get("haber") or 0)
+        return h.send_json(200, {
+            "periodos": sorted(resumen.values(), key=lambda x: x["periodo"], reverse=True),
+            "actual": date.today().isoformat()[:7],
+        })
+
+    @route("POST", "/api/fin/periodos/:periodo/cerrar", roles=roles_mut)
+    def periodo_cerrar(h, u, ident):
+        periodo = str(ident or "").strip()
+        if not RE_MONTH.match(periodo):
+            return h.err(400, "Período inválido (use AAAA-MM)")
+        estado = _estado_periodo(periodo)
+        if estado in ("CERRADO", "BLOQUEADO", "CERRANDO"):
+            return h.err(409, f"El período {periodo} ya está {estado.lower()}")
+        b = h.body() if hasattr(h, "body") else {}
+        motivo = str(b.get("motivo") or "Cierre contable del período")[:300]
+        inicial, final = _rango_periodo(periodo)
+        filas = q(
+            "SELECT c.id, c.codigo, c.naturaleza, c.saldo_normal,"
+            " COALESCE(SUM(l.debe),0) debe, COALESCE(SUM(l.haber),0) haber"
+            " FROM fin_lineas l JOIN fin_asientos a ON a.id=l.asiento_id"
+            " JOIN fin_cuentas c ON c.id=l.cuenta_id"
+            " WHERE a.fecha BETWEEN ? AND ? AND c.naturaleza IN ('INGRESO','COSTO','GASTO')"
+            " GROUP BY c.id ORDER BY c.codigo",
+            (inicial, final),
+        )
+        lineas: list[dict[str, Any]] = []
+        for r in filas:
+            s = saldo(dict(r), r["debe"], r["haber"])
+            if abs(s) < 0.01:
+                continue
+            if r["naturaleza"] == "INGRESO":
+                lineas.append({"cuenta_id": r["id"], "debe": s, "haber": 0} if s > 0
+                              else {"cuenta_id": r["id"], "debe": 0, "haber": -s})
+            else:
+                lineas.append({"cuenta_id": r["id"], "debe": 0, "haber": s} if s > 0
+                              else {"cuenta_id": r["id"], "debe": -s, "haber": 0})
+        cierre = q("SELECT id FROM fin_cuentas WHERE codigo='310301' AND activa=1", one=True)
+        if lineas and not cierre:
+            return h.err(409, "Falta la cuenta 310301 Utilidades Retenidas para registrar el cierre")
+        total_debe = money(sum(x["debe"] for x in lineas))
+        total_haber = money(sum(x["haber"] for x in lineas))
+        diferencia = money(total_debe - total_haber)
+        if lineas and abs(diferencia) >= 0.01:
+            if diferencia > 0:
+                lineas.append({"cuenta_id": cierre["id"], "debe": 0, "haber": diferencia})
+            else:
+                lineas.append({"cuenta_id": cierre["id"], "debe": -diferencia, "haber": 0})
+
+        def marcar_cerrando(cur):
+            cur.execute("INSERT OR IGNORE INTO fin_periodos(periodo,estado) VALUES(?, 'CERRANDO')", (periodo,))
+            cur.execute(
+                "UPDATE fin_periodos SET estado='CERRANDO', cerrado_por=NULL, cerrado_at=NULL,"
+                " motivo='', asiento_id=NULL WHERE periodo=?",
+                (periodo,),
+            )
+
+        transaction(marcar_cerrando)
+        asiento_id = None
+        if lineas:
+            activo = q(
+                "SELECT id FROM fin_asientos WHERE origen='CIERRE_PERIODO'"
+                " AND referencia LIKE ? AND reversado_por IS NULL ORDER BY id DESC LIMIT 1",
+                (f"CIERRE-{periodo}%",), one=True,
+            )
+            if activo:
+                asiento_id = activo["id"]
+            else:
+                n = q(
+                    "SELECT COUNT(*) c FROM fin_asientos WHERE origen='CIERRE_PERIODO' AND referencia LIKE ?",
+                    (f"CIERRE-{periodo}%",), one=True,
+                )["c"]
+                ref = f"CIERRE-{periodo}" if not n else f"CIERRE-{periodo}-R{n + 1}"
+                res, err = _crear_asiento_interno(
+                    h, u, fecha=final, descripcion=f"Cierre contable {periodo}",
+                    lineas=lineas, referencia=ref, origen="CIERRE_PERIODO", origen_ref=ref,
+                )
+                if err:
+                    transaction(lambda cur: cur.execute(
+                        "UPDATE fin_periodos SET estado='ABIERTO', motivo=? WHERE periodo=?",
+                        (f"Cierre fallido: {err[1][:200]}", periodo),
+                    ))
+                    return h.err(err[0], err[1])
+                asiento_id = res["id"]
+        transaction(lambda cur: cur.execute(
+            "UPDATE fin_periodos SET estado='CERRADO', cerrado_por=?, cerrado_at=?, motivo=?, asiento_id=?"
+            " WHERE periodo=?",
+            (u["username"], now(), motivo, asiento_id, periodo),
+        ))
+        audit(u["username"], "fin_periodo_cerrar", f"{periodo} asiento={asiento_id} debe={total_debe:.2f} haber={total_haber:.2f}", _ip_of(h))
+        return h.send_json(201, {"ok": True, "periodo": periodo, "estado": "CERRADO", "asiento_cierre": asiento_id})
+
+    @route("POST", "/api/fin/periodos/:periodo/reabrir", roles=roles_mut)
+    def periodo_reabrir(h, u, ident):
+        if u["role"] != "ADMINISTRADOR":
+            return h.err(403, "Solo un administrador puede reabrir un período cerrado")
+        periodo = str(ident or "").strip()
+        if not RE_MONTH.match(periodo):
+            return h.err(400, "Período inválido (use AAAA-MM)")
+        estado = _estado_periodo(periodo)
+        if estado == "BLOQUEADO":
+            return h.err(409, "El período está bloqueado de forma definitiva; no se puede reabrir")
+        if estado != "CERRADO":
+            return h.err(409, f"El período {periodo} no está cerrado")
+        b = h.body() if hasattr(h, "body") else {}
+        motivo = str(b.get("motivo") or "Reapertura autorizada")[:300]
+        fila = q("SELECT asiento_id FROM fin_periodos WHERE periodo=?", (periodo,), one=True)
+        cierre_id = fila["asiento_id"] if fila else None
+
+        transaction(lambda cur: cur.execute(
+            "UPDATE fin_periodos SET estado='ABIERTO' WHERE periodo=?", (periodo,),
+        ))
+        reversion = None
+        if cierre_id:
+            orig = q("SELECT * FROM fin_asientos WHERE id=?", (cierre_id,), one=True)
+            if orig and orig["reversado_por"]:
+                reversion = orig["reversado_por"]
+            elif orig:
+                lineas_orig = q(
+                    "SELECT cuenta_id, centro_id, debe, haber FROM fin_lineas WHERE asiento_id=? ORDER BY id",
+                    (cierre_id,),
+                )
+                lineas_inv = [
+                    {"cuenta_id": r["cuenta_id"], "centro_id": r["centro_id"], "debe": r["haber"], "haber": r["debe"]}
+                    for r in lineas_orig
+                ]
+                res, err = _crear_asiento_interno(
+                    h, u, fecha=date.today().isoformat(),
+                    descripcion=f"Reversión del cierre {periodo}: {motivo}",
+                    lineas=lineas_inv, referencia=f"REV-CIERRE-{periodo}",
+                    origen="REVERSION", reversa_a=cierre_id,
+                )
+                if err:
+                    transaction(lambda cur: cur.execute(
+                        "UPDATE fin_periodos SET estado='CERRADO' WHERE periodo=?", (periodo,),
+                    ))
+                    return h.err(err[0], err[1])
+                reversion = res["id"]
+        transaction(lambda cur: cur.execute(
+            "UPDATE fin_periodos SET estado='REABIERTO', cerrado_por=?, cerrado_at=?, motivo=? WHERE periodo=?",
+            (u["username"], now(), motivo, periodo),
+        ))
+        audit(u["username"], "fin_periodo_reabrir", f"{periodo} cierre={cierre_id} reversion={reversion} · {motivo[:120]}", _ip_of(h))
+        return h.send_json(200, {"ok": True, "periodo": periodo, "estado": "REABIERTO", "reversion": reversion})
+
+    @route("POST", "/api/fin/periodos/:periodo/bloquear", roles=roles_mut)
+    def periodo_bloquear(h, u, ident):
+        if u["role"] != "ADMINISTRADOR":
+            return h.err(403, "Solo un administrador puede bloquear un período")
+        periodo = str(ident or "").strip()
+        if not RE_MONTH.match(periodo):
+            return h.err(400, "Período inválido (use AAAA-MM)")
+        estado = _estado_periodo(periodo)
+        if estado == "BLOQUEADO":
+            return h.err(409, "El período ya está bloqueado")
+        b = h.body() if hasattr(h, "body") else {}
+        motivo = str(b.get("motivo") or "Bloqueo definitivo")[:300]
+        transaction(lambda cur: (
+            cur.execute("INSERT OR IGNORE INTO fin_periodos(periodo,estado) VALUES(?, 'BLOQUEADO')", (periodo,)),
+            cur.execute(
+                "UPDATE fin_periodos SET estado='BLOQUEADO', cerrado_por=?, cerrado_at=?, motivo=? WHERE periodo=?",
+                (u["username"], now(), motivo, periodo),
+            ),
+        ))
+        audit(u["username"], "fin_periodo_bloquear", f"{periodo} · {motivo[:120]}", _ip_of(h))
+        return h.send_json(200, {"ok": True, "periodo": periodo, "estado": "BLOQUEADO"})
+
     # ---------------- Modos Modernos de Captura sin Excel (Smart Cards + Comando Rápido + Auto-Sync POS) ----------------
     @route("GET", "/api/fin/plantillas-operacion", roles=roles_read)
     def plantillas_operacion_get(h, u, ident):
@@ -1069,14 +1447,28 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
             canal = "banco"
         fecha_s = str(b.get("fecha") or date.today().isoformat()).strip()[:10]
         centro_id = int(b["centro_id"]) if b.get("centro_id") not in (None, "", 0, "0") else None
-        moneda = str(b.get("moneda") or "USD").strip().upper()[:8]
         perfil = _cargar_perfil(q)
-        tasa = float(b.get("tasa_cambio") or perfil.get("tasa_operativa") or 320.0) or 320.0
-
-        if moneda == perfil.get("moneda_nacional") and moneda != perfil.get("moneda_funcional") and b.get("convertir_a_funcional", True):
-            monto_contable = money(monto / tasa)
-        else:
+        funcional = str(perfil.get("moneda_funcional") or "USD").strip().upper()[:8]
+        moneda = str(b.get("moneda") or funcional).strip().upper()[:8]
+        if moneda == funcional:
+            tasa = 1.0
             monto_contable = money(monto)
+        else:
+            if not b.get("convertir_a_funcional", True):
+                return h.err(400, f"El libro se lleva en {funcional}: active la conversión o registre el importe en {funcional}")
+            crudo_tasa = b.get("tasa_cambio")
+            if crudo_tasa in (None, ""):
+                if moneda == str(perfil.get("moneda_nacional") or "").strip().upper():
+                    crudo_tasa = perfil.get("tasa_operativa")
+                else:
+                    return h.err(400, f"Indique una tasa de cambio explícita para convertir {moneda} a {funcional}")
+            try:
+                tasa = float(crudo_tasa)
+                if not math.isfinite(tasa) or tasa <= 0:
+                    raise ValueError()
+            except (TypeError, ValueError, OverflowError):
+                return h.err(400, "Tasa de cambio inválida: no se inventa ni se asume una tasa")
+            monto_contable = money(monto / tasa)
 
         by_cod = {r["codigo"]: dict(r) for r in q("SELECT id, codigo, nombre FROM fin_cuentas WHERE activa=1")}
         cod_d = plantilla.get(f"debe_{canal}") or plantilla.get("debe")
@@ -1127,9 +1519,9 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
             **parsed,
             "fecha": b.get("fecha") or date.today().isoformat(),
             "centro_id": b.get("centro_id"),
-            "moneda": b.get("moneda") or "USD",
+            "moneda": b.get("moneda"),
             "tasa_cambio": b.get("tasa_cambio"),
-            "convertir_a_funcional": b.get("convertir_a_funcional", False),
+            "convertir_a_funcional": b.get("convertir_a_funcional", True),
             "preview": bool(b.get("preview")),
         })
 
@@ -1139,8 +1531,28 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
         b = h.body()
         desde = str(b.get("desde") or f"{date.today().year}-01-01").strip()[:10]
         hasta = str(b.get("hasta") or date.today().isoformat()).strip()[:10]
+        preview = bool(b.get("preview"))
         if not RE_ISO_DATE.match(desde) or not RE_ISO_DATE.match(hasta) or desde > hasta:
             return h.err(400, "Rango de fechas inválido (AAAA-MM-DD)")
+
+        # FIN-02: el POS registra en USD. Si la moneda funcional es otra (p. ej. CUP),
+        # se exige una tasa explícita; jamás se contabiliza mezclando monedas.
+        perfil_sync = _cargar_perfil(q)
+        funcional_sync = str(perfil_sync.get("moneda_funcional") or "USD").strip().upper()[:8]
+        factor_sync = 1.0
+        tasa_sync = 1.0
+        moneda_sync = funcional_sync
+        if funcional_sync != "USD":
+            if funcional_sync != str(perfil_sync.get("moneda_nacional") or "").strip().upper():
+                return h.err(409, f"El POS registra en USD y la moneda funcional es {funcional_sync}; defina una política de conversión explícita")
+            try:
+                tasa_sync = float(b.get("tasa_cambio") or perfil_sync.get("tasa_operativa") or 0)
+                if not math.isfinite(tasa_sync) or tasa_sync <= 0:
+                    raise ValueError()
+            except (TypeError, ValueError, OverflowError):
+                return h.err(409, f"Configure la tasa {funcional_sync}/USD antes de sincronizar; no se inventa una tasa")
+            factor_sync = tasa_sync
+            moneda_sync = "USD"
 
         st_row = q("SELECT data FROM app_state WHERE id=1", one=True)
         try:
@@ -1175,6 +1587,7 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
 
         creados = omitidos = cerrados = sin_tasa = 0
         errores: list[dict[str, Any]] = []
+        plan: list[dict[str, Any]] = []
         for f_dia in sorted(set(por_dia.keys()) | set(cuadres.keys())):
             ref_key = f"SYNC_POS:{f_dia}"
             if q("SELECT 1 FROM fin_asientos WHERE origen_ref=?", (ref_key,), one=True):
@@ -1212,6 +1625,10 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
                 (gastos_cup / tasa_div if tasa_div else 0.0)
                 + float(cd.get("gastosCombosUsd") or 0)
             )
+            if factor_sync != 1.0:
+                venta_d = money(venta_d * factor_sync)
+                costo_d = money(costo_d * factor_sync)
+                gastos_d = money(gastos_d * factor_sync)
             if venta_d <= 0 and gastos_d <= 0:
                 continue
 
@@ -1220,6 +1637,8 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
                 float(cd.get("zelle") or 0) + float(cd.get("mlc") or 0)
                 + (banco_cup / tasa_div if tasa_div else 0.0)
             )
+            if factor_sync != 1.0:
+                banco_d = money(banco_d * factor_sync)
             banco_d = min(venta_d, max(0.0, banco_d))
             caja_d = money(max(0.0, venta_d - banco_d))
 
@@ -1238,11 +1657,21 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
                 lineas_s.append({"cuenta_id": c_caja["id"], "debe": 0.0, "haber": gastos_d})
 
             if len(lineas_s) >= 2:
+                if preview:
+                    plan.append({
+                        "fecha": f_dia, "venta": venta_d, "costo": costo_d, "gastos": gastos_d,
+                        "debe": money(sum(x["debe"] for x in lineas_s)),
+                        "haber": money(sum(x["haber"] for x in lineas_s)),
+                        "moneda_funcional": funcional_sync,
+                        "lineas": lineas_s,
+                    })
+                    continue
                 res, err = _crear_asiento_interno(
                     h, u, fecha=f_dia,
                     descripcion=f"Sincronización automática POS y Cuadre ({f_dia})",
                     lineas=lineas_s, referencia=f"POS-{f_dia}",
                     origen="SYNC_POS", origen_ref=ref_key,
+                    moneda=moneda_sync, tasa_cambio=tasa_sync,
                 )
                 if res and not err:
                     creados += 1
@@ -1251,12 +1680,114 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
 
         return h.send_json(200, {
             "ok": True,
+            "preview": preview,
+            "plan": plan,
             "asientos_creados": creados,
             "dias_ya_sincronizados": omitidos,
             "dias_cerrados_omitidos": cerrados,
             "dias_sin_tasa_omitidos": sin_tasa,
             "dias_con_error": len(errores),
             "errores": errores,
+        })
+
+    @route("GET", "/api/fin/conciliacion-pos", roles=roles_read)
+    def conciliacion_pos(h, u, ident):
+        """Concilia ventas POS, asientos SYNC_POS y cuentas de tesorería (caja/banco) por día."""
+        desde = str(_qp(h).get("desde") or f"{date.today().year}-01-01").strip()[:10]
+        hasta = str(_qp(h).get("hasta") or date.today().isoformat()).strip()[:10]
+        if not RE_ISO_DATE.match(desde) or not RE_ISO_DATE.match(hasta) or desde > hasta:
+            return h.err(400, "Rango de fechas inválido (AAAA-MM-DD)")
+        fila = q("SELECT data FROM app_state WHERE id=1", one=True)
+        try:
+            st = json.loads(fila["data"] or "{}") if fila else {}
+        except Exception:
+            st = {}
+        movs = [
+            m for m in (st.get("movements") or [])
+            if isinstance(m, dict) and not m.get("deletedAt") and m.get("type") == "VENTA"
+            and desde <= str(m.get("date") or "") <= hasta
+        ]
+        cuadres = {
+            str(c.get("date")): c for c in (st.get("cuadres") or [])
+            if isinstance(c, dict) and desde <= str(c.get("date") or "") <= hasta
+        }
+        pos_venta: dict[str, float] = {}
+        for m in movs:
+            dia = str(m.get("date"))
+            importe = float(m.get("importeUsd") or (float(m.get("quantity") or 0) * float(m.get("unitPriceUsd") or 0)))
+            pos_venta[dia] = money(pos_venta.get(dia, 0.0) + importe)
+        for dia, c in cuadres.items():
+            if dia not in pos_venta and float(c.get("venta") or 0) > 0:
+                pos_venta[dia] = money(float(c.get("venta") or 0))
+
+        libro = {
+            r["fecha"]: dict(r)
+            for r in q(
+                "SELECT a.fecha,"
+                " COALESCE(SUM(CASE WHEN c.naturaleza='INGRESO' THEN l.haber-l.debe ELSE 0 END),0) venta,"
+                " COALESCE(SUM(CASE WHEN c.codigo='110101' THEN l.debe-l.haber ELSE 0 END),0) caja,"
+                " COALESCE(SUM(CASE WHEN c.codigo='110102' THEN l.debe-l.haber ELSE 0 END),0) banco"
+                " FROM fin_asientos a JOIN fin_lineas l ON l.asiento_id=a.id"
+                " JOIN fin_cuentas c ON c.id=l.cuenta_id"
+                " WHERE a.fecha BETWEEN ? AND ? AND a.origen='SYNC_POS'"
+                " GROUP BY a.fecha",
+                (desde, hasta),
+            )
+        }
+        dias = sorted(set(pos_venta) | set(libro))
+        filas: list[dict[str, Any]] = []
+        for dia in dias:
+            cd = cuadres.get(dia, {})
+            cup = (float(cd.get("mnTarjetaCup") or 0) + float(cd.get("transfermovilCup") or 0)
+                   + float(cd.get("enzonaCup") or 0))
+            tasa_cup = float(cd.get("cupUsd") or 0)
+            pos_banco = money(float(cd.get("zelle") or 0) + float(cd.get("mlc") or 0))
+            sin_tasa = cup > 0 and tasa_cup <= 0
+            if cup > 0 and tasa_cup > 0:
+                pos_banco = money(pos_banco + cup / tasa_cup)
+            venta_pos = money(pos_venta.get(dia, 0.0))
+            libro_d = libro.get(dia)
+            libro_venta = money(libro_d["venta"]) if libro_d else 0.0
+            libro_caja = money(libro_d["caja"]) if libro_d else 0.0
+            libro_banco = money(libro_d["banco"]) if libro_d else 0.0
+            pos_caja = money(max(0.0, venta_pos - pos_banco)) if not sin_tasa else None
+            dif_venta = money(venta_pos - libro_venta)
+            if sin_tasa:
+                estado = "sin_tasa"
+            elif not libro_d and venta_pos > 0:
+                estado = "sin_asiento"
+            elif not venta_pos and libro_d:
+                estado = "sin_pos"
+            elif abs(dif_venta) >= 0.01:
+                estado = "diferencia"
+            else:
+                estado = "cuadra"
+            filas.append({
+                "fecha": dia,
+                "pos_venta": venta_pos,
+                "libro_venta": libro_venta,
+                "diferencia_venta": dif_venta,
+                "pos_banco": None if sin_tasa else pos_banco,
+                "libro_banco": libro_banco,
+                "pos_caja": pos_caja,
+                "libro_caja": libro_caja,
+                "asiento": bool(libro_d),
+                "estado": estado,
+            })
+        totales = {
+            "pos_venta": money(sum(x["pos_venta"] for x in filas)),
+            "libro_venta": money(sum(x["libro_venta"] for x in filas)),
+            "diferencia_venta": money(sum(x["diferencia_venta"] for x in filas)),
+            "libro_banco": money(sum(x["libro_banco"] for x in filas)),
+            "libro_caja": money(sum(x["libro_caja"] for x in filas)),
+        }
+        return h.send_json(200, {
+            "desde": desde,
+            "hasta": hasta,
+            "dias": filas,
+            "totales": totales,
+            "cuadra": not any(x["estado"] != "cuadra" for x in filas),
+            "pendientes": sum(1 for x in filas if x["estado"] != "cuadra"),
         })
 
     # ---------------- Gastos Recurrentes, Presupuestos y Análisis ----------------
@@ -1399,7 +1930,8 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
         b = h.body()
         tipo = str(b.get("tipo_periodo", "")).upper()
         periodo = str(b.get("periodo", ""))
-        moneda = str(b.get("moneda") or "USD").strip().upper()[:8] or "USD"
+        funcional = str(_cargar_perfil(q).get("moneda_funcional") or "USD").strip().upper()[:8]
+        moneda = str(b.get("moneda") or funcional).strip().upper()[:8] or funcional
         try:
             if isinstance(b.get("monto"), bool):
                 raise ValueError()
@@ -1609,11 +2141,18 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
     def balance_comprobacion(h, u, ident):
         desde, hasta, cuenta, centro = _params(h)
         movs = movimientos(q, desde, hasta, cuenta, centro)
+        cond_ini, args_ini = " AND a.fecha<?", [desde or "0000-00-00"]
+        if cuenta:
+            cond_ini += " AND l.cuenta_id=?"
+            args_ini.append(cuenta)
+        if centro:
+            cond_ini += " AND l.centro_id=?"
+            args_ini.append(centro)
         inicial = q(
             "SELECT l.cuenta_id, c.saldo_normal, COALESCE(SUM(l.debe),0) debe, COALESCE(SUM(l.haber),0) haber "
             "FROM fin_lineas l JOIN fin_asientos a ON a.id=l.asiento_id "
-            "JOIN fin_cuentas c ON c.id=l.cuenta_id WHERE a.fecha<? GROUP BY l.cuenta_id",
-            (desde or "0000-00-00",),
+            "JOIN fin_cuentas c ON c.id=l.cuenta_id WHERE 1=1" + cond_ini + " GROUP BY l.cuenta_id",
+            args_ini,
         )
         ini = {r["cuenta_id"]: saldo(dict(r), r["debe"], r["haber"]) for r in inicial}
         filas = []
@@ -1632,7 +2171,35 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
                     "debe": 0.0, "haber": 0.0, "saldo_inicial": s_ini, "saldo_final": s_ini,
                 })
         filas.sort(key=lambda f: f["codigo"])
-        return h.send_json(200, {"filas": filas, "cuadre": cuadre_ok(movs)})
+        def columnas(clave: str) -> tuple[float, float]:
+            deudor = acreedor = 0.0
+            for f in filas:
+                raw = f[clave] if f["saldo_normal"] == "DEUDOR" else -f[clave]
+                if raw > 0:
+                    deudor += raw
+                else:
+                    acreedor += -raw
+            return money(deudor), money(acreedor)
+        ini_deudor, ini_acreedor = columnas("saldo_inicial")
+        fin_deudor, fin_acreedor = columnas("saldo_final")
+        totales = {
+            "saldo_inicial_deudor": ini_deudor,
+            "saldo_inicial_acreedor": ini_acreedor,
+            "debe": money(sum(f["debe"] for f in filas)),
+            "haber": money(sum(f["haber"] for f in filas)),
+            "saldo_final_deudor": fin_deudor,
+            "saldo_final_acreedor": fin_acreedor,
+        }
+        return h.send_json(200, {
+            "filas": filas,
+            "cuadre": cuadre_ok(movs),
+            "totales": totales,
+            # La columna deudora y la acreedora deben coincidir al cierre y a la apertura.
+            "saldos_cuadran": (
+                abs(ini_deudor - ini_acreedor) < 0.01
+                and abs(fin_deudor - fin_acreedor) < 0.01
+            ),
+        })
 
     @route("GET", "/api/fin/estado-resultados", roles=roles_read)
     def estado_resultados(h, u, ident):
@@ -1715,7 +2282,7 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
         sha_hex = hashlib.sha256(resumen_canonico).hexdigest()
         emitido_iso = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
         firma_token = ecdsa_sign_token(
-            {"desde": d_ini, "hasta": d_fin, "sha256": sha_hex, "iat": now()},
+            {"desde": d_ini, "hasta": d_fin, "sha256": sha_hex, "emitidoIso": emitido_iso, "iat": now()},
             ecc_priv,
             domain="NOVAGEST-FIN-DOSSIER-V1",
         ) if ecc_priv else ""
@@ -1738,6 +2305,32 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
                 "token": firma_token,
                 "publicKeyJwk": ecc_jwk,
             },
+        })
+
+    @route("GET", "/api/fin/dossier/verificar", need=False)
+    def dossier_verificar(h, u, ident):
+        """Verificación pública del sello ECDSA del dossier financiero emitido."""
+        p = _qp(h)
+        token = str(p.get("t") or p.get("token") or "").strip()
+        if not token:
+            return h.send_json(200, {"verificado": False, "motivo": "Falta el sello ECDSA del dossier", "publicKeyJwk": ecc_jwk})
+        datos = ecdsa_verify_token(token, ecc_pub, domain="NOVAGEST-FIN-DOSSIER-V1")
+        if not datos:
+            return h.send_json(200, {"verificado": False, "motivo": "Firma ECDSA P-256 inválida o dossier manipulado", "publicKeyJwk": ecc_jwk})
+        esperado = str(p.get("sha256") or "").strip().lower()
+        if esperado and str(datos.get("sha256") or "").lower() != esperado:
+            return h.send_json(200, {
+                "verificado": False,
+                "motivo": "El hash declarado no coincide con el sello firmado",
+                "sha256_firmado": datos.get("sha256"),
+                "publicKeyJwk": ecc_jwk,
+            })
+        return h.send_json(200, {
+            "verificado": True,
+            "algoritmo": "ECDSA-P256-SHA256",
+            "curva": "secp256r1",
+            "datos": datos,
+            "publicKeyJwk": ecc_jwk,
         })
 
     @route("GET", "/api/fin/fondo-inversion", roles=roles_read)

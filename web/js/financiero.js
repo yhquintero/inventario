@@ -100,8 +100,8 @@ const st = {
   centro: "",
   toast: null,
   cargando: false,
-  userRole: "ADMINISTRADOR",
-  canEdit: true,
+  userRole: "",
+  canEdit: false,
   // Datos del servidor
   dossier: null,
   cuentas: [],
@@ -527,9 +527,9 @@ async function recargarDatos() {
         api("/fin/indicadores"),
         api("/fin/bank-references"),
       ]);
-    const rol = meRes?.user?.role || st.userRole || "ADMINISTRADOR";
+    const rol = meRes?.user?.role || st.userRole || "";
     st.userRole = rol;
-    st.canEdit = can(rol, "FINANCE_EDIT");
+    st.canEdit = Boolean(rol) && can(rol, "FINANCE_EDIT");
     st.dossier = dossier && !dossier.error ? dossier : null;
     st.cuentas = cuentasRes?.cuentas || [];
     st.centros = centrosRes?.centros || [];
@@ -609,7 +609,7 @@ function renderCockpitEjecutivo() {
         <div class="fin-kpi-meta"><span>EBIT: <b>${esc(fmtMoney(er.ebit))}</b></span><span>D&amp;A: ${esc(fmtMoney(er.depreciacion_amortizacion))}</span></div>
       </article>
       <article class="fin-holo-kpi ${er.utilidad >= 0 ? "tone-emerald" : "tone-rose"}">
-        <div class="fin-kpi-label"><span>${er.utilidad_despues_impuestos == null ? "Utilidad antes de tributos" : "Utilidad neta disponible"}</span><span class="fin-badge ${er.utilidad >= 0 ? "ok" : "bad"}">${esc(fmtPct(er.margen_neto_pct))}</span></div>
+        <div class="fin-kpi-label"><span>${er.utilidad_despues_impuestos == null ? "Utilidad antes de tributos" : "Utilidad después de impuesto s/ utilidades"}</span><span class="fin-badge ${er.utilidad >= 0 ? "ok" : "bad"}">${esc(fmtPct(er.margen_neto_pct))}</span></div>
         <div class="fin-kpi-value">${esc(fmtMoney(er.utilidad_despues_impuestos ?? er.utilidad))}</div>
         <canvas class="fin-spark-canvas" data-spark="neta"></canvas>
         <div class="fin-kpi-meta"><span>Antes de trib.: <b>${esc(fmtMoney(er.utilidad))}</b></span><span>Reserva: ${esc(fmtMoney(bg.reserva_legal_sugerida))}</span></div>
@@ -986,7 +986,9 @@ function renderEstadosFinancieros() {
                 <tr><td>(−) Gastos Financieros y Bancarios</td><td class="r fin-mono">${esc(fmtMoney(-er.gastos_financieros))}</td></tr>
                 <tr class="tot-row"><td>= UTILIDAD ANTES DE IMPUESTOS</td><td class="r fin-mono">${esc(fmtMoney(er.utilidad))}</td></tr>
                 <tr><td>(−) ${er.impuesto_utilidades_estimado == null ? "Tributos · modelo pendiente de validar" : `Provisión Impuesto s/ Utilidades (${esc(d.perfil?.utilidades_pct ?? 35)} %)`}</td><td class="r fin-mono">${esc(er.impuesto_utilidades_estimado == null ? "Sin base" : fmtMoney(-er.impuesto_utilidades_estimado))}</td></tr>
-                <tr class="tot-row"><td>= ${er.utilidad_despues_impuestos == null ? "UTILIDAD NETA · SIN BASE VALIDADA" : "UTILIDAD NETA DISPONIBLE"}</td><td class="r fin-mono">${esc(fmtMoney(er.utilidad_despues_impuestos ?? er.utilidad))}</td></tr>
+                <tr class="tot-row"><td>= ${er.utilidad_despues_impuestos == null ? "UTILIDAD · SIN BASE VALIDADA" : "UTILIDAD DESPUÉS DE IMPUESTO S/ UTILIDADES"}</td><td class="r fin-mono">${esc(fmtMoney(er.utilidad_despues_impuestos ?? er.utilidad))}</td></tr>
+                <tr><td>(−) Otros tributos ONAT (estimados, no declaración)</td><td class="r fin-mono">${esc(er.otros_tributos_estimados == null ? "Sin base" : fmtMoney(-er.otros_tributos_estimados))}</td></tr>
+                <tr class="tot-row"><td>= ${er.utilidad_neta == null ? "RESULTADO NETO · SIN BASE VALIDADA" : "RESULTADO NETO (ESTIMADO)"}</td><td class="r fin-mono">${esc(er.utilidad_neta == null ? "Sin base" : fmtMoney(er.utilidad_neta))}</td></tr>
               </tbody>
             </table>
           </div>
@@ -1416,7 +1418,6 @@ function renderLibroDiario() {
             <div class="fin-hero-actions">
               <span class="fin-card-sub">por ${esc(a.created_by || "sistema")}</span>
               ${st.canEdit && !a.reversado_por ? `<button type="button" class="fin-btn-mini" data-rev-asiento="${esc(a.id)}">↩ Reversar</button>` : ""}
-              ${st.canEdit ? `<button type="button" class="fin-btn-mini" data-del-asiento="${esc(a.id)}">🗑</button>` : ""}
             </div>
           </div>
           <div class="fin-table-wrap">
@@ -1650,7 +1651,7 @@ function exportarDocumentoLimpio() {
       <tr><td>Utilidad Bruta</td><td>${esc(fmtMoney(er.utilidad_bruta))}</td></tr>
       <tr><td>EBITDA</td><td>${esc(fmtMoney(er.ebitda))}</td></tr>
       <tr><td>Utilidad Antes de Impuestos</td><td>${esc(fmtMoney(er.utilidad))}</td></tr>
-      <tr><td>Utilidad Neta Disponible</td><td><b>${esc(fmtMoney(er.utilidad_despues_impuestos))}</b></td></tr>
+      <tr><td>Utilidad después de impuesto s/ utilidades</td><td><b>${esc(fmtMoney(er.utilidad_despues_impuestos))}</b></td></tr>
     </table>
     <h2>3. Flujo de Efectivo y Bancarización</h2>
     <p>Flujo Operativo: ${esc(fmtMoney(fe.operacion?.flujo_neto))} · Efectivo Final: ${esc(fmtMoney(fe.efectivo_final))} (${esc(fmtPct(fe.indice_bancarizacion_pct))} Bancarizado)</p>
@@ -1682,7 +1683,7 @@ function exportarCsvEjecutivo() {
     ["RESULTADOS", "Costo de Ventas", er.costos],
     ["RESULTADOS", "EBITDA", er.ebitda],
     ["RESULTADOS", "Utilidad Antes de Impuestos", er.utilidad],
-    ["RESULTADOS", "Utilidad Neta Disponible", er.utilidad_despues_impuestos],
+    ["RESULTADOS", "Utilidad después de impuesto s/ utilidades", er.utilidad_despues_impuestos],
     ["FLUJO_EFECTIVO", "Flujo Operacion", fe.operacion?.flujo_neto],
     ["FLUJO_EFECTIVO", "Efectivo Final", fe.efectivo_final],
     ["BANCARIZACION", "Indice Bancarizacion %", fe.indice_bancarizacion_pct],
@@ -1881,26 +1882,21 @@ function enlazarDelegacion(root) {
     }
     if (btn.dataset.revAsiento) {
       const id = btn.dataset.revAsiento;
+      if (!window.confirm(`¿Reversar el asiento #${id}? Se creará un comprobante de reversión y el original quedará marcado; no se puede deshacer.`)) return;
       const r = await api(`/fin/asientos/${id}/reversar`, { method: "POST", body: { fecha: todayISO() } });
       if (r.error) return aviso(r.error, "err");
       aviso(`Asiento #${id} reversado mediante comprobante #${r.id}.`, "ok");
       await recargarDatos();
       return;
     }
-    if (btn.dataset.delAsiento) {
-      const id = btn.dataset.delAsiento;
-      const r = await api(`/fin/asientos/${id}`, { method: "DELETE" });
-      if (r.error) return aviso(r.error, "err");
-      aviso(`Asiento #${id} eliminado.`, "ok");
-      await recargarDatos();
-      return;
-    }
     if (btn.dataset.delPres) {
+      if (!window.confirm("¿Eliminar este presupuesto? La acción quedará auditada.")) return;
       await api(`/fin/presupuestos/${btn.dataset.delPres}`, { method: "DELETE" });
       await recargarDatos();
       return;
     }
     if (btn.dataset.delRec) {
+      if (!window.confirm("¿Eliminar este gasto recurrente? La acción quedará auditada.")) return;
       await api(`/fin/recurrentes/${btn.dataset.delRec}`, { method: "DELETE" });
       await recargarDatos();
       return;

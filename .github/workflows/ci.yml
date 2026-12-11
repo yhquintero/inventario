@@ -17,6 +17,11 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      - name: Sin claves privadas ni bases de datos versionadas
+        run: |
+          if git ls-files | grep -E '\.(key|db)$'; then
+            echo "::error::Hay claves privadas o bases de datos rastreadas por Git."; exit 1
+          fi
       - name: Panel de Control Visual (sintaxis y funciones del panel)
         run: |
           if command -v pwsh >/dev/null 2>&1; then
@@ -97,6 +102,7 @@ jobs:
           bash tools/ci_paso.sh node tools/test_busqueda.mjs
           bash tools/ci_paso.sh node tools/test_prevision_compra.mjs
           bash tools/ci_paso.sh node tools/test_margenes.mjs
+          bash tools/ci_paso.sh node tools/test_financiero.mjs
           node tools/test_xlsx_export.mjs
           bash tools/ci_paso.sh node tools/test_analytics_ext.mjs
           bash tools/ci_paso.sh node tools/test_apariencia.mjs
@@ -164,6 +170,7 @@ jobs:
           bash tools/ci_paso.sh python3 tools/test_monitor_external.py
           bash tools/ci_paso.sh python3 tools/test_operational_readiness.py
           bash tools/ci_paso.sh python3 tools/test_finanzas_ncif_niif.py
+          bash tools/ci_paso.sh python3 tools/test_financial_planning.py
           bash tools/ci_paso.sh python3 tools/test_sitio.py
           bash tools/ci_paso.sh python3 tools/test_guia_mostrador.py
           bash tools/ci_paso.sh python3 tools/test_que_hacer_si.py

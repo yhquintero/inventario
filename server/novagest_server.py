@@ -921,16 +921,15 @@ def init_db():
     """)
     financiero.init_db(CON)  # tablas fin_* del módulo económico-financiero
 
-    # Crear índices de rendimiento sobre tablas creadas en financiero.init_db() (IN-01)
+    # Crear índices de rendimiento sobre las tablas fin_* creadas por financiero.init_db().
+    # (Antes se intentaban índices sobre movements/products/cuadres, que son estado JSON
+    # y no tablas SQL: solo producían 8 avisos en cada arranque.)
     _indices_post_init = [
-        ("idx_movements_product", "CREATE INDEX IF NOT EXISTS idx_movements_product ON movements(productId)"),
-        ("idx_movements_date", "CREATE INDEX IF NOT EXISTS idx_movements_date ON movements(date)"),
-        ("idx_movements_type", "CREATE INDEX IF NOT EXISTS idx_movements_type ON movements(type)"),
-        ("idx_movements_deleted", "CREATE INDEX IF NOT EXISTS idx_movements_deleted ON movements(deletedAt)"),
-        ("idx_movements_warehouse", "CREATE INDEX IF NOT EXISTS idx_movements_warehouse ON movements(warehouseId)"),
-        ("idx_products_barcode", "CREATE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode)"),
-        ("idx_products_warehouse", "CREATE INDEX IF NOT EXISTS idx_products_warehouse ON products(warehouseId)"),
-        ("idx_cuadres_date", "CREATE INDEX IF NOT EXISTS idx_cuadres_date ON cuadres(date)"),
+        ("idx_fin_asientos_fecha", "CREATE INDEX IF NOT EXISTS idx_fin_asientos_fecha ON fin_asientos(fecha)"),
+        ("idx_fin_asientos_origen_ref", "CREATE INDEX IF NOT EXISTS idx_fin_asientos_origen_ref ON fin_asientos(origen_ref)"),
+        ("idx_fin_lineas_asiento", "CREATE INDEX IF NOT EXISTS idx_fin_lineas_asiento ON fin_lineas(asiento_id)"),
+        ("idx_fin_lineas_cuenta", "CREATE INDEX IF NOT EXISTS idx_fin_lineas_cuenta ON fin_lineas(cuenta_id)"),
+        ("idx_fin_lineas_centro", "CREATE INDEX IF NOT EXISTS idx_fin_lineas_centro ON fin_lineas(centro_id)"),
     ]
     for _nombre, _sql in _indices_post_init:
         try:
@@ -2379,7 +2378,7 @@ class Api(BaseHTTPRequestHandler):
                             break
                     else:
                         h = candidate
-                        ident = params.get("id", ident)
+                        ident = params.get("id") or next(iter(params.values()))
                         break
             if not h: return self.err(404, "No encontrado")
             h(self, ident)
@@ -4011,8 +4010,10 @@ def reset_project(h, u, _):
             version = expected + DELTA_KEEP + 1  # fuerza descarga completa a clientes atrasados
             CON.execute("UPDATE app_state SET version=?,data=?,updated_at=?,updated_by=? WHERE id=1",
                         (version, json.dumps(clean, ensure_ascii=False), now(), u["display_name"]))
-            for table in ("fin_lineas", "fin_asientos", "fin_metricas", "fin_recurrentes", "fin_presupuestos", "closed_days", "state_records"):
+            CON.execute("UPDATE fin_restaura SET permitir=1 WHERE id=1")
+            for table in ("fin_lineas", "fin_asientos", "fin_metricas", "fin_recurrentes", "fin_presupuestos", "fin_periodos", "closed_days", "state_records"):
                 CON.execute("DELETE FROM " + table)
+            CON.execute("UPDATE fin_restaura SET permitir=0 WHERE id=1")
             index_state_changes(clean, version, transactional=True)
             CON.execute("DELETE FROM sessions")
             CON.execute("UPDATE critical_requests SET consumed=1 WHERE id=?", (b["approvalId"],))
@@ -4277,16 +4278,18 @@ def restore_into(cur, data, display_name):
     # anteriores carecen de estas claves: en ese caso se preservan las fin_* actuales.
     if "finAccounts" in data:
         # La restauración reemplaza los datos financieros y elimina primero dependencias FK.
+        # El bypass explícito permite el reemplazo; fuera de esta transacción el libro es inmutable.
+        cur.execute("UPDATE fin_restaura SET permitir=1 WHERE id=1")
         for sql in ("DELETE FROM fin_lineas", "DELETE FROM fin_asientos", "DELETE FROM fin_presupuestos",
                     "DELETE FROM fin_recurrentes", "DELETE FROM fin_centros", "DELETE FROM fin_cuentas",
-                    "DELETE FROM fin_metricas", "DELETE FROM fin_qr"):
+                    "DELETE FROM fin_metricas", "DELETE FROM fin_qr", "DELETE FROM fin_periodos"):
             cur.execute(sql)
         cur.executemany("INSERT INTO fin_cuentas(id,codigo,nombre,naturaleza,saldo_normal,padre,corriente,tipo_costo,elemento_ncif,flujo_categoria,activa) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
             [(r["id"], r["codigo"], r["nombre"], r["naturaleza"], r["saldo_normal"], r.get("padre"), r.get("corriente", 0), r.get("tipo_costo"), r.get("elemento_ncif"), r.get("flujo_categoria", r.get("grupo_niif")), r.get("activa", 1)) for r in data["finAccounts"]])
         cur.executemany("INSERT INTO fin_centros(id,codigo,nombre,responsable,activa) VALUES(?,?,?,?,?)",
             [(r["id"], r["codigo"], r["nombre"], r.get("responsable", ""), r.get("activa", 1)) for r in data.get("finCenters", [])])
-        cur.executemany("INSERT INTO fin_asientos(id,fecha,descripcion,referencia,origen,origen_ref,moneda,tasa_cambio,reversado_por,reversa_a,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-            [(r["id"], r["fecha"], r.get("descripcion", ""), r.get("referencia", ""), r.get("origen", "MANUAL"), r.get("origen_ref"), r.get("moneda", r.get("moneda_orig", "USD")), r.get("tasa_cambio", 1.0), r.get("reversado_por"), r.get("reversa_a"), r.get("created_at"), r.get("created_by")) for r in data.get("finEntries", [])])
+        cur.executemany("INSERT INTO fin_asientos(id,fecha,descripcion,referencia,origen,origen_ref,moneda,tasa_cambio,reversado_por,reversa_a,hash_prev,hash_libro,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [(r["id"], r["fecha"], r.get("descripcion", ""), r.get("referencia", ""), r.get("origen", "MANUAL"), r.get("origen_ref"), r.get("moneda", r.get("moneda_orig", "USD")), r.get("tasa_cambio", 1.0), r.get("reversado_por"), r.get("reversa_a"), r.get("hash_prev"), r.get("hash_libro"), r.get("created_at"), r.get("created_by")) for r in data.get("finEntries", [])])
         cur.executemany("INSERT INTO fin_lineas(id,asiento_id,cuenta_id,centro_id,debe,haber) VALUES(?,?,?,?,?,?)",
             [(r["id"], r["asiento_id"], r["cuenta_id"], r.get("centro_id"), r.get("debe", 0), r.get("haber", 0)) for r in data.get("finLines", [])])
         cur.executemany("INSERT INTO fin_metricas(periodo,visitantes,registros,compras,clientes_nuevos,usuarios_activos,gasto_marketing,costo_infra,mrr) VALUES(?,?,?,?,?,?,?,?,?)",
@@ -4311,6 +4314,7 @@ def restore_into(cur, data, display_name):
                 "INSERT INTO fin_perfil(id,data) VALUES(?,?)",
                 [(int(r.get("id", 1)), r["data"] if isinstance(r.get("data"), str) else json.dumps(r, ensure_ascii=False)) for r in filas_perfil],
             )
+        cur.execute("UPDATE fin_restaura SET permitir=0 WHERE id=1")
     return v
 
 
@@ -5039,6 +5043,61 @@ def _arrancar_servidor_httpd(httpd, port: int, use_https: bool, cert_path: str, 
     print("=" * 78, flush=True)
     HTTPS = False
     return True
+
+
+@route("GET", "/api/openapi.json")
+def openapi_json(h, u, _):
+    """Documento OpenAPI 3.0 generado desde el propio registro de rutas (sin duplicar contratos)."""
+    paths: dict[str, dict] = {}
+    for (method, ruta), fn in sorted(ROUTES.items()):
+        if not ruta.startswith("/api/") or ruta == "/api/openapi.json":
+            continue
+        abierta = re.sub(r":([A-Za-z_][A-Za-z0-9_]*)", r"{\1}", ruta)
+        politica = getattr(fn, "_nova_route_policy", {})
+        params = [
+            {"name": m.group(1), "in": "path", "required": True, "schema": {"type": "string"}}
+            for m in re.finditer(r"\{([A-Za-z_][A-Za-z0-9_]*)\}", abierta)
+        ]
+        if method not in ("GET", "HEAD"):
+            params.append({"name": "X-CP", "in": "header", "required": True,
+                           "description": "Cabecera anti-CSRF obligatoria en mutaciones.", "schema": {"type": "string", "enum": ["1"]}})
+        roles = politica.get("roles")
+        descripcion = "Requiere sesión" if politica.get("authenticated", True) else "Público"
+        if roles:
+            descripcion += f" · roles: {', '.join(sorted(roles))}"
+        op_id = re.sub(r"[^A-Za-z0-9]+", "_", f"{method}_{ruta}").strip("_").lower()
+        operacion = {
+            "operationId": op_id,
+            "summary": descripcion,
+            "tags": [ruta.strip("/").split("/")[1]],
+            "responses": {
+                "200": {"description": "Respuesta correcta"},
+                "400": {"description": "Solicitud inválida"},
+                "401": {"description": "Sesión requerida"},
+                "403": {"description": "Permiso insuficiente"},
+            },
+            "security": [{"cookieAuth": []}, {"bearerAuth": []}] if politica.get("authenticated", True) else [],
+        }
+        if params:
+            operacion["parameters"] = params
+        paths.setdefault(abierta, {})[method.lower()] = operacion
+    return h.send_json(200, {
+        "openapi": "3.0.3",
+        "info": {
+            "title": "NovaGest API",
+            "version": APP_VERSION,
+            "description": "Inventario, operaciones y contabilidad NCIF Cuba + NIIF. Documento generado desde las rutas activas.",
+        },
+        "servers": [{"url": "/"}],
+        "tags": [{"name": t} for t in sorted({p.strip("/").split("/")[1] for p in paths})],
+        "components": {
+            "securitySchemes": {
+                "cookieAuth": {"type": "apiKey", "in": "cookie", "name": "cp_session"},
+                "bearerAuth": {"type": "http", "scheme": "bearer"},
+            }
+        },
+        "paths": paths,
+    })
 
 
 def main():
