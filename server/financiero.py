@@ -70,6 +70,10 @@ NATURALEZAS = {
     "INGRESO": "ACREEDOR",
 }
 
+
+class _DiaCerrado(Exception):
+    """El día se cerró entre la comprobación previa y la transacción contable."""
+
 # Nodos jerárquicos superiores + cuentas de movimiento duales NCIF Cuba / NIIF Internacional
 GRUPOS_JERARQUICOS = [
     ("1", "ACTIVO", "ACTIVO", None, 1, None, None, None),
@@ -469,26 +473,46 @@ def _calcular_resultados(q, desde: str | None, hasta: str | None, cuenta_id=None
         compras_gravables=costos,
     )
     imp_est = liq["impuesto_utilidades_estimado"]
+    otros_trib = liq.get("cuba_onat", {}).get("tributos_operativos")
     neta_post_imp = None if imp_est is None else money(utilidad - imp_est)
+    # "Neta" solo si se descuentan TODOS los tributos estimados; si falta la base
+    # de alguno se devuelve None en vez de una cifra que parezca completa.
+    neta_final = None if (imp_est is None or otros_trib is None) else money(utilidad - imp_est - otros_trib)
 
     cond_mes, args_mes = _filtro_fecha(desde, hasta)
     if centro_id:
         cond_mes += " AND l.centro_id=?"
         args_mes.append(centro_id)
     mensual = q(
-        "SELECT substr(a.fecha,1,7) mes, c.naturaleza, COALESCE(SUM(l.debe-l.haber),0) d, COALESCE(SUM(l.haber-l.debe),0) h"
+        "SELECT substr(a.fecha,1,7) mes, c.naturaleza, c.codigo, c.nombre, c.elemento_ncif,"
+        " COALESCE(SUM(l.debe-l.haber),0) d, COALESCE(SUM(l.haber-l.debe),0) h"
         " FROM fin_lineas l JOIN fin_asientos a ON a.id=l.asiento_id JOIN fin_cuentas c ON c.id=l.cuenta_id"
-        f" WHERE c.naturaleza IN('INGRESO','COSTO','GASTO'){cond_mes} GROUP BY mes, c.naturaleza ORDER BY mes",
+        f" WHERE c.naturaleza IN('INGRESO','COSTO','GASTO'){cond_mes}"
+        " GROUP BY mes, c.naturaleza, c.codigo, c.nombre, c.elemento_ncif ORDER BY mes",
         args_mes,
     )
     ev: dict[str, dict[str, float]] = {}
     for r in mensual:
-        e = ev.setdefault(r["mes"], {"ingresos": 0.0, "costos": 0.0, "gastos": 0.0})
-        v = money(r["h"] if r["naturaleza"] == "INGRESO" else r["d"])
-        e[{"INGRESO": "ingresos", "COSTO": "costos", "GASTO": "gastos"}[r["naturaleza"]]] = v
+        e = ev.setdefault(r["mes"], {
+            "ingresos": 0.0, "costos": 0.0, "gastos": 0.0,
+            "depreciacion": 0.0, "gastos_financieros": 0.0,
+        })
+        if r["naturaleza"] == "INGRESO":
+            e["ingresos"] = money(e["ingresos"] + r["h"])
+        elif r["naturaleza"] == "COSTO":
+            e["costos"] = money(e["costos"] + r["d"])
+        else:
+            gasto = money(r["d"])
+            e["gastos"] = money(e["gastos"] + gasto)
+            if clasificar_elemento_ncif(r["codigo"], r["nombre"], r["naturaleza"], r["elemento_ncif"]) == "DEPRECIACION":
+                e["depreciacion"] = money(e["depreciacion"] + gasto)
+            if str(r["codigo"]).startswith("53") or "FINANCIER" in str(r["nombre"]).upper():
+                e["gastos_financieros"] = money(e["gastos_financieros"] + gasto)
     for e in ev.values():
         e["utilidad"] = money(e["ingresos"] - e["costos"] - e["gastos"])
-        e["ebitda"] = e["utilidad"]
+        # EBITDA real: excluye depreciación/amortización y gastos financieros.
+        e["ebitda"] = money(e["ingresos"] - e["costos"] - (e["gastos"] - e["depreciacion"] - e["gastos_financieros"]))
+        e["ebit"] = money(e["ebitda"] - e["depreciacion"])
 
     return {
         "desde": desde or "",
@@ -505,8 +529,11 @@ def _calcular_resultados(q, desde: str | None, hasta: str | None, cuenta_id=None
         "ebit": ebit,
         "gastos_financieros": gastos_fin,
         "utilidad": utilidad,
-        "utilidad_neta": utilidad,
+        "utilidad_antes_impuestos": utilidad,
+        "utilidad_neta": neta_final,
         "impuesto_utilidades_estimado": imp_est,
+        "otros_tributos_estimados": otros_trib,
+        "total_tributos_estimados": None if (imp_est is None or otros_trib is None) else money(imp_est + otros_trib),
         "utilidad_despues_impuestos": neta_post_imp,
         "margen_neto_pct": None if imp_est is None else (money((neta_post_imp / ingresos) * 100.0) if ingresos else 0.0),
         "ingresos_lista": ingresos_list,
@@ -536,7 +563,8 @@ def _es_cuenta_efectivo(codigo: str, flujo_cat: str | None) -> tuple[bool, bool]
     return False, False
 
 
-def _calcular_flujo_efectivo(q, desde: str | None, hasta: str | None) -> dict[str, Any]:
+def _calcular_flujo_efectivo(q, desde: str | None, hasta: str | None,
+                            cuenta_id=None, centro_id=None) -> dict[str, Any]:
     """Estado de Flujos de Efectivo (NIC 7 / NCIF Cuba) + Índice de Bancarización BCC."""
     hoy_s = date.today().isoformat()
     d_ini = desde if (desde and RE_ISO_DATE.match(str(desde))) else f"{date.today().year}-01-01"
@@ -544,14 +572,24 @@ def _calcular_flujo_efectivo(q, desde: str | None, hasta: str | None) -> dict[st
     prev_day = (date.fromisoformat(d_ini) - timedelta(days=1)).isoformat()
 
     def tesoreria_al(corte: str) -> tuple[float, float]:
+        # El corte debe aplicarse a la línea, no solo al JOIN del asiento: con un
+        # LEFT JOIN las líneas de asientos posteriores al corte seguían sumando.
+        filtros, args = "", [corte]
+        if cuenta_id:
+            filtros += " AND l.cuenta_id = ?"
+            args.append(cuenta_id)
+        if centro_id:
+            filtros += " AND l.centro_id = ?"
+            args.append(centro_id)
         rows = q(
-            """SELECT c.codigo, c.flujo_categoria, COALESCE(SUM(l.debe - l.haber), 0) neto
+            """SELECT c.codigo, c.flujo_categoria,
+                      COALESCE(SUM(CASE WHEN a.id IS NOT NULL THEN l.debe - l.haber ELSE 0 END), 0) neto
                FROM fin_cuentas c
                LEFT JOIN fin_lineas l ON l.cuenta_id = c.id
                LEFT JOIN fin_asientos a ON a.id = l.asiento_id AND a.fecha <= ?
-               WHERE c.activa = 1
+               WHERE c.activa = 1""" + filtros + """
                GROUP BY c.id""",
-            (corte,),
+            tuple(args),
         )
         caja = banco = 0.0
         for r in rows:
@@ -569,13 +607,20 @@ def _calcular_flujo_efectivo(q, desde: str | None, hasta: str | None) -> dict[st
     ef_ini = money(caja_ini + banco_ini)
     ef_fin = money(caja_fin + banco_fin)
 
+    cond_lineas, args_lineas = " AND a.fecha BETWEEN ? AND ?", [d_ini, d_fin]
+    if cuenta_id:
+        cond_lineas += " AND l.cuenta_id=?"
+        args_lineas.append(cuenta_id)
+    if centro_id:
+        cond_lineas += " AND l.centro_id=?"
+        args_lineas.append(centro_id)
     lineas = q(
         """SELECT l.asiento_id, l.debe, l.haber, c.codigo, c.naturaleza, c.corriente, c.flujo_categoria
            FROM fin_lineas l
            JOIN fin_asientos a ON a.id = l.asiento_id
            JOIN fin_cuentas c ON c.id = l.cuenta_id
-           WHERE a.fecha BETWEEN ? AND ?""",
-        (d_ini, d_fin),
+           WHERE 1=1""" + cond_lineas,
+        args_lineas,
     )
     por_asiento: dict[int, list[dict[str, Any]]] = {}
     for ln in lineas:
@@ -901,6 +946,10 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
             return None, (500, "Transacciones financieras no disponibles")
 
         def insertar(cur):
+            # Revalidar dentro de BEGIN IMMEDIATE: otra petición pudo cerrar el día
+            # entre la comprobación previa y la apertura de la transacción (TOCTOU).
+            if cur.execute("SELECT 1 FROM closed_days WHERE date=?", (fecha_s,)).fetchone():
+                raise _DiaCerrado(fecha_s)
             cur.execute(
                 """INSERT INTO fin_asientos
                    (fecha,descripcion,referencia,origen,origen_ref,moneda,tasa_cambio,reversa_a,created_at,created_by)
@@ -921,6 +970,8 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
 
         try:
             aid = transaction(insertar)
+        except _DiaCerrado:
+            return None, (423, f"El día {fecha_s} está cerrado; no se pueden registrar ni alterar asientos en esa fecha")
         except sqlite3.IntegrityError:
             return None, (409, "Este comprobante u operación ya fue contabilizado")
         audit(u["username"], "fin_asiento_crear", f"#{aid} {fecha_s} ({origen}) debe={debe:.2f}", _ip_of(h))
@@ -972,21 +1023,12 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
     def asientos_del(h, u, ident):
         if not str(ident).isdigit():
             return h.err(400, "Identificador de asiento inválido")
-        orig = q("SELECT fecha, descripcion FROM fin_asientos WHERE id=?", (int(ident),), one=True)
+        orig = q("SELECT id, fecha FROM fin_asientos WHERE id=?", (int(ident),), one=True)
         if not orig:
             return h.err(404, "Asiento no encontrado")
-        if _dia_cerrado(orig["fecha"]):
-            return h.err(423, f"El día {orig['fecha']} está cerrado; use asiento de reversión en una fecha abierta")
-        if transaction is None:
-            return h.err(500, "Transacciones financieras no disponibles")
-
-        def borrar(cur):
-            cur.execute("DELETE FROM fin_lineas WHERE asiento_id=?", (int(ident),))
-            cur.execute("DELETE FROM fin_asientos WHERE id=?", (int(ident),))
-
-        transaction(borrar)
-        audit(u["username"], "fin_asiento_borrar", f"#{ident} ({orig['fecha']})", _ip_of(h))
-        return h.send_json(200, {"ok": True})
+        # Un asiento contabilizado es inmutable: la única corrección admitida es
+        # la reversión, que deja rastro y mantiene íntegros reversa_a/reversado_por.
+        return h.err(409, "Los asientos contabilizados no se pueden borrar; use la reversión para corregirlos")
 
     # ---------------- Modos Modernos de Captura sin Excel (Smart Cards + Comando Rápido + Auto-Sync POS) ----------------
     @route("GET", "/api/fin/plantillas-operacion", roles=roles_read)
@@ -1584,8 +1626,8 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
 
     @route("GET", "/api/fin/flujo-efectivo", roles=roles_read)
     def flujo_efectivo_get(h, u, ident):
-        desde, hasta, _, _ = _params(h)
-        return h.send_json(200, _calcular_flujo_efectivo(q, desde, hasta))
+        desde, hasta, cuenta, centro = _params(h)
+        return h.send_json(200, _calcular_flujo_efectivo(q, desde, hasta, cuenta, centro))
 
     @route("GET", "/api/fin/impuestos", roles=roles_read)
     def impuestos_get(h, u, ident):
@@ -1719,15 +1761,15 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
             " JOIN fin_cuentas c ON c.id=l.cuenta_id WHERE c.naturaleza='INGRESO'" + f_cond, f_args,
         )[0]["v"])
         try:
-            precio = float(p.get("precio") or 0)
+            precio = float(p["precio"]) if p.get("precio") not in (None, "") else None
             cvu = float(p.get("cvu") or 0)
-        except ValueError:
-            precio, cvu = 0.0, 0.0
-        if not precio:
-            precio = 1.0
-        margen_unit = precio - cvu
-        peb_unidades = round(cf / margen_unit, 2) if margen_unit > 0 else None
-        margen_contrib = (ing - cv) / ing if ing else None
+        except (TypeError, ValueError):
+            precio, cvu = None, 0.0
+        if precio is not None and (not math.isfinite(precio) or precio <= 0):
+            precio = None
+        margen_unit = (precio - cvu) if precio is not None else None
+        peb_unidades = round(cf / margen_unit, 2) if (margen_unit and margen_unit > 0) else None
+        margen_contrib = (ing - cv) / ing if ing > 0 else None
         peb_moneda = money(cf / margen_contrib) if (margen_contrib and margen_contrib > 0) else None
         return h.send_json(200, {
             "costos_fijos": cf, "costos_variables": cv, "ingresos": ing,
@@ -1789,16 +1831,19 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
     def margenes(h, u, ident):
         desde, hasta, cuenta, centro = _params(h)
         er = _calcular_resultados(q, desde, hasta, cuenta, centro, _cargar_perfil(q))
-        ing, cos, gas, neto = er["ingresos"], er["costos"], er["gastos"], er["utilidad"]
+        ing, cos, gas, antes_imp = er["ingresos"], er["costos"], er["gastos"], er["utilidad"]
         bruto = money(ing - cos)
-        operativo = money(bruto - gas)
-        pct = lambda v: round(v / ing * 100, 2) if ing else None
+        pct = lambda v: round(v / ing * 100, 2) if (ing and v is not None) else None
+        neto = er["utilidad_despues_impuestos"]
         evolucion = [
             {
                 "periodo": e["periodo"],
                 "margen_bruto": round((e["ingresos"] - e["costos"]) / e["ingresos"] * 100, 2) if e["ingresos"] else None,
-                "margen_operativo": round(e["utilidad"] / e["ingresos"] * 100, 2) if e["ingresos"] else None,
-                "margen_neto": round(e["utilidad"] / e["ingresos"] * 100, 2) if e["ingresos"] else None,
+                "margen_ebitda": round(e["ebitda"] / e["ingresos"] * 100, 2) if e["ingresos"] else None,
+                "margen_operativo": round(e["ebit"] / e["ingresos"] * 100, 2) if e["ingresos"] else None,
+                "margen_antes_impuestos": round(e["utilidad"] / e["ingresos"] * 100, 2) if e["ingresos"] else None,
+                # Sin base tributaria mensual validada no se publica un "neto" falso.
+                "margen_neto": None,
             }
             for e in er["evolucion"]
         ]
@@ -1806,15 +1851,16 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
             "formulas": {
                 "bruto": "(Ingresos - Costo de ventas) / Ingresos",
                 "ebitda": "EBITDA / Ingresos",
-                "operativo": "(Margen bruto - Gastos operativos) / Ingresos",
-                "neto": "(Ingresos - Costos - Gastos) / Ingresos",
+                "operativo": "EBIT / Ingresos",
+                "antes_impuestos": "(Ingresos - Costos - Gastos) / Ingresos",
+                "neto": "Utilidad después del impuesto s/ utilidades / Ingresos",
             },
             "margen_bruto": pct(bruto),
             "margen_ebitda": pct(er["ebitda"]),
-            "margen_operativo": pct(operativo),
-            "margen_antes_impuestos": pct(operativo),
+            "margen_operativo": pct(er["ebit"]),
+            "margen_antes_impuestos": pct(antes_imp),
             "margen_neto": pct(neto),
-            "valores": {"ingresos": ing, "costo_ventas": cos, "gastos": gas, "ebitda": er["ebitda"], "utilidad": neto},
+            "valores": {"ingresos": ing, "costo_ventas": cos, "gastos": gas, "ebitda": er["ebitda"], "utilidad": antes_imp},
             "evolucion": evolucion,
         })
 
