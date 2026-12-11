@@ -1173,7 +1173,8 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
         for m in movs:
             por_dia.setdefault(str(m["date"]), []).append(m)
 
-        creados = omitidos = cerrados = 0
+        creados = omitidos = cerrados = sin_tasa = 0
+        errores: list[dict[str, Any]] = []
         for f_dia in sorted(set(por_dia.keys()) | set(cuadres.keys())):
             ref_key = f"SYNC_POS:{f_dia}"
             if q("SELECT 1 FROM fin_asientos WHERE origen_ref=?", (ref_key,), one=True):
@@ -1185,7 +1186,19 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
 
             ms = por_dia.get(f_dia, [])
             cd = cuadres.get(f_dia, {})
-            tasa_d = float(cd.get("cupUsd") or 320.0) or 320.0
+            tasa_d = float(cd.get("cupUsd") or 0)
+            cup_en_juego = (
+                float(cd.get("comisionesCup") or 0) + float(cd.get("domiciliosCup") or 0)
+                + float(cd.get("gastosCup") or 0) + float(cd.get("mnTarjetaCup") or 0)
+                + float(cd.get("transfermovilCup") or 0) + float(cd.get("enzonaCup") or 0)
+            )
+            if cup_en_juego > 0 and tasa_d <= 0:
+                # Sin tasa no se convierte: antes se asumía 320 y se contabilizaba
+                # una cifra inventada. Se omite el día y se informa el motivo.
+                sin_tasa += 1
+                errores.append({"fecha": f_dia, "motivo": "Cuadre con importes en CUP sin tasa CUP/USD; no se inventa la tasa"})
+                continue
+            tasa_div = tasa_d if tasa_d > 0 else None
             venta_d = money(sum(
                 float(m.get("importeUsd") or (float(m.get("quantity") or 0) * float(m.get("unitPriceUsd") or 0)))
                 for m in ms
@@ -1194,16 +1207,18 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
                 float(m.get("costoUsd") or (float(m.get("quantity") or 0) * float((products.get(m.get("productId")) or {}).get("precioCostoUsd") or 0)))
                 for m in ms
             ))
+            gastos_cup = float(cd.get("comisionesCup") or 0) + float(cd.get("domiciliosCup") or 0) + float(cd.get("gastosCup") or 0)
             gastos_d = money(
-                (float(cd.get("comisionesCup") or 0) + float(cd.get("domiciliosCup") or 0) + float(cd.get("gastosCup") or 0)) / tasa_d
+                (gastos_cup / tasa_div if tasa_div else 0.0)
                 + float(cd.get("gastosCombosUsd") or 0)
             )
             if venta_d <= 0 and gastos_d <= 0:
                 continue
 
+            banco_cup = float(cd.get("mnTarjetaCup") or 0) + float(cd.get("transfermovilCup") or 0) + float(cd.get("enzonaCup") or 0)
             banco_d = money(
                 float(cd.get("zelle") or 0) + float(cd.get("mlc") or 0)
-                + (float(cd.get("mnTarjetaCup") or 0) + float(cd.get("transfermovilCup") or 0) + float(cd.get("enzonaCup") or 0)) / tasa_d
+                + (banco_cup / tasa_div if tasa_div else 0.0)
             )
             banco_d = min(venta_d, max(0.0, banco_d))
             caja_d = money(max(0.0, venta_d - banco_d))
@@ -1231,12 +1246,17 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
                 )
                 if res and not err:
                     creados += 1
+                elif err:
+                    errores.append({"fecha": f_dia, "motivo": err[1]})
 
         return h.send_json(200, {
             "ok": True,
             "asientos_creados": creados,
             "dias_ya_sincronizados": omitidos,
             "dias_cerrados_omitidos": cerrados,
+            "dias_sin_tasa_omitidos": sin_tasa,
+            "dias_con_error": len(errores),
+            "errores": errores,
         })
 
     # ---------------- Gastos Recurrentes, Presupuestos y Análisis ----------------
