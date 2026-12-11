@@ -25,7 +25,27 @@ licencia activa. Un error usa `{ "error": "…" }` y un código HTTP no exitoso.
 `/api/fin/*` requiere sesión de Administrador, Jefe o Económico, salvo donde el registro de rutas
 sea más restrictivo. `POST /api/fin/asientos` recibe `{fecha:"AAAA-MM-DD", descripcion, lineas:[{cuenta_id,centro_id?,debe,haber}]}`.
 Cada asiento necesita dos o más líneas, importes finitos no negativos, una cuenta activa por línea y
-`debe = haber` con tolerancia de medio centavo. La creación y eliminación son transaccionales.
+`debe = haber` con igualdad exacta al céntimo. La creación es atómica y el libro es inmutable:
+`DELETE /api/fin/asientos/:id` responde `409` y la corrección se hace con
+`POST /api/fin/asientos/:id/reversar` (una sola vez por asiento).
+
+| Método y ruta | Acceso | Resultado / observaciones |
+|---|---|---|
+| `GET /api/fin/asientos?desde=&hasta=&limit=&offset=&origen=&texto=&cuenta=&centro=` | Lectura financiera | Diario paginado con líneas y `cuadre` por asiento. |
+| `GET /api/fin/libro/verificar` | Auditoría | Verifica la cadena `hash_prev`/`hash_libro` del libro; `{ok,total,roto_en?}`. |
+| `GET /api/fin/periodos` | Lectura financiera | Estado de cada período: `ABIERTO`, `CERRANDO`, `CERRADO`, `REABIERTO` o `BLOQUEADO`. |
+| `POST /api/fin/periodos/:periodo/cerrar` | Escritura financiera | Cierra el período (`AAAA-MM`) con asiento de cierre a `310301`; idempotente por período. |
+| `POST /api/fin/periodos/:periodo/reabrir` | Solo Administrador | Reabre con asiento de reversión del cierre; un período `BLOQUEADO` no se reabre. |
+| `POST /api/fin/periodos/:periodo/bloquear` | Solo Administrador | Bloqueo definitivo; impide nuevos asientos y reaperturas. |
+| `GET /api/fin/conciliacion-pos?desde=&hasta=` | Lectura financiera | Cruza ventas POS, libro y tesorería por día: `dias`, `totales`, `cuadra`, `pendientes`. |
+| `GET /api/fin/dossier/verificar?t=<token>&sha256=<hash>` | Público | Verifica el sello ECDSA-P256 del dossier y el SHA-256 del contenido. |
+| `GET /api/openapi.json` | Público | OpenAPI 3.0.3 generado desde las rutas reales, con `X-CP` en mutaciones. |
+
+El libro se lleva en una única moneda funcional. Un asiento en otra moneda exige
+`{moneda, tasa_cambio}` explícitos y distinta de `1`; no se inventan tasas ni se mezclan monedas.
+Cambiar la moneda funcional con asientos registrados responde `409`. Los períodos cerrados,
+bloqueados o en cierre y los días cerrados rechazan asientos con `423`.
+
 
 ## Estado compartido
 

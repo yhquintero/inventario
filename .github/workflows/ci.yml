@@ -170,6 +170,7 @@ jobs:
           bash tools/ci_paso.sh python3 tools/test_monitor_external.py
           bash tools/ci_paso.sh python3 tools/test_operational_readiness.py
           bash tools/ci_paso.sh python3 tools/test_finanzas_ncif_niif.py
+          bash tools/ci_paso.sh python3 tools/test_fin_asientos_fuzz.py
           bash tools/ci_paso.sh python3 tools/test_financial_planning.py
           bash tools/ci_paso.sh python3 tools/test_sitio.py
           bash tools/ci_paso.sh python3 tools/test_guia_mostrador.py

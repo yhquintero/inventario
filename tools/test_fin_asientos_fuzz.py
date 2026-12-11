@@ -30,9 +30,10 @@ server.init_db()
 
 
 class MockHandler:
-    def __init__(self, payload=None, role: str = "CONTADOR"):
+    def __init__(self, payload=None, role: str = "CONTADOR", path: str = "/"):
         self.payload = payload if payload is not None else {}
         self.role = role
+        self.path = path
         self.status = None
         self.result = None
 
@@ -72,7 +73,7 @@ def call(method: str, path: str, payload=None, role: str = "CONTADOR", ident: st
             if fn is not None:
                 break
     assert fn is not None, f"Ruta no registrada: {method} {base_path}"
-    h = MockHandler(payload=payload, role=role)
+    h = MockHandler(payload=payload, role=role, path=path)
     fn(h, ident)
     assert h.status is not None
     return h.status, h.result

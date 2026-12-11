@@ -388,6 +388,11 @@ def saldo(cuenta: dict[str, Any], debe: float, haber: float) -> float:
     return money(d - hb) if cuenta["saldo_normal"] == "DEUDOR" else money(hb - d)
 
 
+def cuadra_cents(a: float, b: float) -> bool:
+    """Igualdad contable exacta al céntimo (evita que 0.01 se pierda por coma flotante)."""
+    return int(round(float(a) * 100)) == int(round(float(b) * 100))
+
+
 def movimientos(q, desde=None, hasta=None, cuenta_id=None, centro_id=None) -> list[dict[str, Any]]:
     cond, args = _filtro_fecha(desde, hasta)
     if cuenta_id:
@@ -1087,7 +1092,7 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
 
         debe = money(sum(x[2] for x in normalizadas))
         haber = money(sum(x[3] for x in normalizadas))
-        if abs(debe - haber) >= 0.01:
+        if not cuadra_cents(debe, haber):
             return None, (422, f"El asiento no cuadra: debe={debe:.2f} haber={haber:.2f}")
         if transaction is None:
             return None, (500, "Transacciones financieras no disponibles")
@@ -1284,7 +1289,7 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
         total_debe = money(sum(x["debe"] for x in lineas))
         total_haber = money(sum(x["haber"] for x in lineas))
         diferencia = money(total_debe - total_haber)
-        if lineas and abs(diferencia) >= 0.01:
+        if lineas and not cuadra_cents(total_debe, total_haber):
             if diferencia > 0:
                 lineas.append({"cuenta_id": cierre["id"], "debe": 0, "haber": diferencia})
             else:
