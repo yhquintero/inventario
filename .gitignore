@@ -32,6 +32,12 @@ web/dist/
 # Datos del servidor (base de datos, copias y clave de cifrado)
 /data/
 
+# Claves privadas y bases locales generadas en ejecución: nunca versionar
+/server/data/*.key
+/server/data/*.db
+/tools/data/*.key
+/tools/data/*.db
+
 # Certificados locales de mkcert / ECC (server/iniciar-https.ps1) - no versionar llaves
 /certs/
 
