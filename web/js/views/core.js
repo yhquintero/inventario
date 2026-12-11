@@ -33,6 +33,19 @@ export function restoreSidebarScroll(nav) {
     });
 }
 
+/** Mantiene el elemento actual visible desplazando solo la barra lateral. */
+export function revealActiveSidebarItem(nav) {
+    const active = nav?.querySelector?.('a.active[aria-current="page"]');
+    if (!active || !nav.getBoundingClientRect || !active.getBoundingClientRect) return false;
+    const box = nav.getBoundingClientRect(), item = active.getBoundingClientRect();
+    if (!box.height || !item.height) return false; // el menú puede estar oculto en móvil
+    const margin = 8;
+    if (item.top < box.top + margin) nav.scrollTop += item.top - box.top - margin;
+    else if (item.bottom > box.bottom - margin) nav.scrollTop += item.bottom - box.bottom + margin;
+    sidebarScrollTop = nav.scrollTop;
+    return true;
+}
+
 /* ── Categorías ─────────────────────────────────────────────────────────── */
 
 const CATEGORY_ICON_MARKUP = {

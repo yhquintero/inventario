@@ -52,7 +52,7 @@ import {
 // Ciclo 2 — Módulos de vistas modularizadas (web/js/views/)
 // ══════════════════════════════════════════════════════════════════════════════
 // Utilidades de bajo acoplo: iconos de categoría, scroll lateral, almacenamiento y tema.
-import { categoryIcon, rememberSidebarScroll, restoreSidebarScroll, resolveThemeLocal, safeStorage } from "./views/core.js";
+import { categoryIcon, rememberSidebarScroll, restoreSidebarScroll, revealActiveSidebarItem, resolveThemeLocal, safeStorage } from "./views/core.js";
 // Las utilidades acopladas al estado de la app (toast, navTo, applyTheme, kiosco…)
 // siguen en este archivo para no duplicarlas.
 
@@ -303,6 +303,8 @@ function navTo(route) {
   ui.modal = null;   // navegar cierra cualquier modal abierto
   if (location.hash !== "#" + route) history.replaceState(null, "", "#" + route);
   render();
+  // La restauración del scroll también usa rAF; ejecutar después, sin mover la página.
+  requestAnimationFrame(() => revealActiveSidebarItem($(".rail nav")));
 }
 
 function lastDataDate() {
@@ -394,14 +396,14 @@ function shell(body) {
   return `
     <div class="shell ${ui.railHidden ? "rail-hidden" : ""}">
       <aside id="primaryRail" class="rail glass-rail ${ui.drawer ? "open" : ""}">
-        <div class="logo">
+        <a class="logo" href="#home" data-nav="home" aria-label="NovaGest: ir al Panel general">
           <img src="./public/icon-app.png" alt="" />
-          <div><strong>NovaGest</strong><span class="hint">${esc(store.state.settings.businessName)}</span></div>
-        </div>
+          <span><strong>NovaGest</strong><span class="hint">${esc(store.state.settings.businessName)}</span></span>
+        </a>
         <nav>
           ${favorites.length ? `<div class="nav-group">★ Favoritos</div>${favorites.map(k => `<a href="#${k}" data-nav="${k}">${esc(routes[k].title)}</a>`).join("")}` : ""}
           ${groups.map((g) => `<div class="nav-group">${g}</div>` + items.filter(([, x]) => x.group === g).map(([k, x]) =>
-            `<a href="#${k}" class="${ui.route === k ? "active" : ""}" data-nav="${k}"><span class="ni">${x.icon}</span>${x.title}${k === "trash" && trashCount ? `<span class="pill">${trashCount}</span>` : ""}</a>`).join("")).join("")}
+            `<a href="#${k}" class="${ui.route === k ? "active" : ""}" ${ui.route === k ? 'aria-current="page"' : ""} data-nav="${k}"><span class="ni">${x.icon}</span>${x.title}${k === "trash" && trashCount ? `<span class="pill">${trashCount}</span>` : ""}</a>`).join("")).join("")}
         </nav>
         <div class="who">
           <div class="avatar">${esc(u.displayName[0])}</div>
@@ -410,7 +412,7 @@ function shell(body) {
         </div>
       </aside>
       ${ui.drawer ? `<div class="scrim" data-act="drawer"></div>` : ""}
-      <section class="main">
+      <section class="main" data-section-group="${esc(r?.group?.toLowerCase() || "general")}">
         <div class="topbar">
           <button class="btn ghost small" data-act="favorite-toggle" aria-label="Añadir o quitar esta sección de favoritos" aria-pressed="${favorites.includes(ui.route)}" title="Añadir o quitar esta sección de favoritos">${favorites.includes(ui.route) ? "★" : "☆"}</button>
           <button class="btn ghost small menu-btn" data-act="drawer" aria-label="Abrir o cerrar el menú" aria-controls="primaryRail" aria-expanded="${innerWidth > 860 ? !ui.railHidden : ui.drawer}">☰</button>
@@ -6805,7 +6807,7 @@ function onClick(e) {
       confirmChange(`<h3>Revisión previa a la reapertura</h3><ul><li>Servidor: respondió a la comprobación.</li><li>Copia reciente: ${c.backupRecent ? "Sí" : "NO"}.</li><li>Copia ensayada con la misma huella: ${c.rehearsed ? "Sí" : "NO"}.</li><li>Dispositivos con pendientes: ${esc(c.pendingSessions)}; sin reporte reciente: ${esc(c.unknownSessions)}.</li></ul><p>${c.ready ? "Comprobaciones de preparación completas." : "Hay puntos pendientes. Revisa los riesgos antes de continuar."} Esta lista no garantiza ausencia de errores.</p><p>¿Confirmas la reapertura?</p>`);
     }).catch(() => toast("No se pudo revisar la reapertura. El mantenimiento continúa.", "err"));
   }
-  else if (act === "drawer") { if (innerWidth > 860) ui.railHidden = !ui.railHidden; else ui.drawer = !ui.drawer; render(); }
+  else if (act === "drawer") { if (innerWidth > 860) ui.railHidden = !ui.railHidden; else ui.drawer = !ui.drawer; render(); requestAnimationFrame(() => revealActiveSidebarItem($(".rail nav"))); }
   else if (act === "clear-q") { ui.q = ""; ui.movLimit = 250; render(); $("#globalSearch")?.focus(); }
   else if (act === "clear-date") { ui.movDate = ""; ui.movLimit = 250; render(); }
   else if (act === "mov-more") { ui.movLimit = (Number(ui.movLimit) || 250) + 250; render(); }

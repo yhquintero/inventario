@@ -1,4 +1,5 @@
 /* Service worker: la interfaz abre al instante y sin conexión; los datos (/api) siempre van al servidor.
+   v103: navegación lateral, guía accesible y mejoras financieras de reversión e indicadores.
    v99: separa el módulo Servicios de Inventario; agrega cancelación auditada, líneas múltiples en facturas,
         pagos conciliados y notas de crédito append-only con saldo calculado sin asumir pagos por cuenta elegida.
    v98: corrige la acción Agregar a mis servicios al separar el ID de la plantilla del ID persistido,
@@ -56,7 +57,7 @@ v99: Ciclo 2 - Módulos de vistas modularizadas (web/js/views/core.js, web/js/vi
 v100: Arreglo de carga: service worker precacha views/core.js y views/nebula-ui.js para evitar "Cargando NovaGest…" infinito.
  v101: Ciclo 2 - core.js expone solo utilidades reales (iconos de categoría, scroll lateral, almacenamiento y tema) y app.js las importa sin duplicarlas.
  v102: el cockpit financiero vuelve a renderizar su HTML (setHtml ya no escapa las plantillas dos veces). */
-const CACHE = "novagest-v102";
+const CACHE = "novagest-v103";
 const SHELL = [
   "./js/fpa.js",
   "./access-diagnostics.html", "./css/access-diagnostics.css", "./js/access-diagnostics.js",

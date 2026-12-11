@@ -125,34 +125,72 @@ export function initTooltips() {
 /* ---------------- Tour guiado ---------------- */
 const STEPS = [
   { sel: ".logo", title: "Bienvenido a NovaGest ✨", text: "Tu negocio, todo en uno: inventario, venta, caja e informes. Te mostramos en 1 minuto cómo moverte; puedes repetir la guía con el botón ? de arriba." },
-  { sel: ".rail nav", title: "Menú principal", text: "Todas las secciones agrupadas: Operación, Análisis y Sistema. Pasa el ratón por encima para ver qué hace cada una." },
+  { sel: "[data-act=drawer]", title: "Menú principal", text: "Abre o cierra el menú: agrupa las secciones en Operación, Análisis y Sistema." },
   { sel: "[data-act=palette]", title: "Búsqueda rápida", text: "Pulsa Ctrl + K para buscar productos, ir a una sección o ejecutar acciones sin usar el ratón." },
   { sel: ".kpis", title: "Indicadores", text: "Venta del día, estado del cuadre, ítems y valor del inventario. Se actualizan solos." },
-  { sel: "[data-nav=inventory]", title: "Inventario", text: "Aquí creas, modificas y eliminas productos. Cada fila tiene su Nº y su imagen." },
-  { sel: "[data-nav=warehouses]", title: "Almacenes", text: "Crea un almacén por cada local o depósito (por su nombre) y mira todas sus entradas." },
-  { sel: "[data-nav=importValues]", title: "Importar valores", text: "Pega del Excel, sube un archivo o escribe en la tabla: eliges el almacén y si algo ya está guardado te avisa antes de sobrescribir." },
-  { sel: "[data-nav=movements]", title: "Movimientos", text: "Registra ventas, entradas y salidas. El stock nunca queda negativo." },
-  { sel: "[data-nav=cuadre]", title: "Cuadre diario", text: "Igual que la hoja del Excel. En verde = cuadrado (0)." },
-  { sel: "[data-nav=trash]", title: "Papelera", text: "Nada se pierde: lo eliminado se restaura desde aquí." },
+  { sel: ".rail nav [data-nav=inventory]", title: "Inventario", text: "Aquí creas, modificas y eliminas productos. Cada fila tiene su Nº y su imagen." },
+  { sel: ".rail nav [data-nav=warehouses]", title: "Almacenes", text: "Crea un almacén por cada local o depósito (por su nombre) y mira todas sus entradas." },
+  { sel: ".rail nav [data-nav=importValues]", title: "Importar valores", text: "Pega del Excel, sube un archivo o escribe en la tabla: eliges el almacén y si algo ya está guardado te avisa antes de sobrescribir." },
+  { sel: ".rail nav [data-nav=movements]", title: "Movimientos", text: "Consulta y registra ventas, entradas y salidas según tus permisos." },
+  { sel: ".rail nav [data-nav=cuadre]", title: "Cuadre diario", text: "Igual que la hoja del Excel. En verde = cuadrado (0)." },
+  { sel: ".rail nav [data-nav=trash]", title: "Papelera", text: "Nada se pierde: lo eliminado se restaura desde aquí." },
+  { sel: ".rail nav [data-nav=services]", title: "Servicios", text: "Administra el catálogo de servicios y trabajos." },
+  { sel: ".rail nav [data-nav=pos]", title: "Venta rápida", text: "Prepara la venta y revisa el cobro antes de confirmarla." },
+  { sel: ".rail nav [data-nav=customers]", title: "Clientes y fiados", text: "Consulta clientes, saldos y abonos." },
+  { sel: ".rail nav [data-nav=suppliers]", title: "Proveedores", text: "Revisa proveedores y sus datos disponibles." },
+  { sel: ".rail nav [data-nav=contracts]", title: "Contratos", text: "Prepara documentos comerciales imprimibles." },
+  { sel: ".rail nav [data-nav=weekly]", title: "Informe semanal", text: "Consulta el resumen semanal y sus importes." },
+  { sel: ".rail nav [data-nav=reports]", title: "Comprobación", text: "Contrasta movimientos y existencias por período." },
+  { sel: ".rail nav [data-nav=monthly]", title: "Informe mensual", text: "Consulta y comparte el informe del mes." },
+  { sel: ".rail nav [data-nav=forecast]", title: "Previsión de compra", text: "Revisa sugerencias y sus supuestos antes de comprar." },
+  { sel: ".rail nav [data-nav=margins]", title: "Costos y márgenes", text: "Examina márgenes y costos registrados." },
+  { sel: ".rail nav [data-nav=history]", title: "Historial de precios", text: "Consulta la evolución de precios y tasas." },
+  { sel: ".rail nav [data-nav=finance]", title: "Monedas", text: "Consulta y registra tasas según tus permisos." },
+  { sel: ".rail nav [data-nav=fichas]", title: "Fichas de costo e IPV", text: "Consulta fichas e informes disponibles." },
+  { sel: ".rail nav [data-nav=verificar]", title: "Verificar ticket", text: "Comprueba un ticket según los datos disponibles." },
+  { sel: ".rail nav [data-nav=users]", title: "Usuarios", text: "Administra cuentas y roles según tus permisos." },
+  { sel: ".rail nav [data-nav=audit]", title: "Auditoría", text: "Revisa los eventos y su integridad." },
+  { sel: ".rail nav [data-nav=backup]", title: "Copias", text: "Gestiona y ensaya las copias de seguridad." },
+  { sel: ".rail nav [data-nav=analytics]", title: "Análisis y metas", text: "Consulta gráficos, comparativas y metas con los datos registrados." },
+  { sel: ".rail nav [data-nav=finanzas]", title: "Económico y financiero", text: "Revisa estados, diario e indicadores según tus permisos; valida cifras con tu profesional contable." },
+  { sel: ".rail nav [data-nav=operations]", title: "Centro de operaciones", text: "Consulta el estado del mantenimiento, copias y sesiones antes de una operación crítica." },
+  { sel: ".rail nav [data-nav=settings]", title: "Ajustes", text: "Personaliza la apariencia y revisa la seguridad y configuración de tu cuenta." },
   { sel: "[data-act=tour]", title: "¡Listo! 🎉", text: "Atajos: / buscar · N nuevo producto · M movimiento · Ctrl+K paleta · ? ayuda." },
 ];
-let step = -1;
-export function startTour() { step = 0; showStep(); }
+let step = -1, availableSteps = [], returnFocus = null;
+function visibleTourTarget(selector) {
+  const el = document.querySelector(selector);
+  if (!el || el.closest("[hidden], [aria-hidden=true]")) return null;
+  const rect = el.getBoundingClientRect();
+  const style = window.getComputedStyle(el);
+  return rect.width > 0 && rect.height > 0 && style.visibility !== "hidden" && style.display !== "none" ? el : null;
+}
+export function startTour() {
+  returnFocus = document.activeElement;
+  availableSteps = STEPS.filter((item) => visibleTourTarget(item.sel));
+  step = 0;
+  showStep();
+}
 function endTour() {
   step = -1;
   document.querySelector(".tour")?.remove();
-  localStorage.setItem("novagest.tour", "1");
+  try { localStorage.setItem("novagest.tour", "1"); } catch {}
+  if (returnFocus?.isConnected) returnFocus.focus?.();
+  returnFocus = null;
 }
 function showStep() {
   document.querySelector(".tour")?.remove();
-  let s = STEPS[step];
-  while (s && !document.querySelector(s.sel)) s = STEPS[++step];
+  const s = availableSteps[step];
   if (!s) return endTour();
-  const el = document.querySelector(s.sel);
-  el.scrollIntoView?.({ block: "nearest" });
+  const el = visibleTourTarget(s.sel);
+  if (!el) { availableSteps.splice(step, 1); if (step >= availableSteps.length) step--; return showStep(); }
+  el.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   const r = el.getBoundingClientRect();
   const wrap = document.createElement("div");
   wrap.className = "tour";
+  wrap.setAttribute("role", "dialog");
+  wrap.setAttribute("aria-modal", "true");
+  wrap.setAttribute("aria-label", "Guía de NovaGest");
   const pop = { top: r.bottom + 14, left: r.left };
   if (pop.top > innerHeight - 200) pop.top = Math.max(12, r.top - 190);
   if (r.right + 340 < innerWidth && r.width < 300) { pop.left = r.right + 16; pop.top = Math.max(12, Math.min(r.top, innerHeight - 200)); }
@@ -160,14 +198,13 @@ function showStep() {
   wrap.innerHTML = `
     <div class="tour-hole"></div>
     <div class="tour-pop">
-      <div class="tour-step">Paso ${step + 1} de ${STEPS.length}</div>
+      <div class="tour-step">Paso ${step + 1} de ${availableSteps.length}</div>
       <div class="tour-title">${s.title}</div><p>${s.text}</p>
-      <div class="tour-dots">${STEPS.map((_, i) => `<i class="${i === step ? "on" : ""}"></i>`).join("")}</div>
+      <div class="tour-dots" aria-hidden="true">${availableSteps.map((_, i) => `<i class="${i === step ? "on" : ""}"></i>`).join("")}</div>
       <div class="row"><button class="btn ghost small" data-tour="skip">Saltar</button>
         ${step > 0 ? `<button class="btn ghost small" data-tour="prev">Atrás</button>` : ""}
-        <button class="btn small" data-tour="next">${step === STEPS.length - 1 ? "Terminar" : "Siguiente →"}</button></div>
+        <button class="btn small" data-tour="next">${step === availableSteps.length - 1 ? "Terminar" : "Siguiente →"}</button></div>
     </div>`;
-  // Posición vía CSSOM (permitido por CSP sin 'unsafe-inline')
   const hole = wrap.querySelector(".tour-hole"), popEl = wrap.querySelector(".tour-pop");
   Object.assign(hole.style, { top: `${r.top - 6}px`, left: `${r.left - 6}px`, width: `${r.width + 12}px`, height: `${r.height + 12}px` });
   Object.assign(popEl.style, { top: `${pop.top}px`, left: `${pop.left}px` });
@@ -175,15 +212,25 @@ function showStep() {
     const a = e.target.closest("[data-tour]")?.dataset.tour;
     if (a === "skip") endTour();
     else if (a === "prev") { step--; showStep(); }
-    else if (a === "next") { step++; step >= STEPS.length ? endTour() : showStep(); }
+    else if (a === "next") { step++; step >= availableSteps.length ? endTour() : showStep(); }
+  });
+  wrap.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); endTour(); }
+    if (e.key === "Tab") {
+      const buttons = [...wrap.querySelectorAll("button")];
+      if (e.shiftKey && document.activeElement === buttons[0]) { e.preventDefault(); buttons.at(-1)?.focus(); }
+      else if (!e.shiftKey && document.activeElement === buttons.at(-1)) { e.preventDefault(); buttons[0]?.focus(); }
+    }
   });
   document.body.appendChild(wrap);
+  wrap.querySelector('[data-tour="next"]')?.focus();
 }
+
 export const tourSeen = () => {
   try { // migra la marca heredada
     if (localStorage.getItem("cuadrepinar.tour")) { localStorage.setItem("novagest.tour", "1"); localStorage.removeItem("cuadrepinar.tour"); }
   } catch {}
-  return !!localStorage.getItem("novagest.tour");
+  try { return !!localStorage.getItem("novagest.tour"); } catch { return false; }
 };
 
 /* ---------------- Paleta de comandos / búsqueda global (Ctrl+K) ---------------- */

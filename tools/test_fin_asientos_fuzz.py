@@ -14,6 +14,8 @@ import json
 import os
 import random
 import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -156,15 +158,36 @@ def main() -> None:
 
     # Reversión única y borrado prohibido.
     objetivo = creados[0]
-    st_rev, rev = call("POST", f"/api/fin/asientos/{objetivo}/reversar", {"motivo": "Fuzz"}, ident=str(objetivo))
+    for invalido in ({}, {"motivo": "  "}, {"motivo": None}, {"motivo": 42}, {"motivo": "x" * 501}):
+        status, resultado = call("POST", f"/api/fin/asientos/{objetivo}/reversar", invalido, ident=str(objetivo))
+        assert status == 400, (invalido, resultado)
+    assert server.q("SELECT COUNT(*) n FROM fin_asientos", one=True)["n"] == antes
+    st_rev, rev = call("POST", f"/api/fin/asientos/{objetivo}/reversar", {"motivo": "  Fuzz  "}, ident=str(objetivo))
     assert st_rev == 201, rev
+    original = server.q("SELECT reversado_por FROM fin_asientos WHERE id=?", (objetivo,), one=True)
+    inverso = server.q("SELECT reversa_a, descripcion, created_by FROM fin_asientos WHERE id=?", (rev["id"],), one=True)
+    assert original["reversado_por"] == rev["id"] and inverso["reversa_a"] == objetivo
+    assert inverso["descripcion"] == "Fuzz" and inverso["created_by"] == "contador"
     st_rev2, rev2 = call("POST", f"/api/fin/asientos/{objetivo}/reversar", {"motivo": "Fuzz"}, ident=str(objetivo))
     assert st_rev2 == 409, rev2
     st_del, del_res = call("DELETE", f"/api/fin/asientos/{objetivo}", ident=str(objetivo))
     assert st_del == 409, del_res
 
+    # Dos solicitudes concurrentes contra el mismo asiento solo crean una reversión.
+    objetivo_concurrente = creados[1]
+    barrera = threading.Barrier(2)
+    def reversar_concurrente(_):
+        barrera.wait(timeout=10)
+        return call("POST", f"/api/fin/asientos/{objetivo_concurrente}/reversar",
+                    {"motivo": "Corrección concurrente"}, ident=str(objetivo_concurrente))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        resultados = list(pool.map(reversar_concurrente, range(2)))
+    assert sorted(status for status, _ in resultados) == [201, 409], resultados
+    assert server.q("SELECT COUNT(*) n FROM fin_asientos WHERE reversa_a=?",
+                    (objetivo_concurrente,), one=True)["n"] == 1
+
     st_ver, ver = call("GET", "/api/fin/libro/verificar", role="AUDITOR")
-    assert st_ver == 200 and ver["ok"] is True and ver["total"] == len(creados) + 1, ver
+    assert st_ver == 200 and ver["ok"] is True and ver["total"] == len(creados) + 2, ver
 
     st_bg, bg = call("GET", "/api/fin/balance-general?hasta=2026-10-31", role="AUDITOR")
     assert st_bg == 200 and bg["cuadra"] is True, bg
