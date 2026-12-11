@@ -51,8 +51,10 @@
         identificadores criptográficos y defensas de navegador contra scripts inyectados.
    v69: Nebula Quantum Financial Cockpit (NCIF Cuba + NIIF/IFRS), seguridad ECC P-256 y retiro de importador de libros personales Excel.
    v97: paletas/modos globales en el Panel, acceso destacado al importador Transfermóvil y parser en el shell offline.
-   v98: W-26 etiquetas de precio con código de barras Code 128 imprimibles A4 (24 y 40), módulo labels.js y vista labels.html. */
-const CACHE = "novagest-v99";
+   v98: W-26 etiquetas de precio con código de barras Code 128 imprimibles A4 (24 y 40), módulo labels.js y vista labels.html.
+v99: Ciclo 2 - Módulos de vistas modularizadas (web/js/views/core.js, web/js/views/nebula-ui.js).
+v100: Arreglo de carga: service worker precacha views/core.js y views/nebula-ui.js para evitar "Cargando NovaGest…" infinito. */
+const CACHE = "novagest-v100";
 const SHELL = [
   "./js/fpa.js",
   "./access-diagnostics.html", "./css/access-diagnostics.css", "./js/access-diagnostics.js",
@@ -61,6 +63,7 @@ const SHELL = [
   "./js/csv-safe.js", "./js/monthly.js", "./js/search.js", "./js/forecast.js", "./js/margin.js", "./js/rate-chart.js",
   "./js/theme.js", "./js/analytics-ext.js", "./js/ipv.js", "./js/legal.js", "./js/consent.js",
   "./js/license.js", "./js/seed-data.js", "./js/defensas.js", "./js/labels.js",
+  "./js/views/core.js", "./js/views/nebula-ui.js",
   "./financiero.html", "./fin-pago.html", "./labels.html", "./css/financiero.css", "./css/labels.css", "./js/financiero.js", "./js/fin-pago.js", "./js/transfermovil.js",
   "./vendor/qrcode.mjs",
   "./public/icon-app.png", "./public/icon-192.png", "./public/icon-512.png",
