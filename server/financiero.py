@@ -78,6 +78,10 @@ class _DiaCerrado(Exception):
 class _PeriodoCerrado(Exception):
     """El período contable está cerrado o bloqueado."""
 
+
+class _AsientoReversado(Exception):
+    """El asiento ya fue reversado por otra transacción."""
+
 # Nodos jerárquicos superiores + cuentas de movimiento duales NCIF Cuba / NIIF Internacional
 GRUPOS_JERARQUICOS = [
     ("1", "ACTIVO", "ACTIVO", None, 1, None, None, None),
@@ -1194,6 +1198,10 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
             est = str(est[0]).upper() if est and est[0] else "ABIERTO"
             if est in ("CERRADO", "BLOQUEADO") or (est == "CERRANDO" and str(origen or "").upper() != "CIERRE_PERIODO"):
                 raise _PeriodoCerrado(periodo_s)
+            if reversa_a:
+                original = cur.execute("SELECT reversado_por FROM fin_asientos WHERE id=?", (reversa_a,)).fetchone()
+                if not original or original[0] is not None:
+                    raise _AsientoReversado()
             cab = {
                 "fecha": fecha_s, "descripcion": str(descripcion or "")[:500],
                 "referencia": str(referencia or "")[:80], "origen": str(origen or "MANUAL")[:32],
@@ -1226,6 +1234,8 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
             return None, (423, f"El día {fecha_s} está cerrado; no se pueden registrar ni alterar asientos en esa fecha")
         except _PeriodoCerrado:
             return None, (423, f"El período {periodo_s} está cerrado o bloqueado; no se pueden registrar asientos en esa fecha")
+        except _AsientoReversado:
+            return None, (409, "El asiento ya fue reversado o no existe")
         except sqlite3.IntegrityError:
             return None, (409, "Este comprobante u operación ya fue contabilizado")
         audit(u["username"], "fin_asiento_crear", f"#{aid} {fecha_s} ({origen}) debe={debe:.2f}", _ip_of(h))
@@ -1259,7 +1269,10 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
             return h.err(409, f"El asiento #{ident} ya fue reversado por el asiento #{orig['reversado_por']}")
         b = h.body()
         fecha_rev = str(b.get("fecha") or orig["fecha"]).strip()
-        motivo = str(b.get("motivo") or f"Reversión contable de asiento #{ident}: {orig['descripcion']}")[:500]
+        motivo = b.get("motivo")
+        if not isinstance(motivo, str) or not motivo.strip() or len(motivo.strip()) > 500:
+            return h.err(400, "Indique un motivo de reversión de 1 a 500 caracteres")
+        motivo = motivo.strip()
         lineas_orig = q("SELECT cuenta_id, centro_id, debe, haber FROM fin_lineas WHERE asiento_id=? ORDER BY id", (int(ident),))
         lineas_inv = [
             {"cuenta_id": r["cuenta_id"], "centro_id": r["centro_id"], "debe": r["haber"], "haber": r["debe"]}
@@ -2573,6 +2586,14 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
     @route("GET", "/api/fin/ratios", roles=roles_read)
     def ratios(h, u, ident):
         desde, hasta, cuenta, centro = _params(h)
+        try:
+            for valor in (desde, hasta):
+                if valor and date.fromisoformat(valor).isoformat() != valor:
+                    raise ValueError("fecha no canónica")
+            if desde and hasta and desde > hasta:
+                raise ValueError("rango invertido")
+        except ValueError:
+            return h.err(400, "Indique fechas válidas AAAA-MM-DD y un rango ordenado")
         corte = hasta or date.today().isoformat()
         perfil = _cargar_perfil(q)
         bg = _calcular_balance_acumulado(q, desde, corte, cuenta, centro, perfil)
@@ -2618,9 +2639,20 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
         rp = (ac - inventario) / pc if pc and inventario is not None else None
         add("Liquidez", "Razón rápida", "(Activo corriente - Inventario) / Pasivo corriente", rp,
             "Prueba ácida de liquidez inmediata sin depender de vender inventario. Meta ≥ 1.0." if rp is not None else "Sin pasivo corriente o falta mapear inventario (1104*).")
-        dias = (cxc / ing * 365) if ing and cxc is not None else None
-        add("Eficiencia operativa", "Días de cobro", "(Cuentas por cobrar 1103* / Ingresos) x 365", dias,
-            "Plazo medio de cobro a clientes (DSO). Meta ≤ 45 días." if dias is not None else "Sin ingresos o cuentas por cobrar.")
+        # Aproximación basada en saldo final e ingresos totales, no un DSO clásico
+        # (que requiere ventas a crédito y saldo medio de cuentas por cobrar).
+        dias_periodo = None
+        if desde and hasta:
+            try:
+                inicio, fin = date.fromisoformat(desde), date.fromisoformat(hasta)
+                if inicio.isoformat() == desde and fin.isoformat() == hasta and fin >= inicio:
+                    dias_periodo = (fin - inicio).days + 1
+            except ValueError:
+                pass
+        dias = (cxc / ing * dias_periodo) if dias_periodo and ing > 0 and cxc is not None and cxc >= 0 else None
+        add("Eficiencia operativa", "Días de cobro", "CxC al cierre / ingresos totales del período × días naturales", dias,
+            (f"Aproximación con saldo final y ventas totales ({dias_periodo} días); no es DSO clásico con ventas a crédito y saldo medio."
+             if dias is not None else "No disponible: indique fechas válidas y ordenadas, ingresos positivos y saldo de CxC no negativo."))
         rot = ing / activos if activos else None
         add("Eficiencia operativa", "Rotación de activos", "Ingresos / Activos totales", rot,
             "Productividad del activo total instalado." if rot is not None else "Sin activos registrados.")

@@ -90,7 +90,21 @@ server.financial_transaction(sembrar_ratios)
 h_ratio = Handler(); h_ratio.path = "/api/fin/ratios?desde=2026-11-01&hasta=2026-11-30"
 server.ROUTES[("GET", "/api/fin/ratios")](h_ratio, "")
 ratios = {x["nombre"]: x["valor"] for x in h_ratio.result["ratios"]}
-assert ratios["Días de cobro"] == 36.5
+assert ratios["Días de cobro"] == 3.0
+for desde, esperado in (("2026-09-02", 9.0), ("2025-12-01", 36.5)):
+    h = Handler(); h.path = f"/api/fin/ratios?desde={desde}&hasta=2026-11-30"
+    server.ROUTES[("GET", "/api/fin/ratios")](h, "")
+    dias = next(r for r in h.result["ratios"] if r["nombre"] == "Días de cobro")
+    assert dias["valor"] == esperado and "no es DSO clásico" in dias["interpretacion"], dias
+for consulta in ("hasta=2026-11-30", "desde=2026-11-11&hasta=2026-11-30"):
+    h = Handler(); h.path = f"/api/fin/ratios?{consulta}"
+    server.ROUTES[("GET", "/api/fin/ratios")](h, "")
+    dias = next(r for r in h.result["ratios"] if r["nombre"] == "Días de cobro")
+    assert dias["valor"] is None, (consulta, dias)
+for consulta in ("desde=2026-12-01&hasta=2026-11-30", "desde=2026-02-30&hasta=2026-11-30"):
+    h = Handler(); h.path = f"/api/fin/ratios?{consulta}"
+    server.ROUTES[("GET", "/api/fin/ratios")](h, "")
+    assert h.status == 400, (consulta, h.result)
 assert ratios["Razón rápida"] == 0.5
 
 # Simula backup legado con campos anteriores y valida el mapeo al esquema actual.

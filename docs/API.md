@@ -27,7 +27,9 @@ sea más restrictivo. `POST /api/fin/asientos` recibe `{fecha:"AAAA-MM-DD", desc
 Cada asiento necesita dos o más líneas, importes finitos no negativos, una cuenta activa por línea y
 `debe = haber` con igualdad exacta al céntimo. La creación es atómica y el libro es inmutable:
 `DELETE /api/fin/asientos/:id` responde `409` y la corrección se hace con
-`POST /api/fin/asientos/:id/reversar` (una sola vez por asiento).
+`POST /api/fin/asientos/:id/reversar` (una sola vez por asiento). El cuerpo debe incluir
+`motivo` como texto no vacío de hasta 500 caracteres (tras quitar espacios); `fecha` es opcional.
+Sin motivo válido responde `400`; el motivo queda como descripción del asiento inverso. La comprobación de unicidad se repite dentro de la transacción.
 
 | Método y ruta | Acceso | Resultado / observaciones |
 |---|---|---|

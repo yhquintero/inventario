@@ -2507,3 +2507,17 @@ body:has(.modal-back) .ng-coach { display: none; }
   .accent-neon.border { border-color: Highlight; }
   .accent-neon.bg { background: Highlight; color: HighlightText; }
 }
+
+/* Navegación y acabado Nebula: legible en temas claros y oscuros. */
+.logo { text-decoration: none; border-radius: 10px; }
+.logo:focus-visible, .rail nav a:focus-visible { outline: 3px solid var(--neon-cyan); outline-offset: 2px; }
+.rail nav a.active { border: 1px solid color-mix(in srgb, var(--rail-active-bar) 50%, transparent); }
+[data-section-group="operación"] .card, [data-section-group="análisis"] .card, [data-section-group="sistema"] .card {
+  border-color: color-mix(in srgb, var(--primary) 16%, var(--line));
+}
+[data-section-group="operación"] .card-h, [data-section-group="análisis"] .card-h, [data-section-group="sistema"] .card-h {
+  border-bottom: 1px solid color-mix(in srgb, var(--primary) 15%, var(--line));
+  padding-bottom: 8px;
+}
+.tour-pop { width: min(320px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; }
+@media (prefers-reduced-motion: reduce) { .tour-pop { animation: none; } .tour-hole { transition: none; } }

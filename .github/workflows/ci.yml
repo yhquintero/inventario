@@ -87,6 +87,7 @@ jobs:
           bash tools/ci_paso.sh node tools/test_calc.mjs
           bash tools/ci_paso.sh node tools/test_permisos.mjs
           bash tools/ci_paso.sh node tools/test_coach.mjs
+          bash tools/ci_paso.sh node tools/test_navegacion_ayuda.mjs
           bash tools/ci_paso.sh node tools/test_favorites.mjs
           bash tools/ci_paso.sh node tools/test_modal_layout.mjs
           bash tools/ci_paso.sh node tools/test_operations_refresh.mjs

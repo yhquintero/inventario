@@ -1239,6 +1239,7 @@ function renderRatiosYEquilibrio() {
           <div class="fin-kpi-label"><span>${esc(r.categoria)}</span><span class="fin-badge">KPI</span></div>
           <div class="fin-kpi-value">${r.valor == null ? "—" : esc(Number(r.valor).toLocaleString("en-US", { maximumFractionDigits: 2 }))}</div>
           <div class="fin-kpi-meta"><b>${esc(r.nombre)}</b></div>
+          <div class="fin-card-sub">${esc(r.formula)}</div>
           <div class="fin-card-sub">${esc(r.interpretacion)}</div>
         </article>`).join("")}
     </div>
@@ -1413,6 +1414,7 @@ function renderLibroDiario() {
               <span class="fin-mono"><b>#${esc(a.id)}</b> · ${esc(a.fecha)}</span>
               <span class="fin-badge">${esc(a.origen || "MANUAL")}</span>
               ${a.reversado_por ? `<span class="fin-badge warn">Reversado por #${esc(a.reversado_por)}</span>` : ""}
+              ${a.reversa_a ? `<span class="fin-badge">Reversión del asiento #${esc(a.reversa_a)}</span>` : ""}
               <div class="fin-mt-xs"><b>${esc(a.descripcion || "Comprobante contable")}</b></div>
             </div>
             <div class="fin-hero-actions">
@@ -1883,7 +1885,11 @@ function enlazarDelegacion(root) {
     if (btn.dataset.revAsiento) {
       const id = btn.dataset.revAsiento;
       if (!window.confirm(`¿Reversar el asiento #${id}? Se creará un comprobante de reversión y el original quedará marcado; no se puede deshacer.`)) return;
-      const r = await api(`/fin/asientos/${id}/reversar`, { method: "POST", body: { fecha: todayISO() } });
+      const entrada = window.prompt("Indique el motivo de la reversión (obligatorio, máximo 500 caracteres):");
+      if (entrada === null) return;
+      const motivo = entrada.trim();
+      if (!motivo || Array.from(motivo).length > 500) return aviso("Indique un motivo de 1 a 500 caracteres.", "err");
+      const r = await api(`/fin/asientos/${id}/reversar`, { method: "POST", body: { fecha: todayISO(), motivo } });
       if (r.error) return aviso(r.error, "err");
       aviso(`Asiento #${id} reversado mediante comprobante #${r.id}.`, "ok");
       await recargarDatos();
