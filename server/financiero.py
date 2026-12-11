@@ -121,6 +121,10 @@ RE_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 RE_MONTH = re.compile(r"^\d{4}-\d{2}$")
 RE_SAFE_HOST = re.compile(r"^[a-zA-Z0-9._-]+(?::\d{1,5})?$")
 FRECUENCIAS = ("SEMANAL", "QUINCENAL", "MENSUAL", "TRIMESTRAL", "ANUAL")
+CAMPOS_REGLA_TRIBUTARIA = (
+    "impuesto_ventas_pct", "fuerza_trabajo_pct", "seguridad_social_pct",
+    "aporte_territorial_pct", "utilidades_pct", "iva_pct", "impuesto_sociedades_pct",
+)
 
 
 def _qp(h) -> dict[str, str]:
@@ -879,6 +883,90 @@ def registrar(route, q, audit, now, roles, transaction=None, roles_write=None, d
         q("INSERT OR REPLACE INTO fin_perfil(id, data) VALUES(1, ?)", (json.dumps(actual, ensure_ascii=False),))
         audit(u["username"], "fin_perfil_actualizar", f"{marco} · {tipo}", _ip_of(h))
         return h.send_json(200, {"ok": True, "perfil": _cargar_perfil(q)})
+
+    # ---------------- Reglas tributarias validadas por el titular ----------------
+    # El sistema no inventa modelos ni tasas: mientras un régimen no tenga una regla
+    # VALIDADA con referencia legal y vigencia, los cálculos dependientes devuelven
+    # null (TCP) o se marcan como ESTIMACIÓN.
+    @route("GET", "/api/fin/tributos/reglas", roles=roles_read)
+    def tributos_reglas_get(h, u, ident):
+        perfil = _cargar_perfil(q)
+        reglas = perfil.get("reglas_tributarias")
+        if not isinstance(reglas, dict):
+            reglas = {}
+        return h.send_json(200, {
+            "reglas": reglas,
+            "tipos_entidad": TIPOS_ENTIDAD_INFO,
+            "campos": list(CAMPOS_REGLA_TRIBUTARIA),
+            "hoy": date.today().isoformat(),
+        })
+
+    @route("PUT", "/api/fin/tributos/reglas/:tipo", roles=roles_mut)
+    def tributos_reglas_put(h, u, ident):
+        if u["role"] != "ADMINISTRADOR":
+            return h.err(403, "Solo un administrador puede validar reglas tributarias")
+        tipo = str(ident or "").strip().upper()
+        if tipo not in TIPOS_ENTIDAD_INFO:
+            return h.err(400, "Tipo de entidad inválido")
+        b = h.body() if hasattr(h, "body") else {}
+        estado = str(b.get("estado") or "PENDIENTE").strip().upper()
+        if estado not in ("VALIDADO", "PENDIENTE"):
+            return h.err(400, "Estado inválido (use VALIDADO o PENDIENTE)")
+        actual = _cargar_perfil(q)
+        actual.pop("entidad_info", None)
+        reglas = actual.get("reglas_tributarias")
+        if not isinstance(reglas, dict):
+            reglas = {}
+        if estado == "PENDIENTE":
+            reglas[tipo] = {"estado": "PENDIENTE"}
+            actual["reglas_tributarias"] = reglas
+            q("INSERT OR REPLACE INTO fin_perfil(id, data) VALUES(1, ?)",
+              (json.dumps(actual, ensure_ascii=False),))
+            audit(u["username"], "fin_regla_tributaria_pendiente", tipo, _ip_of(h))
+            return h.send_json(200, {"ok": True, "regla": reglas[tipo]})
+
+        referencia = str(b.get("referencia_legal") or "").strip()[:300]
+        if len(referencia) < 8:
+            return h.err(400, "Una regla VALIDADA exige referencia legal explícita (mínimo 8 caracteres)")
+        desde = str(b.get("vigente_desde") or "").strip()
+        hasta = str(b.get("vigente_hasta") or "").strip()
+        try:
+            if not RE_ISO_DATE.match(desde) or date.fromisoformat(desde).isoformat() != desde:
+                raise ValueError()
+            if hasta and (not RE_ISO_DATE.match(hasta) or date.fromisoformat(hasta).isoformat() != hasta):
+                raise ValueError()
+            if hasta and hasta < desde:
+                raise ValueError()
+        except ValueError:
+            return h.err(400, "Vigencia inválida: use fechas AAAA-MM-DD y hasta >= desde")
+        parametros_brutos = b.get("parametros")
+        if not isinstance(parametros_brutos, dict) or not parametros_brutos:
+            return h.err(400, "La regla VALIDADA exige parámetros numéricos explícitos")
+        parametros: dict[str, float] = {}
+        for clave, valor in parametros_brutos.items():
+            if clave not in CAMPOS_REGLA_TRIBUTARIA:
+                return h.err(400, f"Parámetro tributario no permitido: {clave}")
+            try:
+                numero = float(valor)
+            except (TypeError, ValueError, OverflowError):
+                return h.err(400, f"Valor no numérico en {clave}")
+            if not math.isfinite(numero) or numero < 0 or numero > 100:
+                return h.err(400, f"Porcentaje fuera de rango en {clave} (0-100)")
+            parametros[clave] = money(numero)
+        reglas[tipo] = {
+            "estado": "VALIDADO",
+            "referencia_legal": referencia,
+            "vigente_desde": desde,
+            "vigente_hasta": hasta,
+            "parametros": parametros,
+            "validado_por": u["username"],
+            "validado_at": now(),
+        }
+        actual["reglas_tributarias"] = reglas
+        q("INSERT OR REPLACE INTO fin_perfil(id, data) VALUES(1, ?)",
+          (json.dumps(actual, ensure_ascii=False),))
+        audit(u["username"], "fin_regla_tributaria_validar", f"{tipo} · {referencia[:120]}", _ip_of(h))
+        return h.send_json(200, {"ok": True, "regla": reglas[tipo]})
 
     # ---------------- Plan de Cuentas y Plantillas Estándar ----------------
     @route("GET", "/api/fin/cuentas", roles=roles_read)

@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "descripcion": "Registro de riesgos aceptados con responsable, control compensatorio y fecha de revisión. Una excepción caducada hace fallar la prueba de CI: no se renueva sola.",
+  "excepciones": [
+    {
+      "id": "EXC-TRM-LEGACY",
+      "titulo": "Lectura del formato Transfermóvil heredado con AES-ECB y material fijo",
+      "motivo": "Compatibilidad de solo lectura con archivos exportados por versiones anteriores; el formato no autentica el origen.",
+      "control_compensatorio": "Solo se importan tablas y campos permitidos; no se importan OTP, SMS ni credenciales; la huella SHA-512 detecta cambios pero no se presenta como firma.",
+      "responsable": "Responsable de seguridad del titular",
+      "fecha_alta": "2026-12-10",
+      "fecha_revision": "2027-03-31",
+      "estado": "ACEPTADA",
+      "referencias": [
+        "docs/INFORME_AUDITORIA_INTERNA_2026-12-06.md",
+        "docs/PALETA_FINANZAS_FECHAS_Y_LIMITES_2026-12.md"
+      ]
+    },
+    {
+      "id": "EXC-SIN-PASSKEYS",
+      "titulo": "Passkeys/WebAuthn no habilitados",
+      "motivo": "El producto usa contraseña + TOTP; añadir passkeys exige definir recuperación, revocación y UX antes de exponerlo.",
+      "control_compensatorio": "TOTP obligatorio para administradores, reautenticación en operaciones sensibles, sesiones revocables y límites de intentos.",
+      "responsable": "Responsable de seguridad del titular",
+      "fecha_alta": "2026-12-10",
+      "fecha_revision": "2027-06-30",
+      "estado": "ACEPTADA",
+      "referencias": [
+        "docs/ROADMAP_CIBERSEGURIDAD_Y_PRODUCTO.md",
+        "docs/INFORME_AUDITORIA_INTERNA_2026-12-06.md"
+      ]
+    },
+    {
+      "id": "EXC-AUDITORIA-SIN-ANCLA",
+      "titulo": "Cadena de auditoría sin anclaje externo obligatorio",
+      "motivo": "El anclaje externo (TSA/servicio de sellado) depende de un proveedor y de conectividad; no se activa por defecto.",
+      "control_compensatorio": "Cadena SHA-256, verificación en cada arranque, copias externas opcionales y acceso restringido a la base; no se describe la base local como inmutable frente a un administrador.",
+      "responsable": "Responsable de seguridad del titular",
+      "fecha_alta": "2026-12-10",
+      "fecha_revision": "2027-03-31",
+      "estado": "ACEPTADA",
+      "referencias": [
+        "docs/SEGURIDAD_Y_DIAGNOSTICO_RUNTIME.md",
+        "docs/INFORME_AUDITORIA_INTERNA_2026-12-06.md"
+      ]
+    },
+    {
+      "id": "EXC-PINNING-OPCIONAL",
+      "titulo": "Certificate pinning Android opcional y vacío por defecto",
+      "motivo": "El producto es self-hosted con dominios variables; un pin universal rompería instalaciones legítimas.",
+      "control_compensatorio": "Validación TLS del sistema obligatoria en release, cleartext restringido y pinning configurable por host con procedimiento de rotación.",
+      "responsable": "Responsable de seguridad del titular",
+      "fecha_alta": "2026-12-10",
+      "fecha_revision": "2027-06-30",
+      "estado": "ACEPTADA",
+      "referencias": [
+        "app/src/main/java/com/novagest/inventario/security/CertificatePinning.kt",
+        "docs/INFORME_AUDITORIA_INTERNA_2026-12-06.md"
+      ]
+    }
+  ]
+}

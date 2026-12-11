@@ -39,6 +39,8 @@ Cada asiento necesita dos o más líneas, importes finitos no negativos, una cue
 | `POST /api/fin/periodos/:periodo/bloquear` | Solo Administrador | Bloqueo definitivo; impide nuevos asientos y reaperturas. |
 | `GET /api/fin/conciliacion-pos?desde=&hasta=` | Lectura financiera | Cruza ventas POS, libro y tesorería por día: `dias`, `totales`, `cuadra`, `pendientes`. |
 | `GET /api/fin/dossier/verificar?t=<token>&sha256=<hash>` | Público | Verifica el sello ECDSA-P256 del dossier y el SHA-256 del contenido. |
+| `GET /api/fin/tributos/reglas` | Lectura financiera | Reglas tributarias por tipo de entidad, campos admitidos y fecha de cálculo. |
+| `PUT /api/fin/tributos/reglas/:tipo` | Solo Administrador | Valida una regla con `referencia_legal`, vigencia y `parametros` explícitos; sin ellos el régimen TCP devuelve `null` en vez de una tasa inventada. |
 | `GET /api/openapi.json` | Público | OpenAPI 3.0.3 generado desde las rutas reales, con `X-CP` en mutaciones. |
 
 El libro se lleva en una única moneda funcional. Un asiento en otra moneda exige

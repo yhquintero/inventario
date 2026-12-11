@@ -44,6 +44,7 @@ jobs:
       - name: Escáner de seguridad SAST (tools/escanear_seguridad.py)
         run: |
           python3 tools/test_escanear_seguridad.py
+          python3 tools/test_excepciones_seguridad.py
           python3 tools/escanear_seguridad.py --sin-deps --md docs/ESCANER_SEGURIDAD.md
       - name: Auditoría de dependencias Python (H12, auditoría 2026)
         run: |
@@ -152,7 +153,9 @@ jobs:
           set -e
           bash tools/ci_paso.sh python3 -m py_compile server/novagest_server.py server/financiero.py server/finanzas_estandares.py server/tls_ecc.py tools/license_studio.py tools/generate_license.py
           bash tools/ci_paso.sh python3 -m pip install -r requirements.txt
+          bash tools/ci_paso.sh python3 -m pip install --quiet git-filter-repo
           bash tools/ci_paso.sh python3 tools/test_tls_ecc.py
+          bash tools/ci_paso.sh python3 tools/test_purgar_historial_secretos.py
           bash tools/ci_paso.sh python3 tools/test_project_reset.py
           bash tools/ci_paso.sh python3 tools/test_operations.py
           bash tools/ci_paso.sh python3 tools/test_release_manifest.py

@@ -63,17 +63,21 @@ class MockHandler:
 def call(method: str, path: str, payload=None, role: str = "ECONOMICO", ident: str = "") -> tuple[int, dict]:
     base_path = path.split("?", 1)[0]
     route_fn = server.ROUTES.get((method, base_path))
-    if route_fn is None and ident:
+    if route_fn is None:
         parts = base_path.split("/")
         for idx, seg in enumerate(parts):
-            if seg == ident:
-                for param in (":id", ":periodo"):
-                    cand = "/".join(parts[:idx] + [param] + parts[idx + 1:])
-                    route_fn = server.ROUTES.get((method, cand))
-                    if route_fn is not None:
-                        break
-                if route_fn is not None:
+            if not seg:
+                continue
+            for param in (":id", ":periodo", ":tipo"):
+                cand = "/".join(parts[:idx] + [param] + parts[idx + 1:])
+                found = server.ROUTES.get((method, cand))
+                if found is not None:
+                    route_fn = found
+                    if not ident:
+                        ident = seg
                     break
+            if route_fn is not None:
+                break
     assert route_fn is not None, f"Ruta no registrada: {method} {base_path}"
     h = MockHandler(method=method, path=path, payload=payload, role=role)
     route_fn(h, ident)
@@ -116,6 +120,58 @@ def main() -> None:
     assert tcp_liq["cuba_onat"]["total_usd"] is None
     assert tcp_liq["cuba_onat"]["total_cup"] is None
     assert tcp_liq["cuba_onat"]["conceptos"][0]["monto"] is None
+
+    # FIN-15: una regla tributaria solo se calcula si el titular la valida con
+    # referencia legal, vigencia y parámetros explícitos. La prueba usa datos
+    # sintéticos: no acredita ninguna tasa oficial.
+    st_reglas, reglas = call("GET", "/api/fin/tributos/reglas", role="AUDITOR")
+    assert st_reglas == 200 and "TCP" in reglas["tipos_entidad"] and reglas["campos"], reglas
+    st_deny_regla, _ = call("PUT", "/api/fin/tributos/reglas/TCP", {
+        "estado": "VALIDADO", "referencia_legal": "Referencia sintética de prueba",
+        "vigente_desde": "2026-01-01", "parametros": {"utilidades_pct": 10},
+    }, role="CONTADOR")
+    assert st_deny_regla == 403
+    st_sin_ref, _ = call("PUT", "/api/fin/tributos/reglas/TCP", {
+        "estado": "VALIDADO", "vigente_desde": "2026-01-01", "parametros": {"utilidades_pct": 10},
+    }, role="ADMINISTRADOR")
+    assert st_sin_ref == 400
+    st_mal_rango, _ = call("PUT", "/api/fin/tributos/reglas/TCP", {
+        "estado": "VALIDADO", "referencia_legal": "Referencia sintética de prueba",
+        "vigente_desde": "2026-06-01", "vigente_hasta": "2026-01-01",
+        "parametros": {"utilidades_pct": 10},
+    }, role="ADMINISTRADOR")
+    assert st_mal_rango == 400
+    st_mal_param, _ = call("PUT", "/api/fin/tributos/reglas/TCP", {
+        "estado": "VALIDADO", "referencia_legal": "Referencia sintética de prueba",
+        "vigente_desde": "2026-01-01", "parametros": {"tasa_inventada": 1},
+    }, role="ADMINISTRADOR")
+    assert st_mal_param == 400
+    st_val, val = call("PUT", "/api/fin/tributos/reglas/TCP", {
+        "estado": "VALIDADO", "referencia_legal": "Referencia sintética de prueba, no normativa",
+        "vigente_desde": "2026-01-01", "vigente_hasta": "",
+        "parametros": {"impuesto_ventas_pct": 10, "utilidades_pct": 10},
+    }, role="ADMINISTRADOR")
+    assert st_val == 200 and val["regla"]["estado"] == "VALIDADO", val
+    perfil_tcp_validado = {
+        **server.financiero.PERFIL_DEFECTO,
+        "tipo_entidad": "TCP",
+        "reglas_tributarias": {"TCP": val["regla"]},
+    }
+    liq_val = server.financiero.calcular_liquidacion_tributaria(
+        perfil_tcp_validado, ingresos_operativos=10000, gastos_salarios=0,
+        utilidad_antes_impuestos=5000,
+    )
+    assert liq_val["cuba_onat"]["estado_modelo"] == "VALIDADO", liq_val
+    assert liq_val["cuba_onat"]["total_usd"] is not None, liq_val
+    assert liq_val["cuba_onat"]["impuesto_utilidades"] is not None, liq_val
+    st_pend, pend = call("PUT", "/api/fin/tributos/reglas/TCP", {"estado": "PENDIENTE"}, role="ADMINISTRADOR")
+    assert st_pend == 200 and pend["regla"]["estado"] == "PENDIENTE", pend
+    liq_pend = server.financiero.calcular_liquidacion_tributaria(
+        {**server.financiero.PERFIL_DEFECTO, "tipo_entidad": "TCP",
+         "reglas_tributarias": {"TCP": pend["regla"]}},
+        ingresos_operativos=10000, gastos_salarios=0, utilidad_antes_impuestos=5000,
+    )
+    assert liq_pend["cuba_onat"]["total_usd"] is None, liq_pend
 
     # 3. Tarjetas Inteligentes sin tecnicismos (`/api/fin/operacion-guiada`)
     st_op1, op1 = call("POST", "/api/fin/operacion-guiada", {

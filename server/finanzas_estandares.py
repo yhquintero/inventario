@@ -9,6 +9,7 @@ Normativa Económica, Contable y Tributaria Dual de NovaGest:
 """
 from __future__ import annotations
 
+import datetime as _dt
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
@@ -278,6 +279,35 @@ def clasificar_elemento_ncif(codigo: str, nombre: str, naturaleza: str, elem_db:
     return "OTROS_MONETARIOS"
 
 
+def regla_tributaria_vigente(
+    perfil: dict[str, Any], tipo_entidad: str, hoy: str | None = None,
+) -> dict[str, Any] | None:
+    """Devuelve los parámetros de una regla tributaria validada y vigente.
+
+    La regla debe existir en `perfil["reglas_tributarias"][tipo]`, tener estado
+    `VALIDADO`, una referencia legal explícita y una vigencia que cubra la fecha
+    de cálculo. Si falta cualquiera de esos datos se devuelve `None`: el sistema
+    no inventa tasas ni modelos.
+    """
+    reglas = perfil.get("reglas_tributarias")
+    if not isinstance(reglas, dict):
+        return None
+    regla = reglas.get(str(tipo_entidad or "").upper())
+    if not isinstance(regla, dict) or str(regla.get("estado") or "").upper() != "VALIDADO":
+        return None
+    if not str(regla.get("referencia_legal") or "").strip():
+        return None
+    actual = hoy or _dt.date.today().isoformat()
+    desde = str(regla.get("vigente_desde") or "")
+    hasta = str(regla.get("vigente_hasta") or "")
+    if desde and actual < desde:
+        return None
+    if hasta and actual > hasta:
+        return None
+    params = regla.get("parametros")
+    return params if isinstance(params, dict) and params else None
+
+
 def calcular_liquidacion_tributaria(
     perfil: dict[str, Any],
     ingresos_operativos: float,
@@ -291,11 +321,19 @@ def calcular_liquidacion_tributaria(
     tasa_op = float(perfil.get("tasa_operativa") or 1.0) or 1.0
 
     # 1. Cálculo Nacional Cuba (Ley 113 ONAT)
+    regla = regla_tributaria_vigente(perfil, tipo)
     pct_ventas = float(perfil.get("impuesto_ventas_pct", 10.0))
     pct_ft = float(perfil.get("fuerza_trabajo_pct", 5.0))
     pct_ss = float(perfil.get("seguridad_social_pct", 14.0))
     pct_terr = float(perfil.get("aporte_territorial_pct", 1.0))
     pct_util = float(perfil.get("utilidades_pct", 35.0))
+    pct_util_cuba = pct_util
+    if regla:
+        pct_ventas = float(regla.get("impuesto_ventas_pct", pct_ventas))
+        pct_ft = float(regla.get("fuerza_trabajo_pct", pct_ft))
+        pct_ss = float(regla.get("seguridad_social_pct", pct_ss))
+        pct_terr = float(regla.get("aporte_territorial_pct", pct_terr))
+        pct_util_cuba = float(regla.get("utilidades_pct", pct_util_cuba))
 
     imp_ventas = money(max(0.0, ingresos_operativos) * (pct_ventas / 100.0))
     imp_ft = money(max(0.0, gastos_salarios) * (pct_ft / 100.0))
@@ -305,21 +343,23 @@ def calcular_liquidacion_tributaria(
 
     base_imponible_cuba = money(max(0.0, utilidad_antes_impuestos))
     # El régimen TCP no puede aproximarse con una tasa plana: la declaración depende
-    # del régimen/actividad, bases, gastos deducibles, período y modelo vigente. Hasta
-    # configurar y validar esos datos, se devuelve null (sin base), nunca un 0 ficticio.
-    tcp_pendiente = tipo == "TCP"
-    imp_utilidades_cuba = None if tcp_pendiente else money(base_imponible_cuba * (pct_util / 100.0))
+    # del régimen/actividad, bases, gastos deducibles, período y modelo vigente. Si
+    # no hay una regla validada explícitamente, se devuelve null (sin base), nunca 0.
+    tcp_pendiente = tipo == "TCP" and regla is None
+    imp_utilidades_cuba = None if tcp_pendiente else money(base_imponible_cuba * (pct_util_cuba / 100.0))
 
     total_onat_usd = None if tcp_pendiente else money(tributos_operativos_onat + imp_utilidades_cuba)
     total_onat_cup = None if total_onat_usd is None else money(total_onat_usd * tasa_op)
 
     # 2. Cálculo Internacional (NIIF / IVA + Impuesto Sociedades)
     pct_iva = float(perfil.get("iva_pct", 16.0))
+    pct_is = float(regla.get("impuesto_sociedades_pct", pct_util)) if regla else pct_util
     iva_debito = money(max(0.0, ingresos_operativos) * (pct_iva / 100.0))
     iva_credito = money(max(0.0, compras_gravables) * (pct_iva / 100.0))
     iva_neto = money(max(0.0, iva_debito - iva_credito))
-    imp_renta_intl = money(max(0.0, utilidad_antes_impuestos) * (pct_util / 100.0))
+    imp_renta_intl = money(max(0.0, utilidad_antes_impuestos) * (pct_is / 100.0))
     total_intl = money(iva_neto + imp_renta_intl)
+    estado_cuba = "VALIDADO" if regla else ("PENDIENTE_VALIDACION" if tipo == "TCP" else "ESTIMACION")
 
     conceptos_cuba = ([{
         "codigo": "PENDIENTE",
@@ -339,7 +379,7 @@ def calcular_liquidacion_tributaria(
         {"codigo": "VAT-OUT", "concepto": f"IVA Trasladado / Débito Fiscal ({pct_iva:.1f} %)", "periodicidad": "Mensual", "monto": iva_debito},
         {"codigo": "VAT-IN", "concepto": f"IVA Acreditable / Crédito Fiscal (−{pct_iva:.1f} %)", "periodicidad": "Mensual", "monto": -iva_credito},
         {"codigo": "VAT-NET", "concepto": "IVA Neto a Liquidar", "periodicidad": "Mensual", "monto": iva_neto},
-        {"codigo": "CIT-ISR", "concepto": f"Provisión Impuesto sobre Sociedades / ISR ({pct_util:.1f} %)", "periodicidad": "Trimestral / Anual", "monto": imp_renta_intl},
+        {"codigo": "CIT-ISR", "concepto": f"Provisión Impuesto sobre Sociedades / ISR ({pct_is:.1f} %)", "periodicidad": "Trimestral / Anual", "monto": imp_renta_intl},
     ]
 
     principal = "CUBA_NCIF" if marco in ("CUBA_NCIF", "DUAL") else "NIIF_GLOBAL"
@@ -351,7 +391,7 @@ def calcular_liquidacion_tributaria(
         "impuesto_utilidades_estimado": impuesto_utilidades_activo,
         "tasa_efectiva_pct": None if total_onat_usd is None else (money((total_onat_usd / ingresos_operativos) * 100.0) if ingresos_operativos > 0 else 0.0),
         "cuba_onat": {
-            "estado_modelo": "PENDIENTE_VALIDACION" if tcp_pendiente else "ESTIMACION",
+            "estado_modelo": estado_cuba,
             "conceptos": conceptos_cuba,
             "tributos_operativos": None if tcp_pendiente else tributos_operativos_onat,
             "impuesto_utilidades": imp_utilidades_cuba,

@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-with tempfile.TemporaryDirectory(prefix="ng-auth-matrix-") as data_dir:
+with tempfile.TemporaryDirectory(prefix="ng-auth-matrix-", ignore_cleanup_errors=True) as data_dir:
     previous = {key: os.environ.get(key) for key in ("DATA_DIR", "NOVAGEST_DEMO_USERS", "REQUIRE_ADMIN_TOTP")}
     os.environ.update(DATA_DIR=data_dir, NOVAGEST_DEMO_USERS="1", REQUIRE_ADMIN_TOTP="0")
     try:
